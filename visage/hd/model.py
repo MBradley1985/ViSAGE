@@ -194,8 +194,15 @@ YOUNG_CLUSTERS = 0.6
 OLD_SMOOTH = 0.25
 # ...but in full round the bulge, fading to that share over this many disc
 # scale lengths, so the bulge sits in its own warm light instead of as a
-# hard ball on a dark disc.  0: no fade.
-OLD_CORE = 1.0
+# hard ball on a dark disc.  0: no fade.  (2: the user chose option E,
+# 2026-11-29, for less distinct bulges; was 1.)
+OLD_CORE = 2.0
+# How sharply a disc galaxy's bulge and bar stand out.  `envelope`: share of
+# the bulge's light spread into a wider Hernquist of `env_scale` x its
+# radius (total light kept); `bar_fade`: where the bar starts fading out,
+# as a fraction of its length (it is gone by 1.25).  The user chose option E
+# (2026-11-29: "the shape is way too clear"); 0 / 0.8 is the old look.
+BULGE_SOFT = dict(envelope=0.35, env_scale=3.0, bar_fade=0.4)
 
 
 # The thick disc: its height (x the thin disc's; 2-3, Yoachim & Dalcanton
@@ -1036,7 +1043,11 @@ def recipe_from_sage(
             / max(disk_mass, 1.0)
         )
     else:
-        l_bulge = OLD_LIGHT * (g.bulge_mass - bar_mass) / max(disk_mass, 1.0)
+        # (Never below zero: a bulgeless disc's bar comes from the disc, and
+        # a negative bulge would take light away, leaving a hole.)
+        l_bulge = (
+            OLD_LIGHT * max(g.bulge_mass - bar_mass, 0.0) / max(disk_mass, 1.0)
+        )
         l_pseudo = 0.0
     # (Younger populations are brighter per unit mass: the disk's light
     # against the bulge's follows their histories.)

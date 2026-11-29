@@ -10,6 +10,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.23.1] — 2026-11-29
+
+### Changed
+
+- HD bulges are softer and blend into their discs. A third of the bulge's light spreads over three times its radius, with the total kept. The disc stays at full light twice as far out around the bulge. The bright centre fades smoothly into white instead of clipping to a flat oval with a hard edge. Bar ends fade out sooner.
+
+### Fixed
+
+- HD: barred discs with no bulge no longer have an empty hole in the centre. The bar's mass was taken from a bulge they didn't have, which gave the bulge negative light.
+
+---
+
 ## [2.23.0] — 2026-11-18
 
 ### Added

@@ -16,6 +16,7 @@ from scipy.ndimage import gaussian_filter
 
 from visage.hd.model import (
     BULGE_RGB,
+    BULGE_SOFT,
     OLD_RGB,
     YOUNG_RGB,
     THICK,
@@ -120,7 +121,11 @@ def render(
         # Only pixels near the disk plane or inside the bulge/bar region
         # carry light (or dust) worth integrating in a given slab.
         z_cut = 7 * max(rc.hz, 0.06)
-        r_core = max(8 * rc.bulge_a, 1.3 * rc.bar_len, 0.5)
+        r_core = max(
+            8 * rc.bulge_a * max(1.0, 0.6 * BULGE_SOFT["env_scale"]),
+            1.3 * rc.bar_len,
+            0.5,
+        )
     else:
         zmax = min(E, rc.extent * 1.5)
         dz_target = 0.08  # smooth light, no thin dust layer to resolve
@@ -201,9 +206,21 @@ def render(
                     * maps.sample("young", xg, yg)
                     * sech2(zg, 0.06)
                 )
-                e_bul = rc.l_bulge * hernquist(
-                    xg, yg, zg, rc.bulge_a, rc.bulge_q
+                env = BULGE_SOFT["envelope"]
+                e_bul = (
+                    rc.l_bulge
+                    * (1 - env)
+                    * hernquist(xg, yg, zg, rc.bulge_a, rc.bulge_q)
                 )
+                if env > 0:
+                    # (Part of it spread wider, as the GPU draws it.)
+                    e_bul = e_bul + rc.l_bulge * env * hernquist(
+                        xg,
+                        yg,
+                        zg,
+                        rc.bulge_a * BULGE_SOFT["env_scale"],
+                        rc.bulge_q,
+                    )
                 if rc.l_pseudo > 0:
                     e_bul = e_bul + rc.l_pseudo * expo3(
                         xg, yg, zg, rc.pseudo_a, rc.pseudo_q
@@ -211,9 +228,14 @@ def render(
                 if bar_ax > 0:
                     ax_, ay_ = bar_ax, bar_ax * rc.bar_axis
                     bx_, by_ = rc.bar_off
-                    bar = np.exp(
-                        -1.6 * np.hypot((xg - bx_) / ax_, (yg - by_) / ay_)
+                    mb = np.hypot((xg - bx_) / ax_, (yg - by_) / ay_)
+                    t_ = np.clip(
+                        (mb - BULGE_SOFT["bar_fade"])
+                        / (1.25 - BULGE_SOFT["bar_fade"]),
+                        0,
+                        1,
                     )
+                    bar = np.exp(-1.6 * mb) * (1 - t_ * t_ * (3 - 2 * t_))
                     bar *= sech2(zg, 0.12) / (2.4544 * ax_ * ay_)
                     e_bul = e_bul + rc.l_bar * bar
                 kappa = (

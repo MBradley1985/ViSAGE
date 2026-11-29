@@ -76,6 +76,21 @@ def test_bars_where_the_stellar_disk_is_unstable():
     assert halo_held.bar_len == 0
 
 
+def test_a_bulgeless_bar_leaves_no_hole_in_the_centre():
+    """A barred disc with no bulge: the bar's mass can't come out of a
+    bulge it doesn't have, so the bulge light stays zero, never negative."""
+    rc = recipe_from_sage(
+        _disk(
+            vmax=150.0,
+            bulge_mass=0.0,
+            merger_bulge_mass=0.0,
+            instability_bulge_mass=0.0,
+        )
+    )
+    assert rc.bar_len > 0
+    assert rc.l_bulge >= 0 and rc.l_pseudo >= 0
+
+
 def test_a_shared_exposure_gives_a_satellite_back_part_of_its_dimming():
     from visage.hd.group import SATELLITE_LIFT, shared_white
 

@@ -28,6 +28,7 @@ from scipy.ndimage import gaussian_filter
 
 from visage.hd.model import (
     BULGE_RGB,
+    BULGE_SOFT,
     HII_LOOK,
     YOUNG_RGB,
     OLD_CORE,
@@ -48,6 +49,10 @@ from visage.hd.model import (
 # debris, streams, intracluster light -- shows at its true brightness
 # (chosen from options on a cluster: "Light"; was q 40, white 1).
 DEEP = dict(q=100.0, white=0.7)
+# Highlights roll off toward white above this display level instead of
+# clipping there (a clipped bulge is a flat plateau with a hard rim).
+# 0: clip.  (0.6: the user's option E, 2026-11-29.)
+SHOULDER = 0.6
 
 
 def float_texture(
@@ -863,7 +868,12 @@ _IMPL = """//VTK::Light::Impl
         }
       }
       if (inC) {
-        float bul = uLBulge * hernq(p, uBulgeA, uBulgeQ, vec3(1.0)) * dt;
+        float bul = uLBulge * (1.0 - uBulgeEnv) * hernq(p, uBulgeA, uBulgeQ, vec3(1.0)) * dt;
+        // Part of it spread wider, so its shape fades into the disc's light
+        // (faded to nothing at the core's edge, so no rim shows).
+        if (uBulgeEnv > 0.0)
+          bul += uLBulge * uBulgeEnv * hernq(p, uBulgeA * uBulgeEnvK, uBulgeQ, vec3(1.0))
+                 * pow(max(1.0 - dot(p, p) / (uRCore * uRCore), 0.0), 2.0) * dt;
         // Pseudo-bulge: compact and flattened (instability-built).
         if (uLPseudo > 0.0) bul += uLPseudo * expo3(p, uPseudoA, uPseudoQ) * dt;
         if (uBarLen > 0.0) {
@@ -872,7 +882,7 @@ _IMPL = """//VTK::Light::Impl
           // It ends at its length (fading out by 1.25 of it, inside the core
           // it is drawn in), so no edge shows however deep the exposure.
           float mb = sqrt(pow((p.x - uBarOff.x) / bx, 2.0) + pow((p.y - uBarOff.y) / by, 2.0));
-          float bar = exp(-1.6 * mb) * (1.0 - smoothstep(0.8, 1.25, mb));
+          float bar = exp(-1.6 * mb) * (1.0 - smoothstep(uBarFade, 1.25, mb));
           // A buckled bar is thickest half way out: boxy / peanut-shaped
           // seen edge-on.
           float hb = 0.12;
@@ -1032,6 +1042,12 @@ _IMPL = """//VTK::Light::Impl
   float f = asinh(uQ * x) / asinh(uQ) / x;
   vec3 outc = col / uWhite * f;
   float l2 = (outc.r + outc.g + outc.b) / 3.0;
+  if (uShoulder > 0.0 && l2 > uShoulder) {
+    float w = 1.0 - uShoulder;
+    float l3 = uShoulder + w * (1.0 - exp(-(l2 - uShoulder) / w));
+    outc *= l3 / l2;
+    l2 = l3;
+  }
   outc = clamp(vec3(l2) + uSat * (outc - vec3(l2)), 0.0, 1.0);
   outc = screenB(outc, clamp(uPtsGain * starD, 0.0, 1.0));
 
@@ -1108,6 +1124,14 @@ def icl_stars(gal, rc, px_proto):
     c = np.clip(opacity * 1.3 * rng.uniform(0.3, 1.0, n), 0.0, 1.0)
     colour = c[:, None] * np.asarray(rc.icl_rgb)
     return pos, np.full(n, 0.7 * px_proto * 1.5), colour
+
+
+def _env_reach() -> float:
+    """How much further than 8 bulge radii the core reaches, to hold the
+    bulge's wider envelope (BULGE_SOFT)."""
+    if BULGE_SOFT["envelope"] <= 0:
+        return 1.0
+    return max(1.0, 0.6 * float(BULGE_SOFT["env_scale"]))
 
 
 def prepare(
@@ -1525,10 +1549,19 @@ class GPUGalaxy:
         f(
             "uRCore",
             float(
-                max(8 * rc.bulge_a, 1.3 * rc.bar_len, 0.5) if disk else 3.0 * E
+                max(
+                    8 * rc.bulge_a * _env_reach(),
+                    1.3 * rc.bar_len,
+                    0.5,
+                )
+                if disk
+                else 3.0 * E
             ),
         )
         f("uDtCore", 0.004 if disk else 0.01)
+        f("uBulgeEnv", float(BULGE_SOFT["envelope"]))
+        f("uBulgeEnvK", float(BULGE_SOFT["env_scale"]))
+        f("uBarFade", float(BULGE_SOFT["bar_fade"]))
         f("uIclR", float(min(4.0 * rc.icl_a, 1.75 * max(hx, hz))))
         f("uNLevels", float(len(grid) if grid else 0))
         f("uFpMax", FP_MAX)
@@ -1565,6 +1598,7 @@ class GPUGalaxy:
         f("uWhite0", float(white))
         f("uPtsGain", 1.0)  # star sources on (component views switch it)
         f("uQ", DEEP["q"])
+        f("uShoulder", float(SHOULDER))
         f("uSat", 1.05)
         f("uLNuc", float(rc.l_nucleus))
         f("uNucSig", float(rc.nucleus_sigma))
