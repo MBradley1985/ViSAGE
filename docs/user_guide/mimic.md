@@ -125,8 +125,9 @@ model** open any of them alone.
 
 ## What the viewer shows
 
-Each run is converted for ViSAGE into `output/visage/<name>/model_0.hdf5`
-beside MIMIC's own output, with a `.par` that points the viewer at its trees.
+Each run is converted for ViSAGE into `output/visage/<name>/visage/model_0.hdf5`,
+apart from MIMIC's own output (whose per-file tables LightSAGE would take for
+SAGE rank files), with a `.par` that points the viewer at its trees.
 To convert a run made outside ViSAGE:
 
 ```bash
@@ -168,6 +169,31 @@ within each step, which it doesn't write, and its README lists `SaveFullSFH`
 as unsupported, so no MIMIC package writes the history and ViSAGE offers no
 photometry for MIMIC boxes. If a future MIMIC writes it, the box gets
 photometry as a SAGE26 box does.
+
+## Lightcones
+
+LightSAGE's page lists every MIMIC box beside the SAGE26 models, with its
+package. Choose one made to give a lightcone (SAGE26, SAGE16, HOD) and build a
+lightcone as from SAGE26. The cone holds the
+box's own fields with LightSAGE's sky positions and redshifts, nothing more:
+
+| | Cone holds | In Lightcone view |
+|---|---|---|
+| SAGE26 | every field, and LightSAGE's `sfr` (disc plus bulge) | as a SAGE26 cone without photometry |
+| SAGE16 | its fields; its one `StarFormationRate` is the total | SFR and sSFR from that total |
+| HOD | the galaxies, with no masses | neutral points, none cut by mass |
+
+Halos only and SHAM aren't made to give lightcones, and their cards can't be
+chosen; each says why. Halos only has haloes and no galaxies. SHAM writes only
+the snapshots in its target redshift window (on micro-Uchuu, z = 0 alone), as
+MIMIC refuses any other, where a lightcone needs them all from `Snap_0`. A
+lightcone run on either stops with the same reason.
+
+None has photometry: no MIMIC package saves star-formation histories, so
+choosing a MIMIC box switches photometry off, and the page says why. A box made
+before ViSAGE kept its conversion in `visage/` is refused by the lightcone run
+(LightSAGE would read MIMIC's own files); run it again, or convert it with the
+command above.
 
 ## Credits
 

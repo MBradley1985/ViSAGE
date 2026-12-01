@@ -229,10 +229,81 @@ def family_model(first: str | Path) -> str:
     return version if version in LIGHTCONE_UNSUPPORTED else ""
 
 
+def mimic_output(folder: Path) -> bool:
+    """True for a folder holding MIMIC's own output (its master model.hdf5
+    and per-file tables), which LightSAGE would take for SAGE rank files.
+    ViSAGE's conversion of the run is in its visage/ subfolder."""
+    master = folder / "model.hdf5"
+    try:
+        with h5py.File(master, "r") as f:
+            return "RunProperties/FieldMetadata" in f
+    except OSError:
+        return False
+
+
+def snapshot_gap(first: str | Path) -> str:
+    """Why LightSAGE can't index a run's snapshots ("" when it can): it
+    reads Snap_0, Snap_1, ... up to the first one missing, so a run must
+    have every snapshot from 0 (MIMIC's SHAM writes only those in its
+    target redshift window)."""
+    try:
+        with h5py.File(first, "r") as f:
+            snaps = sorted(
+                int(k[5:])
+                for k in f
+                if k.startswith("Snap_") and k[5:].isdigit()
+            )
+    except OSError:
+        return ""
+    if not snaps or snaps == list(range(len(snaps))):
+        return ""
+    shown = (
+        f"Snap_{snaps[0]}"
+        if len(snaps) == 1
+        else f"Snap_{snaps[0]} to Snap_{snaps[-1]}"
+        + (" with gaps" if snaps[-1] - snaps[0] + 1 != len(snaps) else "")
+    )
+    return f"LightSAGE needs every snapshot from Snap_0; this run has {shown}"
+
+
+def haloes_only(first: str | Path) -> bool:
+    """True for a run whose rows are haloes, with no galaxy physics (MIMIC's
+    halos-only package): no stellar masses, and not a sample of massless
+    galaxies (MIMIC's HOD, flagged in Header/Misc)."""
+    try:
+        with h5py.File(first, "r") as f:
+            misc = f.get("Header/Misc")
+            if misc is not None and misc.attrs.get("massless_galaxies"):
+                return False
+            snaps = [k for k in f if k.startswith("Snap_")]
+            return bool(snaps) and all(
+                "StellarMass" not in f[k] for k in snaps
+            )
+    except OSError:
+        return False
+
+
+def no_lightcone(first: str | Path) -> str:
+    """Why a run can't make a lightcone ("" when it can): haloes alone
+    aren't a lightcone's galaxies, and LightSAGE needs every snapshot."""
+    if haloes_only(first):
+        return "Haloes only, with no galaxies: no lightcone"
+    return snapshot_gap(first)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Stop with an error if LightSAGE can't use a SAGE output folder: it
-    holds stale rank files, or a model LightSAGE doesn't support."""
+    holds stale rank files, MIMIC's own output, a model LightSAGE doesn't
+    support, a run of haloes alone, or a run without its snapshots from
+    Snap_0."""
     folder = Path((argv if argv is not None else sys.argv[1:])[0])
+    if mimic_output(folder):
+        sys.exit(
+            f"{folder} holds MIMIC's own output, which LightSAGE can't read. "
+            f"Use ViSAGE's conversion in {folder / 'visage'} (a run made "
+            "before ViSAGE kept it there: run it again, or convert it with "
+            "python -m visage.io.mimic_hdf5)."
+        )
     for first in folder.glob("*_0.hdf5"):
         if model := family_model(first):
             sys.exit(f"LightSAGE doesn't work with {model}: {first}")
@@ -244,6 +315,9 @@ def main(argv: list[str] | None = None) -> None:
             f": {names}. Delete them, and any KD-tree built with them, or "
             "the lightcone will hold duplicated galaxies."
         )
+    for first in folder.glob("*_0.hdf5"):
+        if why := no_lightcone(first):
+            sys.exit(f"{why} ({first}).")
 
 
 if __name__ == "__main__":

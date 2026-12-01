@@ -16,6 +16,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - MIMIC: **Walk the trees** runs a model tree by tree or snapshot by snapshot (MIMIC's horizontal driver). The first snapshot-by-snapshot run on a simulation converts its trees once with MIMIC's own converter.
 - MIMIC: the **HOD** and **SHAM** packages (halo occupation and abundance matching). Their galaxy samples are the rows MIMIC doesn't flag as scaffold; HOD's massless galaxies show as neutral points.
 - MIMIC output is converted for the viewer (`python -m visage.io.mimic_hdf5`), with a `.par` for its trees. The converted file holds only what MIMIC wrote, under ViSAGE's names; nothing is derived or filled in.
+- MIMIC: **lightcones** from MIMIC's SAGE26, SAGE16 and HOD boxes. LightSAGE's page lists MIMIC boxes beside SAGE26 models (Halos only, which has no galaxies, and SHAM, which writes only some snapshots, are listed with the reason and can't be chosen); a cone holds only the box's own fields with LightSAGE's sky positions and redshifts. No photometry: no MIMIC package saves star-formation histories, so choosing one switches photometry off and says why.
+- LightSAGE: a fourth ViSAGE patch builds cones from models without SAGE26's disc and bulge star formation rates, cold gas or disc radius, copying those fields only when written (SAGE26 cones are unchanged, field for field). The tools record the patches they were built with and are rebuilt before a cone when ViSAGE ships a new one.
 - A model that writes one total star formation rate (`StarFormationRate`, as MIMIC's SAGE16 does) is read as that total: its SFR and sSFR colours, filters, card rows and plots use it.
 - `--side-by-side NAME` opens models beside the first at start, as the Launch menu's **+SBS** does.
 - SAGE26's card shows its own picture as its icon.
@@ -30,6 +32,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Filters: the halo and galaxy dials draw on a page that opens with the panel already open (they stayed blank until the panel was reopened).
 - Explore: galaxies with stars but no gas, and galaxies with no masses, now show at box scale (they were drawn invisibly).
 - Colour-by, the filter dials and the galaxy card offer stellar mass, SFR, sSFR, cold gas, bulge mass and B/T only for a model that writes them (MIMIC's halos-only and HOD write none).
+- Lightcone view: the Photometry tab says when a cone's model saved no star-formation histories (rather than suggesting a re-run); the run page names a skipped photometry stage **No photometry**.
 - MIMIC's ID columns (`UniqueGalaxyID`, `UniqueCentralGalaxyID`, `MostBoundID`) aren't offered as filters or colours, as SAGE26's own IDs aren't.
 - **Load a previous model** opens DarkSAGE and DustySAGE runs (clicking one did nothing), counts them, and lists the size of the files the viewer reads.
 - View-only movies are cropped to the part of the view the side panel leaves clear, so the box sits centred as on screen, not pushed left.

@@ -230,6 +230,20 @@ def _num(v) -> float | None:
         return None
 
 
+def _model_name(m: dict) -> str:
+    """The model that wrote a run, as its header records it (a MIMIC box:
+    "MIMIC SAGE16"); "MIMIC" when it can't be read."""
+    try:
+        import h5py
+
+        with h5py.File(m["hdf5"], "r") as f:
+            v = f["Header/Misc"].attrs.get("sage_version", "")
+    except (OSError, KeyError):
+        return "MIMIC"
+    v = v.decode() if isinstance(v, bytes) else str(v)
+    return v or "MIMIC"
+
+
 def _constraint_group(name: str) -> str:
     if name.startswith("SMF"):
         return "Stellar mass functions"
@@ -648,29 +662,52 @@ class SetupRunMixin:
             ).stem
             cur_out = str(vals.get("SAGE_OUTPUT_DIR", {}).get("value", ""))
             models = []
-            for m in self._models:
+            chosen_sfh = True
+            for m in self._lc_models():
                 out = Path(m["hdf5"]).parent
                 sfh = self._has_sfh(Path(m["hdf5"]))
+                on = self._tc_path(out).rstrip("/") == cur_out.rstrip("/")
+                if on:
+                    chosen_sfh = sfh
+                history = (
+                    "star-formation histories saved"
+                    if sfh
+                    else "no star-formation histories: no photometry"
+                )
+                from visage.io.sage_files import no_lightcone
+
+                why = no_lightcone(m["hdf5"])
+                if why:
+                    history, sfh = why, False
                 models.append(
                     {
                         "label": m["name"],
                         "sub": (
-                            "star-formation histories saved"
-                            if sfh
-                            else "no star-formation histories: no photometry"
+                            f"{m['family']} · {history}"
+                            if m["family"] != "SAGE26"
+                            else history
                         ),
-                        "value": f"su:lcm:{m['name']}",
-                        "on": self._tc_path(out).rstrip("/")
-                        == cur_out.rstrip("/"),
+                        "value": f"su:lcm:{m['key']}",
+                        "on": on,
                         "dim": not sfh,
+                        # Not made to give a lightcone: can't be chosen.
+                        "off": bool(why),
                     }
                 )
             groups.append(
                 {
-                    "title": "From which SAGE26 model",
+                    "title": "From which model",
                     "kind": "cards",
                     "items": models,
                 }
+            )
+            # Photometry needs each galaxy's star-formation history; a
+            # model that didn't save one (MIMIC never does) gets none.
+            no_light = (
+                None
+                if chosen_sfh
+                else "This model saved no star-formation histories, so "
+                "its lightcone has no photometry."
             )
             cur = {
                 k: _num(vals.get(k, {}).get("value"))
@@ -718,24 +755,39 @@ class SetupRunMixin:
                         {
                             "label": label,
                             "value": f"su:tog:{k}",
-                            "on": str(vals[k]["value"]).strip() == "1",
+                            "on": not no_light
+                            and str(vals[k]["value"]).strip() == "1",
                         }
                     )
             groups.append(
-                {"title": "Observe it with", "kind": "chips", "items": chips}
+                {
+                    "title": "Observe it with",
+                    "kind": "chips",
+                    "items": chips,
+                    "static": bool(no_light),
+                    "off": bool(no_light),
+                }
             )
             tiles = [
                 {
                     "label": label,
                     "sub": sub,
                     "value": f"su:tog:{key}",
-                    "on": str(vals[key]["value"]).strip() == "1",
+                    # Without photometry none of the light happens.
+                    "on": not no_light
+                    and str(vals[key]["value"]).strip() == "1",
                 }
                 for key, label, sub in _LC_TOGGLES
                 if key in vals
             ]
             groups.append(
-                {"title": "Light", "kind": "toggles", "items": tiles}
+                {
+                    "title": "Light",
+                    "kind": "toggles",
+                    "items": tiles,
+                    "static": bool(no_light),
+                    "note": no_light,
+                }
             )
             groups.append(_resolution_group("cone"))
             run_label = "Build lightcone"
@@ -828,6 +880,8 @@ class SetupRunMixin:
         return []
 
     def _has_sfh(self, hdf5: Path) -> bool:
+        """True when the run saved star-formation histories (SAGE26's
+        SaveFullSFH), which photometry needs."""
         try:
             import h5py
 
@@ -882,11 +936,16 @@ class SetupRunMixin:
             self._cfg_set(mode, {key: new})
         elif what.startswith("lcm:"):
             m = next(
-                (x for x in self._models if x["name"] == what[len("lcm:") :]),
+                (
+                    x
+                    for x in self._lc_models()
+                    if x["key"] == what[len("lcm:") :]
+                ),
                 None,
             )
             if m is not None:
                 self._cfg_set(mode, self._lc_model_paths(m))
+                self._lc_photometry(mode, self._has_sfh(Path(m["hdf5"])))
         elif what.startswith("preset:"):
             pv = next(
                 p[3] for p in _LC_PRESETS if p[0] == what[len("preset:") :]
@@ -935,6 +994,34 @@ class SetupRunMixin:
             return
         self._render_setup()
         self._set_choices([])
+
+    def _lc_models(self) -> list[dict]:
+        """The models a lightcone can be built from: SAGE26's, then every
+        MIMIC box. Each has its "key" (for the page) and "family"."""
+        out = [
+            {**m, "key": m["name"], "family": "SAGE26"} for m in self._models
+        ]
+        for m in self._mimic_models():
+            out.append(
+                {**m, "key": f"MIMIC/{m['name']}", "family": _model_name(m)}
+            )
+        return out
+
+    def _lc_photometry(self, mode: str, sfh: bool) -> None:
+        """Photometry off for a model without star-formation histories; the
+        user's own choice back for one with them."""
+        vals = self._cfg_values(mode)
+        cur = str(vals.get("SED_ENABLED", {}).get("value", "1")).strip()
+        if not sfh:
+            if not getattr(self, "_lc_no_sfh", False):
+                self._lc_sed_choice = cur
+            self._lc_no_sfh = True
+            self._cfg_set(mode, {"SED_ENABLED": "0"})
+        elif getattr(self, "_lc_no_sfh", False):
+            self._lc_no_sfh = False
+            self._cfg_set(
+                mode, {"SED_ENABLED": getattr(self, "_lc_sed_choice", "1")}
+            )
 
     def _lc_model_paths(self, m: dict) -> dict:
         """run_lightcone.sh paths for a SAGE26 model: its output folder,
@@ -1049,7 +1136,14 @@ class SetupRunMixin:
             "sagelightcone": [
                 "Index the box",
                 "Cut the cone",
-                "Photometry",
+                (
+                    "Photometry"
+                    if str(
+                        vals.get("SED_ENABLED", {}).get("value", "0")
+                    ).strip()
+                    == "1"
+                    else "No photometry"
+                ),
                 "Open in Lightcone view",
             ],
             "sageswarm": ["Start the swarm", "Search", "Best fit"],

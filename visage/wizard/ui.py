@@ -1178,6 +1178,15 @@ def _setup_view(server) -> None:
                         "marginTop: g.small ? '0' : '6px'}",
                     ),
                 )
+                # Why a group can't be changed (e.g. no photometry).
+                html.Div(
+                    "{{ g.note }}",
+                    v_if=("g.note",),
+                    style=(
+                        "font-size:0.8rem;color:#94a3b8;text-align:center;"
+                        "margin-top:-4px;"
+                    ),
+                )
                 # Cards (pick one) and toggle tiles (switch on/off).
                 with html.Div(
                     v_if=("g.kind === 'cards' || g.kind === 'toggles'",),
@@ -1191,6 +1200,7 @@ def _setup_view(server) -> None:
                         key="ii",
                         type="button",
                         classes="wiz-big",
+                        disabled=("!!g.static || !!it.off",),
                         click=(choose, "[it.value]"),
                         style=(
                             "{flex:'0 1 228px',"
@@ -1198,7 +1208,7 @@ def _setup_view(server) -> None:
                             "display:'flex',flexDirection:'column',gap:'3px',"
                             "alignItems:'center',"
                             "textAlign:'center',color:'#e2e8f0',"
-                            "opacity: it.dim ? 0.55 : 1,"
+                            "opacity: it.dim || g.static ? 0.55 : 1,"
                             "border: it.on ? '2px solid ' + wiz_setup.accent "
                             ": '1px solid #1e293b',"
                             "background: it.on ? 'linear-gradient(145deg, ' + "
@@ -1251,7 +1261,7 @@ def _setup_view(server) -> None:
                         style=(
                             "{fontSize:'0.82rem',"
                             "padding:'5px 12px',borderRadius:'999px',"
-                            "opacity:1,"
+                            "opacity: g.off ? 0.45 : 1,"
                             "border: it.on ? '1px solid ' + wiz_setup.accent "
                             ": '1px solid #334155',"
                             "background: it.on ? wiz_setup.accent + '29' "

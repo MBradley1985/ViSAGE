@@ -6122,11 +6122,18 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "color:#7FDBFF;padding:2px 0 8px;display:block;"
                     ),
                 )
-                # No SED data → just say so (the LightSAGE run had SED off).
+                # No SED data → just say so: the LightSAGE run had SED off,
+                # or the model saved no star-formation histories (MIMIC).
                 html.Div(
                     "This lightcone was built without synthetic photometry. "
                     "Re-run the LightSAGE flow with SED enabled to use this.",
-                    v_show=("!has_sed_data",),
+                    v_show=("!has_sed_data && spec_ok",),
+                    style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
+                )
+                html.Div(
+                    "This lightcone's model saved no star-formation "
+                    "histories, so it has no photometry.",
+                    v_show=("!has_sed_data && !spec_ok",),
                     style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
                 )
                 with v3.VBtnToggle(

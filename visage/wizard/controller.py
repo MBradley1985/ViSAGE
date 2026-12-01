@@ -387,8 +387,10 @@ unpatch() {{
     exit "$status"
 }}
 trap unpatch EXIT
+TRIED=()
 for P in "$PATCH_DIR"/*.patch; do
     [ -e "$P" ] || continue
+    TRIED+=("$(basename "$P")")
     if git apply --check "$P" 2>/dev/null; then
         git apply "$P"
         APPLIED+=("$P")
@@ -435,6 +437,9 @@ echo "==> Configuring (tools only, USE_MPI=OFF) ..."
 cmake -B bin -DCMAKE_BUILD_TYPE=Release -DUSE_MPI=OFF $EXTRA .
 echo "==> Building sage2kdtree + cli_lightcone ..."
 make -C bin -j"$NJOBS" sage2kdtree cli_lightcone
+# Which of ViSAGE's patches this build had (bin/ is build output, ignored
+# by git): ViSAGE rebuilds when it ships patches the tools don't have.
+printf '%s\n' "${{TRIED[@]}}" > bin/visage-patches
 echo "==> Done: $(ls bin/sage2kdtree bin/cli_lightcone 2>/dev/null)"
 """
 
@@ -3224,6 +3229,15 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         ]
         return (len(tools) > 0, tools)
 
+    def _lc_patched(self, lc: Path) -> bool:
+        """True when the built tools have every patch this ViSAGE ships
+        (the build lists them in bin/visage-patches)."""
+        try:
+            have = set((lc / "bin" / "visage-patches").read_text().split())
+        except OSError:
+            return False
+        return {p.name for p in _LC_PATCH_DIR.glob("*.patch")} <= have
+
     def _lc_script_path(self) -> Path:
         """Editable run script — kept in ~/.visage, never inside the repo."""
         return Path.home() / ".visage" / _LC_RUN_SCRIPT
@@ -3598,36 +3612,10 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             self._emit("LightSAGE not found — clone it first.", "err")
             self._set_choices([self._back_choice("lc_back_scan")])
             return
-
-        # Build ONLY the two tools — NOT SAGE. The repo's build_platform_aware.sh
-        # would clone + compile sage-model to make test data, but ViSAGE already
-        # manages SAGE (SAGE26) and feeds its HDF5 output in, so we skip it and
-        # run a leaner cmake build from a ViSAGE-managed helper in ~/.visage.
-        build_script = self._lc_build_script_path()
-        try:
-            build_script.parent.mkdir(parents=True, exist_ok=True)
-            self._write_unix_text(
-                build_script,
-                _LC_BUILD_SCRIPT_TEMPLATE.format(
-                    lc_dir=self._tc_path(self._lc_dir),
-                    patch_dir=self._tc_path(_LC_PATCH_DIR),
-                ),
-            )
-        except OSError as exc:
-            self._emit(f"Could not write build helper: {exc}", "err")
+        rc = await self._lc_compile()
+        if rc is None:
             self._set_choices([self._back_choice("lc_back_scan")])
             return
-        self._emit(
-            "Building the LightSAGE tools only (sage2kdtree, "
-            "cli_lightcone) — SAGE is not rebuilt; ViSAGE feeds SAGE26 output "
-            "into the pipeline.",
-            "info",
-        )
-        self._warn_crlf(
-            [self._lc_dir / "setup.sh", self._lc_dir / "install.sh"]
-        )
-        self._emit("C++/CMake build — this can take a few minutes ...", "info")
-        rc = await self._run_cmd(["bash", build_script], cwd=self._lc_dir)
         if rc != 0:
             self._emit(
                 "Build failed. See output above (check Boost/HDF5/CMake).",
@@ -3655,6 +3643,38 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
                 "warn",
             )
         await self._step_lc_config()
+
+    async def _lc_compile(self) -> int | None:
+        """Build LightSAGE's two tools with ViSAGE's patches; the build's
+        exit code, or None if its helper script couldn't be written."""
+        # Build ONLY the two tools — NOT SAGE. The repo's build_platform_aware.sh
+        # would clone + compile sage-model to make test data, but ViSAGE already
+        # manages SAGE (SAGE26) and feeds its HDF5 output in, so we skip it and
+        # run a leaner cmake build from a ViSAGE-managed helper in ~/.visage.
+        build_script = self._lc_build_script_path()
+        try:
+            build_script.parent.mkdir(parents=True, exist_ok=True)
+            self._write_unix_text(
+                build_script,
+                _LC_BUILD_SCRIPT_TEMPLATE.format(
+                    lc_dir=self._tc_path(self._lc_dir),
+                    patch_dir=self._tc_path(_LC_PATCH_DIR),
+                ),
+            )
+        except OSError as exc:
+            self._emit(f"Could not write build helper: {exc}", "err")
+            return None
+        self._emit(
+            "Building the LightSAGE tools only (sage2kdtree, "
+            "cli_lightcone) — SAGE is not rebuilt; ViSAGE feeds SAGE26 output "
+            "into the pipeline.",
+            "info",
+        )
+        self._warn_crlf(
+            [self._lc_dir / "setup.sh", self._lc_dir / "install.sh"]
+        )
+        self._emit("C++/CMake build — this can take a few minutes ...", "info")
+        return await self._run_cmd(["bash", build_script], cwd=self._lc_dir)
 
     async def _step_lc_config(self) -> None:
         """Edit run_lightcone.sh (both pipeline stages live in it), then run —
@@ -3771,6 +3791,16 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             self._set_choices([self._back_choice("lc_back_scan")])
             return
 
+        if not self._lc_patched(self._lc_dir):
+            self._emit(
+                "LightSAGE's tools were built without some of ViSAGE's "
+                "patches: building them again first.",
+                "info",
+            )
+            if await self._lc_compile() != 0:
+                self._emit("Could not rebuild LightSAGE's tools.", "err")
+                self._set_choices([self._back_choice("lc_back_scan")])
+                return
         self._emit("", "info")
         self._emit(
             "Running the lightcone pipeline (sage2kdtree → cli_lightcone).",

@@ -72,11 +72,13 @@ What **Install** does:
   comments), and **Run on**: 1 process, or 2, 4, 8 … up to your cores under
   MPI (`mpirun -np N`). MPI is offered when `mpirun` is installed and SAGE26 was
   built with it; otherwise the row says why.
-- **LightSAGE:** which SAGE26 model to build from (models without saved
-  star-formation histories are greyed out: they can't have photometry), how
-  much sky and how deep (presets, or Custom), the surveys to observe it with,
-  and the light: photometry, dust, infrared glow, emission lines, disk & bulge.
-  LightSAGE only takes SAGE26 output: a DarkSAGE or DustySAGE run is refused.
+- **LightSAGE:** which model to build from: a SAGE26 model or a MIMIC box
+  (see [MIMIC](mimic.md#lightcones)). Models without saved star-formation
+  histories are greyed out: they can't have photometry, so choosing one
+  switches photometry off and the surveys and light with it. Then how much sky
+  and how deep (presets, or Custom), the surveys to observe it with, and the
+  light: photometry, dust, infrared glow, emission lines, disk & bulge.
+  A DarkSAGE or DustySAGE run is refused.
 - **SAGEswarm:** the observations to match (each constraint, grouped), how hard
   to search (particles × iterations, with the number of SAGE26 runs that
   means), and the free parameters from its space file.
@@ -193,7 +195,16 @@ LightSAGE already includes is skipped.
 | Rotate spins with the box tiling | When a lightcone tiles copies of the box, each copy's axes are permuted. Positions and velocities were permuted but galaxy spins weren't, so each galaxy's orientation to the observer (its inclination) was wrong. Spins now get the same permutation, with the sign flip an axial vector takes when two axes swap (a mirror). |
 | Sort iterator for newer compilers | Newer C++ standard libraries (Xcode / Command Line Tools 27) sort through `it[n]`, which LightSAGE's sort iterator didn't support, so the tools no longer compiled. |
 
-A third patch rotates `SpinGas` and `SpinStars` with the box tiling too.
+A third patch rotates `SpinGas` and `SpinStars` with the box tiling too. A
+fourth lets LightSAGE build cones from models that don't write SAGE26's disc
+and bulge star formation rates, cold gas or disc radius (MIMIC's SAGE16 and
+HOD): it copies those fields only when the model writes them, and
+gives its own `sfr` column (disc plus bulge) only to a model with both. SAGE26
+cones are unchanged, field for field.
+
+The tools list the patches they were built with (`bin/visage-patches`, build
+output git ignores). When ViSAGE ships a patch the tools don't have, it builds
+them again before the next lightcone.
 
 ## Closing
 

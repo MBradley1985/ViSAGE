@@ -37,6 +37,17 @@ RENAME = {
     "SupernovaOutflowRate": "OutflowRate",
     "Rheat": "r_heat",
 }
+# The converted run's folder inside MIMIC's output folder. MIMIC's own
+# per-file tables (model_000.hdf5, ...) look like SAGE rank files to
+# LightSAGE, so ViSAGE's model_0.hdf5 sits apart from them.
+FOLDER = "visage"
+
+
+def converted(out_dir: str | Path) -> Path:
+    """Where `convert` writes a MIMIC run's file for ViSAGE."""
+    return Path(out_dir) / FOLDER / "model_0.hdf5"
+
+
 # MIMIC's default UniqueGalaxyID forest multiplier (simulation_info.yaml
 # unique_galaxy_id_multiplier): forest = ID // this, as in SAGE.
 DEFAULT_MULFAC = 10**9
@@ -119,7 +130,7 @@ def _sage_layout(gals: np.ndarray) -> np.ndarray:
 def convert(
     out_dir: str | Path, info: str | Path, alist: str | Path, model: str
 ) -> Path:
-    """Write the MIMIC run in `out_dir` as `out_dir/model_0.hdf5`; the
+    """Write the MIMIC run in `out_dir` as `converted(out_dir)`; the
     path. `info` is the run's simulation_info.yaml, `alist` its snapshot
     scale factors, `model` the name the header records."""
     out_dir = Path(out_dir)
@@ -129,7 +140,8 @@ def convert(
     a = np.loadtxt(alist)
     sim = yaml.safe_load(Path(info).read_text()).get("simulation", {})
     mulfac = int(sim.get("unique_galaxy_id_multiplier", DEFAULT_MULFAC))
-    out = out_dir / "model_0.hdf5"
+    out = converted(out_dir)
+    out.parent.mkdir(exist_ok=True)
     with h5py.File(master_path, "r") as master, h5py.File(out, "w") as f:
         write_header(f, simulation(info), Path(alist), model)
         # One file: never pair it with MIMIC's own model_000.hdf5 and kin.
@@ -189,13 +201,14 @@ def write_par(
     info: str | Path,
     trees: dict,
 ) -> Path:
-    """A SAGE-style .par for the converted run, so ViSAGE opens it as it
-    opens any model (galaxies from `out_dir`, haloes from the trees).
+    """A SAGE-style .par for the converted run, so ViSAGE and LightSAGE
+    open it as any model (galaxies from `converted(out_dir)`, haloes from
+    the trees).
     `trees` holds the run's input: simulation_dir, tree_name, tree_type,
     first_file, last_file and snapshot_list_file."""
     p = simulation(info)
     lines = {
-        "OutputDir": f"{Path(out_dir)}/",
+        "OutputDir": f"{converted(out_dir).parent}/",
         "FileNameGalaxies": "model",
         "OutputFormat": "sage_hdf5",
         "FirstFile": trees["first_file"],

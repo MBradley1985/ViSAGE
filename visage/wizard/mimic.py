@@ -23,6 +23,7 @@ from pathlib import Path
 
 import yaml
 
+from visage.io import mimic_hdf5
 from visage.wizard import mimic_pipeline as mp
 
 MIMIC_REPO = "https://github.com/darrencroton/mimic.git"
@@ -148,12 +149,22 @@ class MimicMixin:
         return self._mimic_dir / "output" / "visage"
 
     def _mimic_models(self) -> list[dict]:
-        from visage.utils.discover import find_models
-
+        """Every MIMIC box ViSAGE made: its .par and converted file (in the
+        run's visage/ folder; a box made before that, beside MIMIC's own
+        files)."""
         if not getattr(self, "_mimic_dir", None):
             return []
         out = self._mimic_out()
-        return find_models(out, par_dir=out)
+        if not out.is_dir():
+            return []
+        found = []
+        for par in sorted(out.glob("*.par")):
+            run = out / par.stem
+            for hdf5 in (mimic_hdf5.converted(run), run / "model_0.hdf5"):
+                if hdf5.is_file():
+                    found.append({"name": par.stem, "par": par, "hdf5": hdf5})
+                    break
+        return found
 
     def _mimic_info(self, sim: str) -> dict:
         path = self._mimic_dir / "simulations" / sim / "simulation_info.yaml"
@@ -894,7 +905,7 @@ class MimicMixin:
                 return
             self._mb_done.append(name)
             loop = asyncio.get_running_loop()
-            path = self._mimic_out() / name / "model_0.hdf5"
+            path = mimic_hdf5.converted(self._mimic_out() / name)
             nums = await loop.run_in_executor(None, _summary, path)
             self._mb_row(
                 i,
@@ -920,8 +931,6 @@ class MimicMixin:
     async def _mimic_one(self, name, text, trees, pkg, sim) -> int:
         """One box: run file, MIMIC, conversion and .par; MIMIC's exit
         code (1 if the conversion failed)."""
-        from visage.io import mimic_hdf5
-
         out = self._mimic_out()
         run_dir = out / name
         if run_dir.exists():
@@ -1221,7 +1230,7 @@ def _smf_png(boxes: list) -> str:
     drawn = 0
     for label, colour, folder in boxes:
         try:
-            mstar, _sfr, vol = _galaxies(folder / "model_0.hdf5")
+            mstar, _sfr, vol = _galaxies(mimic_hdf5.converted(folder))
         except (OSError, KeyError, IndexError):
             continue
         if not (mstar > 0).any():
