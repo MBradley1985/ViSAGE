@@ -11,7 +11,7 @@ from visage.io.lightcone_reader import load_lightcone_snapshot
 from visage.io.snapshot_table import SnapshotTable
 from visage.scene.galaxy_layer import GalaxyLayer
 from visage.scene.halo_layer import HaloLayer
-from visage.scene.model import Model, _OPTIONAL_FIELDS
+from visage.scene.model import Model, _OPTIONAL_FIELDS, with_totals
 
 
 class _LightconeLoader:
@@ -171,6 +171,7 @@ class LightconeModel(Model):
             for ui_key, hdf_field in _OPTIONAL_FIELDS.items()
         }
         self.fields_available["mean_age"] = False
+        with_totals(self.fields_available)
         # Synthetic photometry bands present in this cone (empty if the
         # lightcone wasn't run through the SED stage) — data-dependent, so
         # this can't live in the fixed _OPTIONAL_FIELDS map.

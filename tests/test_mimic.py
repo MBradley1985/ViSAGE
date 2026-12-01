@@ -71,20 +71,35 @@ def test_convert_joins_files_and_renames(tmp_path):
         assert list(g["Posx"][:]) == [0, 1, 0, 1, 2]
         assert list(g["GalaxyIndex"][:]) == [0, 1, 10, 11, 12]
         assert list(g["CentralGalaxyIndex"][:]) == [0, 0, 10, 10, 10]
-        # SAGE16's single rate stands in for SAGE26's disc and bulge.
-        assert list(g["SfrDisk"][:]) == [1] * 5
-        assert list(g["SfrBulge"][:]) == [0] * 5
+        # SAGE16's one rate stays one total: no disc/bulge split made up.
+        assert list(g["StarFormationRate"][:]) == [1] * 5
+        assert "SfrDisk" not in g and "SfrBulge" not in g
         sim = f["Header/Simulation"].attrs
         assert sim["box_size"] == 62.5 and sim["hubble_h"] == 0.73
         assert f["Header/Runtime"].attrs["PartMass"] == 0.0860657
         assert f["Header/Misc"].attrs["num_cores"] == 1
 
 
-def test_halos_only_gets_empty_galaxies(tmp_path):
+def test_halos_only_writes_only_what_mimic_wrote(tmp_path):
     path = _convert(tmp_path, [])
     with h5py.File(path, "r") as f:
-        for field in mh.CORE:
-            assert list(f["Snap_1"][field][:]) == [0] * 5
+        for field in ("StellarMass", "BulgeMass", "ColdGas", "SfrDisk"):
+            assert field not in f["Snap_1"]
+
+
+def test_reader_takes_a_total_sfr_and_no_masses(tmp_path):
+    from visage.io.galaxy_reader import load_galaxy_snapshot
+    from visage.scene.model import with_totals
+
+    path = _convert(tmp_path, ["Mvir", "StellarMass", "StarFormationRate"])
+    g = load_galaxy_snapshot(path, 1, min_stellar_mass=0, hubble_h=0.73)
+    assert not g.sfr_split and list(g.sfr) == [1] * 5
+    assert with_totals({"sfr_total": True})["sfr"]
+    assert not with_totals({"sfr_disk": True})["sfr"]
+    (tmp_path / "h").mkdir()
+    bare = _convert(tmp_path / "h", ["Mvir"])
+    h = load_galaxy_snapshot(bare, 1, min_stellar_mass=0, hubble_h=0.73)
+    assert h.count == 0 or not h.stellar_mass.any()
 
 
 def test_sage_files_reads_the_converted_run(tmp_path):

@@ -186,7 +186,7 @@ def smf_z(p):
     "Cosmic density",
     "sfrd",
     "SFR density",
-    ("SfrDisk", "SfrBulge"),
+    ("SFR"),
     group=False,
 )
 def sfrd(p):
@@ -324,7 +324,7 @@ def smd(p):
     "Relations by redshift",
     "sfr_z",
     "SFR vs stellar mass by redshift",
-    ("StellarMass", "SfrDisk", "SfrBulge"),
+    ("StellarMass", "SFR"),
     group=False,
 )
 def sfr_z(p):
@@ -415,7 +415,7 @@ def smf_evolution(p):
     "Mass functions",
     "sfrf",
     "SFR function by redshift",
-    ("SfrDisk", "SfrBulge"),
+    ("SFR"),
     group=False,
 )
 def sfrf(p):
@@ -487,7 +487,7 @@ def bhmf(p):
     "Relations by redshift",
     "quenched_z",
     "Quenched fraction by redshift",
-    ("StellarMass", "SfrDisk", "SfrBulge", "Type"),
+    ("StellarMass", "SFR", "Type"),
     group=False,
 )
 def quenched_z(p):
@@ -712,7 +712,7 @@ def cs_fraction(p):
     "Centrals and satellites",
     "cs_massive",
     "Massive quiescent: centrals and satellites",
-    ("StellarMass", "SfrDisk", "SfrBulge", "Type"),
+    ("StellarMass", "SFR", "Type"),
     group=False,
 )
 def cs_massive(p):
@@ -745,7 +745,7 @@ def cs_massive(p):
     "Centrals and satellites",
     "quenched_counts",
     "Quenched central and satellite counts",
-    ("StellarMass", "SfrDisk", "SfrBulge", "Type"),
+    ("StellarMass", "SFR", "Type"),
     group=False,
 )
 def quenched_counts(p):

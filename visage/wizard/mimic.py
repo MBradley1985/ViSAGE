@@ -1170,7 +1170,11 @@ def _galaxies(path: Path):
         )
         g = f[f"Snap_{snaps[-1]}"]
         mstar = g["StellarMass"][:] * 1e10 / h
-        sfr = g["SfrDisk"][:] + g["SfrBulge"][:]
+        sfr = (
+            g["StarFormationRate"][:]
+            if "StarFormationRate" in g
+            else g["SfrDisk"][:] + g["SfrBulge"][:]
+        )
     return np.asarray(mstar, float), np.asarray(sfr, float), (box / h) ** 3
 
 

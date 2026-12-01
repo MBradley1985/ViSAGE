@@ -67,10 +67,14 @@ _HALO_MODES = [
 _GALAXY_MODES = [
     # Special / computed — always available
     {"title": "Structure", "value": "structure"},
-    {"title": labels.name("stellar_mass"), "value": "stellar_mass"},
-    {"title": labels.name("sfr"), "value": "sfr"},
-    {"title": labels.name("ssfr"), "value": "ssfr"},
-    {"title": labels.name("bt"), "value": "bt"},
+    {
+        "title": labels.name("stellar_mass"),
+        "value": "stellar_mass",
+        "requires": "stellar_mass",
+    },
+    {"title": labels.name("sfr"), "value": "sfr", "requires": "sfr"},
+    {"title": labels.name("ssfr"), "value": "ssfr", "requires": "sfr"},
+    {"title": labels.name("bt"), "value": "bt", "requires": "bulge_mass"},
     {"title": labels.name("age"), "value": "age", "requires": "mean_age"},
     {"title": labels.name("type"), "value": "type"},
     # Alphabetical — optional SAGE26 properties
@@ -79,7 +83,11 @@ _GALAXY_MODES = [
         "value": "bh_mass",
         "requires": "bh_mass",
     },
-    {"title": labels.name("bulge_mass"), "value": "bulge_mass"},
+    {
+        "title": labels.name("bulge_mass"),
+        "value": "bulge_mass",
+        "requires": "bulge_mass",
+    },
     {
         "title": labels.name("bulge_radius"),
         "value": "bulge_radius",
@@ -90,7 +98,11 @@ _GALAXY_MODES = [
         "value": "cgm_gas",
         "requires": "cgm_gas",
     },
-    {"title": labels.name("cold_gas"), "value": "cold_gas"},
+    {
+        "title": labels.name("cold_gas"),
+        "value": "cold_gas",
+        "requires": "cold_gas",
+    },
     {
         "title": labels.name("cooling"),
         "value": "cooling",

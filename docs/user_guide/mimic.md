@@ -136,11 +136,18 @@ python -m visage.io.mimic_hdf5 OUTPUT_DIR --info SIMULATION_INFO_YAML --alist SN
 | | SAGE16 | SAGE26 | Halos only |
 |---|---|---|---|
 | Haloes, galaxies, Structure tab | yes | yes | haloes only |
-| Card, colours, filters, plots | the fields it has | yes | no |
+| Card, colours, filters, plots | the fields it writes | yes | no |
 | HD galaxies | discs and bulges | yes | no |
 | Find, history, tracking | yes | yes | haloes |
 | H₂, CGM, feedback-free bursts, regimes | not in the model | yes | no |
-| Photometry, lightcones | no | no | no |
+| Photometry | no | no | no |
+
+The converted file holds only what MIMIC wrote, under the names ViSAGE looks
+up (`Pos` split into `Posx`, `Posy`, `Posz`; `UniqueGalaxyID` as
+`GalaxyIndex`; `MostBoundID` as `SimulationHaloIndex`; `EjectedGas` as
+`EjectedMass`). Nothing is derived or filled in: a package that writes no
+stellar masses or star formation rates (Halos only, HOD) has none to colour,
+filter, plot or show on the card, and those options aren't offered.
 
 Each field keeps MIMIC's own units and description (its `Units` and
 `Description` attributes). SAGE16's merger times are cosmic times in Gyr/h,
@@ -150,10 +157,17 @@ ghost flag (`HODGhost`, `ShamGhost`); as MIMIC's documentation says to, the
 galaxies are the rows whose flag is 0. HOD's galaxies have no masses, so
 none is cut by mass and each shows as a neutral point; SHAM's have stars
 and no gas, so their stellar layers show at box scale.
-SAGE16 writes one star formation rate, which ViSAGE treats as the disc's.
-MIMIC doesn't record which galaxy a merging galaxy joins, so tracking stops
-where a galaxy merges. Its output has no star formation histories, so there's
-no photometry.
+SAGE16 writes one total star formation rate (`StarFormationRate`), not disc
+and bulge rates, so ViSAGE uses it as the total and offers no disc or bulge
+SFR; HD draws its star-forming light in the disc. MIMIC doesn't record which
+galaxy a merging galaxy joins, so tracking stops where a galaxy merges.
+
+Photometry needs each galaxy's full star formation history (SAGE26's
+`SaveFullSFH`). MIMIC's SAGE26 package keeps only SAGE26's ten-bin history
+within each step, which it doesn't write, and its README lists `SaveFullSFH`
+as unsupported, so no MIMIC package writes the history and ViSAGE offers no
+photometry for MIMIC boxes. If a future MIMIC writes it, the box gets
+photometry as a SAGE26 box does.
 
 ## Credits
 

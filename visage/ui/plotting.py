@@ -41,9 +41,19 @@ def _present(scene) -> set:
     model = scene.active_model
     lc = getattr(model, "_lc", None)
     if lc is not None:
-        return {f.lower() for f in lc.present_fields}
+        return with_sfr({f.lower() for f in lc.present_fields})
     with open_snapshot(scene._cfg.hdf5_path, scene.current_snap) as group:
-        return {str(k).lower() for k in group.keys()} if group else set()
+        return with_sfr(
+            {str(k).lower() for k in group.keys()} if group else set()
+        )
+
+
+def with_sfr(fields: set) -> set:
+    """`fields`, with "sfr" when the model writes a total star formation
+    rate: one dataset (StarFormationRate), or disc and bulge rates."""
+    if "starformationrate" in fields or {"sfrdisk", "sfrbulge"} <= fields:
+        return fields | {"sfr"}
+    return fields
 
 
 def plot_groups(scene) -> list:

@@ -128,7 +128,7 @@ DIALS = [
         0.0,
         14.0,
         0.1,
-        None,
+        "stellar_mass",
         lambda h, g: _lg(g.stellar_mass),
     ),
     (
@@ -140,7 +140,7 @@ DIALS = [
         -6.0,
         5.0,
         0.1,
-        None,
+        "sfr",
         lambda h, g: _lg(g.sfr, 1e-6),
     ),
     (
@@ -152,7 +152,7 @@ DIALS = [
         -14.0,
         0.0,
         0.1,
-        None,
+        "sfr",
         lambda h, g: _lg(g.ssfr, 1e-14),
     ),
     (
@@ -164,7 +164,7 @@ DIALS = [
         0.0,
         14.0,
         0.1,
-        None,
+        "cold_gas",
         lambda h, g: _lg(g.cold_gas),
     ),
     (
@@ -176,7 +176,7 @@ DIALS = [
         0.0,
         14.0,
         0.1,
-        None,
+        "bulge_mass",
         lambda h, g: _lg(g.bulge_mass),
     ),
     (
@@ -188,7 +188,7 @@ DIALS = [
         0.0,
         1.0,
         0.02,
-        None,
+        "bulge_mass",
         lambda h, g: np.clip(
             g.bulge_mass / np.maximum(g.stellar_mass, 1.0), 0.0, 1.0
         ),

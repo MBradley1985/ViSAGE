@@ -193,6 +193,15 @@ def _bulge_history(sfh, bulge_raw: float):
     return np.stack([disk * (1 - f), bulge + f * disk])
 
 
+def _sfr_parts(snap, i) -> tuple[float, float]:
+    """Disc and bulge star formation rates. A model that writes only a
+    total (MIMIC's SAGE16) has no bulge rate, so HD draws all of it as
+    the disc's star-forming light."""
+    if getattr(snap, "sfr_split", True):
+        return _field(snap, "sfr_disk", i), _field(snap, "sfr_bulge", i)
+    return _field(snap, "sfr", i), 0.0
+
+
 def _field(snap, name, i, default=0.0):
     arr = getattr(snap, name, None)
     if arr is None or i >= len(arr):
@@ -293,8 +302,8 @@ def sage_galaxy_from_snapshot(
         h1_gas=_field(snap, "h1_gas", i),
         metals_cold_gas=_field(snap, "metals_cold_gas", i),
         bh_mass=_field(snap, "bh_mass", i),
-        sfr_disk=_field(snap, "sfr_disk", i),
-        sfr_bulge=_field(snap, "sfr_bulge", i),
+        sfr_disk=_sfr_parts(snap, i)[0],
+        sfr_bulge=_sfr_parts(snap, i)[1],
         disk_radius_kpc=(
             _field(snap, "disk_radius", i)
             or _extra(snap, "StellarDiscScaleRadius", i)
@@ -600,8 +609,7 @@ def _disc_screen(snap, i: int, hubble_h: float) -> float:
     gal.cold_gas = _field(snap, "cold_gas", i) * mass
     gal.metals_cold_gas = _field(snap, "metals_cold_gas", i) * mass
     gal.h2_gas = _field(snap, "h2_mass", i) * mass
-    gal.sfr_disk = _field(snap, "sfr_disk", i)
-    gal.sfr_bulge = _field(snap, "sfr_bulge", i)
+    gal.sfr_disk, gal.sfr_bulge = _sfr_parts(snap, i)
     return disc_screen(
         p,
         _field(snap, "bulge_mass", i),

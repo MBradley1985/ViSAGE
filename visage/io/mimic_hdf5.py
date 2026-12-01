@@ -4,7 +4,9 @@ MIMIC (github.com/darrencroton/mimic) writes `model.hdf5`, a master file
 whose `SnapNNN/FileNNN/Galaxies` links point at one table of galaxies per
 input tree file. ViSAGE reads SAGE26's layout, so a finished run is
 converted to `model_0.hdf5`, with `Snap_<n>` groups of one dataset per field
-and a `Header`, through the same writer as DarkSAGE and DustySAGE.
+and a `Header`, through the same writer as DarkSAGE and DustySAGE. Only what
+MIMIC wrote goes in, under the names ViSAGE looks up: nothing is derived or
+filled in, so a package's output speaks for itself.
 
 MIMIC keeps the cosmology with the simulation, not the output, so it comes
 from the run's `simulation_info.yaml`. MIMIC doesn't write merger links
@@ -38,8 +40,6 @@ RENAME = {
 # MIMIC's default UniqueGalaxyID forest multiplier (simulation_info.yaml
 # unique_galaxy_id_multiplier): forest = ID // this, as in SAGE.
 DEFAULT_MULFAC = 10**9
-# Fields every ViSAGE run has; a model without them (halos-only) gets zeros.
-CORE = ("StellarMass", "BulgeMass", "ColdGas", "SfrDisk", "SfrBulge")
 
 
 def simulation(info: str | Path) -> dict:
@@ -69,20 +69,15 @@ def read_snapshot(master: h5py.File, snap: int) -> np.ndarray | None:
 
 
 def _fields(gals: np.ndarray) -> dict:
-    """SAGE26's fields that MIMIC gives another way, or not at all."""
+    """MIMIC's own values under the names ViSAGE looks them up by. Nothing
+    MIMIC didn't write is added: a package without stellar masses or star
+    formation rates (halos-only, HOD) has none, and SAGE16's one
+    StarFormationRate stays one total."""
     names = gals.dtype.names
-    n = len(gals)
     out = {new: gals[old] for old, new in IDS.items() if old in names}
     if "MostBoundID" in names:
         # As SAGE26 names a galaxy's halo: its most bound particle's ID.
-        out["SimulationHaloIndex"] = np.abs(gals["MostBoundID"])
-    if "SfrDisk" not in names and "StarFormationRate" in names:
-        # SAGE16 writes one rate; its bursts are not kept apart.
-        out["SfrDisk"] = gals["StarFormationRate"]
-        out["SfrBulge"] = np.zeros(n, np.float32)
-    for field in CORE:
-        if field not in names and field not in out:
-            out[field] = np.zeros(n, np.float32)
+        out["SimulationHaloIndex"] = gals["MostBoundID"]
     return out
 
 
