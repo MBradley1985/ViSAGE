@@ -29,6 +29,8 @@ import time
 from pathlib import Path
 
 from visage.wizard.family import FAMILY
+from visage.wizard.mimic import FOLDER as MIMIC_FOLDER
+from visage.wizard.mimic import MIMIC_REPO
 
 from visage.wizard.screens import _ANSI
 
@@ -151,6 +153,7 @@ class InstallMixin:
                     "sage26": self._install_sage26,
                     "sagelightcone": self._install_lightsage,
                     "sageswarm": self._install_sageswarm,
+                    "mimic": self._install_mimic,
                 }[mode]()
         except Exception as exc:  # keep the screen usable
             ok, sub = False, f"Stopped: {exc}"
@@ -326,6 +329,7 @@ class InstallMixin:
             "sage26": "SAGE26",
             "sagelightcone": "LightSAGE",
             "sageswarm": "SAGEswarm",
+            "mimic": MIMIC_FOLDER,
             **{m: FAMILY[m]["folder"] for m in FAMILY},
         }[mode]
         here = self._repo_of(mode)
@@ -348,6 +352,7 @@ class InstallMixin:
             "sage26": c._SAGE26_REPO,
             "sagelightcone": c._LIGHTSAGE_REPO,
             "sageswarm": c._SAGESWARM_REPO,
+            "mimic": MIMIC_REPO,
             **{m: FAMILY[m]["repo"] for m in FAMILY},
         }[mode]
         try:
@@ -367,6 +372,9 @@ class InstallMixin:
             if mode in FAMILY:
                 self._family_dirs[mode] = target
                 ok, sub = await self._install_family(mode)
+            elif mode == "mimic":
+                self._mimic_dir = target
+                ok, sub = await self._install_mimic()
             elif mode == "sage26":
                 self._sage26_dir = target
                 ok, sub = await self._install_sage26()

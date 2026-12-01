@@ -144,6 +144,7 @@ def main() -> None:
             box_views(req) if req["mode"] == "box" else cone_views(req, rows)
         )
     sample = local_sample(req, rows)
+    tiles = []  # each plot as an image, for the grid
     with style.context(opts.dark):
         for n, key in enumerate(keys):
             spec = PLOTS[key]
@@ -157,7 +158,14 @@ def main() -> None:
                 print(f"failed {spec['title']}: {exc!s}", flush=True)
                 continue
             stem = Path(req["out_dir"]) / f"{key}_{req['stamp']}"
+            if req.get("grid"):
+                tiles.append(style.image(fig))
             style.save(fig, stem, req["formats"])
+            print("made " + str(stem.with_suffix(".png")), flush=True)
+        if len(tiles) > 1:
+            print("progress 1.000 Grid", flush=True)
+            stem = Path(req["out_dir"]) / f"grid_{req['stamp']}"
+            style.save(style.grid(tiles, opts.dark), stem, req["formats"])
             print("made " + str(stem.with_suffix(".png")), flush=True)
     print("done", flush=True)
 

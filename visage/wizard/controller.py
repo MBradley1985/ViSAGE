@@ -11,6 +11,7 @@ from visage.utils import terminal
 from visage.wizard import toolchain as _toolchain
 from visage.wizard.family import FAMILY, FamilyMixin
 from visage.wizard.install import InstallMixin
+from visage.wizard.mimic import MimicMixin
 from visage.wizard.screens import SetupRunMixin
 
 _SAGE26_REPO = "https://github.com/MBradley1985/SAGE26.git"
@@ -123,6 +124,8 @@ _MODE_META = {
         # cropped and enlarged it.
         "fit": "contain",
         "icon": "mdi-orbit",
+        # Its own picture, small, in place of the icon.
+        "img": _wizard_image("sage26-icon.png"),
         "accent": "#22d3ee",
         "accent2": "#a78bfa",
     },
@@ -143,6 +146,16 @@ _MODE_META = {
         "icon": "mdi-chart-bubble",
         "accent": "#2dd4bf",
         "accent2": "#f59e0b",
+    },
+    "mimic": {
+        "title": "MIMIC",
+        "desc": "Run SAGE16, SAGE26 or halos only in a modular framework",
+        "bg": _wizard_image("mimic.png"),
+        "fit": "contain",
+        "icon": "mdi-drama-masks",
+        "img": _wizard_image("mimic-icon.png"),
+        "accent": "#2dbeba",
+        "accent2": "#1e3754",
     },
     "darksage": {
         "title": "DarkSAGE",
@@ -185,6 +198,13 @@ _MODE_ACTIONS = {
         "install": "sw_install",
         "update": "check_update",
         "clone": "sw_clone",
+    },
+    "mimic": {
+        "run": "mimic_run",
+        "load": "load",
+        "install": "mimic_install",
+        "update": "check_update",
+        "clone": "mimic_clone",
     },
     **{
         mode: {
@@ -233,6 +253,16 @@ _STEPS_SAGELIGHTCONE = [
     "Configure",
     "Run",
     "Done",
+]
+
+# MIMIC flow — same chip count (6).
+_STEPS_MIMIC = [
+    "Scan",
+    "Clone",
+    "Install",
+    "Build",
+    "Run MIMIC",
+    "Launch Explore",
 ]
 
 # SAGE26 is compiled from a ViSAGE-managed helper (kept in ~/.visage, like
@@ -701,11 +731,48 @@ def _sh_unquote(raw: str) -> tuple[str, str]:
     return raw, ""
 
 
+_YAML_PARAM = _re.compile(r"^(\s+)([A-Za-z]\w*):(\s*)([^#\n]*?)(\s*#.*)?$")
+
+
+def _yaml_params(text: str):
+    """(line number, match, section) for each line of a MIMIC run file's
+    `parameters:` block; the section is the comment heading above it."""
+    indent, section = None, "Other"
+    for i, line in enumerate(text.splitlines()):
+        if indent is None:
+            if line.strip() == "parameters:":
+                indent = len(line) - len(line.lstrip())
+            continue
+        if not line.strip():
+            continue
+        if len(line) - len(line.lstrip()) <= indent:
+            break  # out of the block
+        if line.lstrip().startswith("#"):
+            section = line.strip().lstrip("#").strip() or section
+            continue
+        m = _YAML_PARAM.match(line)
+        if m:
+            yield i, m, section
+
+
 def _parse_params(text: str, kind: str) -> list[dict]:
-    """Parse a .par ('par') or shell run-script ('sh') into an ordered list of
-    {key, label, value, hint} — one entry per KEY VALUE / VAR=value option."""
+    """Parse a .par ('par'), shell run-script ('sh') or MIMIC run file
+    ('yaml') into an ordered list of {key, label, value, hint} — one entry
+    per KEY VALUE / VAR=value / Key: value option."""
     params: list[dict] = []
     seen: set[str] = set()
+    if kind == "yaml":
+        for _i, m, section in _yaml_params(text):
+            params.append(
+                {
+                    "key": m.group(2),
+                    "label": m.group(2),
+                    "value": m.group(4).strip(),
+                    "hint": (m.group(5) or "").strip().lstrip("#").strip(),
+                    "section": section,
+                }
+            )
+        return params
     for line in text.splitlines():
         if kind == "par":
             if not line.strip() or line.lstrip().startswith("%"):
@@ -744,6 +811,15 @@ def _apply_params(text: str, params: list[dict], kind: str) -> str:
     """Write edited param values back into the original text, preserving
     indentation, key spacing, quoting and trailing comments."""
     vals = {p["key"]: str(p["value"]) for p in params}
+    if kind == "yaml":
+        lines = text.splitlines()
+        for i, m, _s in list(_yaml_params(text)):
+            if m.group(2) in vals:
+                lines[i] = (
+                    f"{m.group(1)}{m.group(2)}:{m.group(3) or ' '}"
+                    f"{vals[m.group(2)]}{m.group(5) or ''}"
+                )
+        return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
     out: list[str] = []
     for line in text.splitlines():
         if kind == "par":
@@ -800,7 +876,7 @@ def _latest_per_constraint(plots: list[dict]) -> list[dict]:
     return [best[g] for g in sorted(best)]
 
 
-class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
+class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
     def __init__(
         self,
         server,
@@ -903,6 +979,13 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         # LightSAGE config (run_lightcone.sh editor, lives in ~/.visage)
         self._st.wiz_lc_config_show = False
         self._st.wiz_lc_script_text = ""  # editable run_lightcone.sh contents
+        self._st.wiz_mimic_text = ""  # the MIMIC run file being set up
+        # MIMIC's builder: its page, the module being dragged, the
+        # library search and whether a module's notes are open.
+        self._st.wiz_mb = {}
+        self._st.mb_drag = -1
+        self._st.mb_lib_q = ""
+        self._st.mb_readme = False
         # Parameter form (labelled boxes) shown in place of the raw config
         # text.  Each option binds to its OWN top-level scalar state var
         # (wiz_pv_<i>) — trame reliably syncs those back, unlike nested edits
@@ -1185,6 +1268,10 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         elif target == "lc":
             self._st.wiz_lc_script_text = _apply_params(
                 str(self._st.wiz_lc_script_text or ""), params, kind
+            )
+        elif target == "mimic":
+            self._st.wiz_mimic_text = _apply_params(
+                str(self._st.wiz_mimic_text or ""), params, kind
             )
 
     # ------------------------------------------------------------------
@@ -1538,6 +1625,12 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             return []
         return find_models(d / "output", par_dir=d / "input")
 
+    def _other_models(self) -> list[dict]:
+        """Runs of DarkSAGE, DustySAGE and MIMIC, which open like any."""
+        return [
+            m for mode in FAMILY for m in self._family_models(mode)
+        ] + self._mimic_models()
+
     def _find_par_files(self) -> list[Path]:
         pars: list[Path] = []
         if self._sage26_dir:
@@ -1593,6 +1686,12 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             },
         }
         self._family_dirs = {m: self._find_family(m) for m in FAMILY}
+        self._mimic_dir = self._find_mimic()
+        self._status["mimic"] = {
+            "dir": self._mimic_dir,
+            "ready": self._mimic_ready(),
+            "n": len(self._mimic_models()),
+        }
         for m in FAMILY:
             self._status[m] = {
                 "dir": self._family_dirs[m],
@@ -1616,7 +1715,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         st = self._status[mode]
         if not st["dir"]:
             return "Not installed", False
-        if mode == "sage26" or mode in FAMILY:
+        if mode in ("sage26", "mimic") or mode in FAMILY:
             return (
                 ("Installed", True) if st["ready"] else ("Not compiled", False)
             )
@@ -1637,8 +1736,12 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             )
         self._st.wiz_home_cards = cards[: -len(FAMILY)]
         self._st.wiz_home_split = cards[-len(FAMILY) :]
-        n = len(self._models) + self._status.get("sagelightcone", {}).get(
-            "n", 0
+        # Everything Load lists: SAGE26 models, DarkSAGE, DustySAGE and
+        # MIMIC runs, and lightcones.
+        n = (
+            len(self._models)
+            + len(self._other_models())
+            + self._status.get("sagelightcone", {}).get("n", 0)
         )
         self._st.wiz_home_load = {
             "label": "Load a previous model",
@@ -1653,7 +1756,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         chips = []
         badge, ok = self._badge(mode)
         chips.append({"text": badge, "ok": ok})
-        if mode == "sage26" or mode in FAMILY:
+        if mode in ("sage26", "mimic") or mode in FAMILY:
             chips.append({"text": f"{st['n']} models", "ok": st["n"] > 0})
         elif mode == "sagelightcone":
             chips.append({"text": f"{st['n']} lightcones", "ok": st["n"] > 0})
@@ -1682,6 +1785,11 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             "sageswarm": {
                 "run": "Configure and run a calibration",
                 "install": "Install its Python packages",
+            },
+            "mimic": {
+                "run": "Build a model from its modules, then make boxes",
+                "load": "Open a box you have already made",
+                "install": "libyaml and HDF5, then compile it",
             },
             **{
                 m: {
@@ -1743,6 +1851,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             {
                 "sageswarm": _STEPS_SAGESWARM,
                 "sagelightcone": _STEPS_SAGELIGHTCONE,
+                "mimic": _STEPS_MIMIC,
             }.get(mode, _STEPS)
         )
 
@@ -1804,6 +1913,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             "sage26": self._sage26_dir,
             "sagelightcone": self._lc_dir,
             "sageswarm": self._sw_dir,
+            "mimic": getattr(self, "_mimic_dir", None),
             **self._family_dirs,
         }[mode]
 
@@ -1916,13 +2026,17 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         if models is None:
             self._models = self._find_models()
             # Runs of DarkSAGE and DustySAGE open like any other.
-            models = self._models + [
-                m for mode in FAMILY for m in self._family_models(mode)
-            ]
+            models = self._models + self._other_models()
         items = []
         for m in models:
             out = Path(m["hdf5"]).parent
-            files = sorted(out.glob("model_*.hdf5")) or [Path(m["hdf5"])]
+            # The rank files ViSAGE reads (model_0, model_1, ...), not
+            # MIMIC's own output beside them (model_000, model_001, ...).
+            files = sorted(
+                f
+                for f in out.glob("model_*.hdf5")
+                if _re.fullmatch(r"model_(0|[1-9]\d*)\.hdf5", f.name)
+            ) or [Path(m["hdf5"])]
             chips = self._file_meta(files)
             if len(files) > 1:
                 chips.insert(0, f"{len(files)} files")
@@ -1967,6 +2081,11 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
             items = self._model_items(self._family_models(mode))
             title, empty = "Load a model", (
                 f"No {FAMILY[mode]['title']} runs found yet. Run it first."
+            )
+        elif mode == "mimic":
+            items = self._model_items(self._mimic_models())
+            title, empty = "Load a box", (
+                "No MIMIC boxes found yet. Run MIMIC first."
             )
         elif mode == "sage26":
             items = self._model_items()
@@ -2067,6 +2186,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         if value == "su:reopen":
             await self._show_setup(self._setup_mode)
             return
+        if value.startswith("mb:"):
+            await self._mb_choose(value[len("mb:") :])
+            return
         if value.startswith("su:"):
             await self._setup_choose(value[len("su:") :])
             return
@@ -2088,7 +2210,15 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
 
         elif value.startswith("model:"):
             name = value[6:]
-            model = next((m for m in self._models if m["name"] == name), None)
+            # SAGE26's first, then DarkSAGE, DustySAGE and MIMIC runs.
+            model = next(
+                (
+                    m
+                    for m in self._models + self._other_models()
+                    if m["name"] == name
+                ),
+                None,
+            )
             if model:
                 await self._launch_explore(model["par"], model_name=name)
 
@@ -3710,7 +3840,10 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         )
 
     async def _launch_explore(
-        self, par_path: Path, model_name: str | None = None
+        self,
+        par_path: Path,
+        model_name: str | None = None,
+        extra: list[str] | None = None,
     ) -> None:
         name = model_name or par_path.stem
         self._st.wiz_step = 5
@@ -3723,5 +3856,5 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin):
         await asyncio.sleep(1.0)
 
         system.relaunch_visage(
-            ["--par", str(par_path), "--port", str(self._port)]
+            ["--par", str(par_path), "--port", str(self._port), *(extra or [])]
         )

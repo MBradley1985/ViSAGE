@@ -5,8 +5,9 @@ Launch Mode sets up and runs SAGE26, its two companion tools,
 [SAGEswarm](https://github.com/MBradley1985/SAGEswarm) (calibration), and two
 more of the SAGE family,
 [DarkSAGE](https://github.com/arhstevens/DarkSAGE) and
-[DustySAGE](https://github.com/dptriani/dusty-sage), without leaving the
-viewer: big buttons for each choice, a progress page for each run,
+[DustySAGE](https://github.com/dptriani/dusty-sage), and
+[MIMIC](mimic.md), a framework for building SAMs from modules, without
+leaving the viewer: big buttons for each choice, a progress page for each run,
 and the model opening straight in ViSAGE when it's done.
 
 ## Opening Launch Mode
@@ -19,13 +20,14 @@ visage
 Open the printed URL. From inside a model, the **Launch Mode** menu (the
 SAGE-logo button, top-left of the toolbar) lists **SAGE26**, **LightSAGE** and
 **SAGEswarm** (each opens that tool's page) and **Setup Wizard** (the home
-page), then the models opened this session. DarkSAGE and DustySAGE are on
-the home page.
+page), then the models opened this session. MIMIC, DarkSAGE and DustySAGE
+are on the home page.
 
 ## Home
 
 Picture cards, one per tool, each saying whether it's installed (DarkSAGE and
-DustySAGE share one, split corner to corner), and **Load a previous model**,
+DustySAGE share one, split corner to corner; [MIMIC](mimic.md) has its own
+pages for building a model), and **Load a previous model**,
 which lists every model and lightcone ViSAGE can find (size, date, galaxies,
 `.par`). Click one to open it.
 
@@ -156,9 +158,9 @@ The folder you launch from anchors the session:
 | What | Where |
 |---|---|
 | SAGE26, LightSAGE, SAGEswarm checkouts | The launch folder, its parent, then your home folder |
-| DarkSAGE, DustySAGE checkouts | Beside SAGE26, then as above |
+| DarkSAGE, DustySAGE, MIMIC checkouts | Beside SAGE26, then as above |
 | `.par` files | `<SAGE26>/input/` and `<launch folder>/input/` |
-| Models | `<SAGE26>/output/`, `<launch folder>/output/`, `<launch folder>/sage_outputs/`, and each DarkSAGE or DustySAGE checkout's `output/` |
+| Models | `<SAGE26>/output/`, `<launch folder>/output/`, `<launch folder>/sage_outputs/`, each DarkSAGE or DustySAGE checkout's `output/`, and MIMIC's `output/visage/` |
 | Lightcones | `<launch folder>/sage_outputs/` (each build in its own folder) |
 | Screenshots, recordings, exports | `<launch folder>/sage_outputs/session_<timestamp>/` |
 | Build and run scripts | `~/.visage/` (never inside a tool's checkout) |

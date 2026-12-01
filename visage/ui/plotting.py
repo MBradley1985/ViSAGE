@@ -102,6 +102,7 @@ def setup(server, scene, region_indices, open_image, refresh, out_dir) -> None:
     state.plot_filters = True
     state.plot_scatter = False
     state.plot_dark = True
+    state.plot_grid = False
     state.plot_colour = ""
     state.plot_colours = [{"title": "None", "value": ""}] + [
         {"title": k, "value": k}
@@ -159,6 +160,7 @@ def setup(server, scene, region_indices, open_image, refresh, out_dir) -> None:
         req = dict(
             plots=list(state.plot_selected),
             formats=list(state.plot_formats) or ["png"],
+            grid=bool(state.plot_grid),
             options=dict(
                 scatter=bool(state.plot_scatter),
                 dark=bool(state.plot_dark),
@@ -441,6 +443,14 @@ def tab(ctrl) -> None:
             v3.VCheckbox(
                 v_model=("plot_dark",),
                 label="Dark mode",
+                density="compact",
+                hide_details=True,
+                color="cyan",
+            )
+            # Also one figure of all the plots made, side by side.
+            v3.VCheckbox(
+                v_model=("plot_grid",),
+                label="Grid of the plots",
                 density="compact",
                 hide_details=True,
                 color="cyan",

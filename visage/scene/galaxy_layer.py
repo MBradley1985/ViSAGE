@@ -1049,24 +1049,49 @@ class GalaxyLayer:
         # Normally focus-only (a focus region active); at full-scene box scale
         # they'd be invisible.  The lightcone opts in via _show_inner_layers so
         # its galaxies get the extra disk/bulge definition everywhere.
+        # A galaxy with no gas (a model that assigns only stars, like
+        # MIMIC's SHAM) has no envelope to show at box scale, so its stellar
+        # layers are drawn there too; one with no mass at all (MIMIC's HOD)
+        # is drawn as a plain neutral point, where it is.
+        gasless = (
+            (snap.cold_gas <= 0) & (snap.hot_gas <= 0) & (snap.cgm_gas <= 0)
+        )
+        massless = gasless & (snap.stellar_mass <= 0)
+        if np.any(massless):
+            self._render_points(
+                pos[massless],
+                r_outer[massless],
+                dim if np.isscalar(dim) else np.asarray(dim)[massless],
+            )
         if self._focus_mask is not None or self._show_inner_layers:
+            inner = np.ones(snap.count, bool)
+            grow = 1.0
+        else:
+            # Stars alone, at box scale: drawn the size of the envelope a
+            # gas-rich galaxy gets, not as the detail inside one.
+            inner = gasless & ~massless
+            grow = 2.0
+        if np.any(inner):
             disk_mass = np.maximum(snap.stellar_mass - snap.bulge_mass, 0.0)
-            disk_scalar = _logn(disk_mass, 7.0, 12.0)
-            bulge_scalar = _logn(snap.bulge_mass, 6.0, 12.0)
+            disk_scalar = _logn(disk_mass, 7.0, 12.0)[inner]
+            bulge_scalar = _logn(snap.bulge_mass, 6.0, 12.0)[inner]
+            r_in = r_outer[inner] * grow
 
-            r_disk = (r_outer * 0.22 * (0.35 + 0.65 * disk_scalar)).astype(
+            r_disk = (r_in * 0.22 * (0.35 + 0.65 * disk_scalar)).astype(
                 np.float32
             )
-            r_bulge = (r_outer * 0.12 * (0.30 + 0.70 * bulge_scalar)).astype(
+            r_bulge = (r_in * 0.12 * (0.30 + 0.70 * bulge_scalar)).astype(
                 np.float32
             )
 
             weight = self._layer_weight(0.2, 0.5) * dim
+            if not np.isscalar(weight):
+                weight = np.asarray(weight)[inner]
             for rgba, radii_arr in [
                 (self._rgba(disk_scalar, "Blues_r", weight), r_disk),
                 (self._hue_rgba(bulge_scalar, _BULGE_RGB, weight), r_bulge),
             ]:
-                cloud = pv.PolyData(pos)
+                cloud = pv.PolyData(pos[inner])
                 cloud["rgba"] = rgba
                 cloud["radius"] = radii_arr
                 actor = self._pl.add_mesh(
@@ -1088,6 +1113,39 @@ class GalaxyLayer:
                     actor.SetVisibility(False)
                 self._track_opacity(actor, 0.2, 0.5)
                 self._actors.append(actor)
+
+    def _render_points(self, pos, r_outer, dim=1.0) -> None:
+        """Galaxies with no mass to show: small neutral points."""
+        weight = self._layer_weight(0.2, 0.5) * dim
+        if not np.isscalar(weight):
+            weight = np.asarray(weight)
+        cloud = pv.PolyData(pos)
+        cloud["rgba"] = self._hue_rgba(
+            np.full(len(pos), 0.85), (210, 220, 235), weight
+        )
+        # As big as a cold-gas envelope, and never smaller than 50 kpc/h:
+        # a galaxy placed in a halo it doesn't own (HOD's satellites) has
+        # no halo of its own to size it by.
+        cloud["radius"] = np.maximum(0.45 * r_outer, 0.05).astype(np.float32)
+        actor = self._pl.add_mesh(
+            cloud,
+            scalars="rgba",
+            rgb=True,
+            style="points_gaussian",
+            emissive=self._emissive,
+            opacity=self._layer_alpha(0.2, 0.5),
+            show_scalar_bar=False,
+            render=False,
+            reset_camera=False,
+        )
+        mp = actor.mapper
+        mp.SetScaleArray("radius")
+        mp.SetScaleFactor(1.0)
+        self._shape_splat(mp)
+        if not self._visible:
+            actor.SetVisibility(False)
+        self._track_opacity(actor, 0.2, 0.5)
+        self._actors.append(actor)
 
     def _render_outer_property(
         self,

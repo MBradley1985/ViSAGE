@@ -213,15 +213,19 @@ def cosmic_time_gyr(a: float, hubble_h: float, omega_m: float) -> float:
 
 
 def _since_myr(snap, name: str, i: int, hubble_h, z, omega_m) -> float:
-    """Myr since the event SAGE26 times in `name`, or -1 if none.  SAGE26
-    writes the event's lookback time from z = 0, in Myr/h, so the time
-    since it is that less the lookback time to the galaxy's own epoch."""
+    """Myr since the event timed in `name`, or -1 if none.  SAGE26 writes
+    the event's lookback time from z = 0, in Myr/h, so the time since it is
+    that less the lookback time to the galaxy's own epoch.  A file whose
+    `Units` say Gyr/h (SAGE16, as MIMIC writes it) holds the cosmic time of
+    the event instead."""
     t = _extra(snap, name, i, -1.0)
     if t <= 0:
         return -1.0
-    now = cosmic_time_gyr(1.0, hubble_h, omega_m) - cosmic_time_gyr(
-        1.0 / (1.0 + z), hubble_h, omega_m
-    )
+    epoch = cosmic_time_gyr(1.0 / (1.0 + z), hubble_h, omega_m)
+    units = (getattr(snap, "extra_units", None) or {}).get(name, "")
+    if units.replace(" ", "") == "Gyr/h":
+        return max(1e3 * (epoch - t / hubble_h), 0.0)
+    now = cosmic_time_gyr(1.0, hubble_h, omega_m) - epoch
     return max(t / hubble_h - 1e3 * now, 0.0)
 
 
@@ -312,6 +316,8 @@ def sage_galaxy_from_snapshot(
         qso_accretion=_extra(snap, "QuasarModeBHaccretionMass", i) * mass,
         dt_myr=dt,
         radio_accretion=_extra(snap, "RadioModeBHaccretionMass", i) * mass,
+        radio_known="RadioModeBHaccretionMass"
+        in (getattr(snap, "extra", None) or {}),
         radio_accretion_uncapped=_uncapped(snap, i, mass, dt),
         ics=_field(snap, "ics_mass", i),
         outflow_rate=_field(snap, "outflow_rate", i),

@@ -562,6 +562,30 @@ def _write_snapshot(group, gals: np.ndarray) -> None:
         group[field] = data
 
 
+def write_header(f, p: dict, alist: Path, model: str) -> None:
+    """SAGE26's `Header` group from .par-style values `p` (Hubble_h, Omega,
+    OmegaLambda, BoxLen or BoxSize, and any of PartMass, BaryonFrac, Yield,
+    RecycleFraction) and the snapshot scale factors in `alist`."""
+    a = np.loadtxt(alist)
+    hdr = f.create_group("Header")
+    sim = hdr.create_group("Simulation")
+    sim.attrs["hubble_h"] = float(p["Hubble_h"])
+    sim.attrs["omega_matter"] = float(p["Omega"])
+    sim.attrs["omega_lambda"] = float(p["OmegaLambda"])
+    sim.attrs["box_size"] = float(p.get("BoxLen", p.get("BoxSize", 0.0)))
+    sim.attrs["FileWithSnapList"] = str(alist)
+    sim.attrs["LastSnapshotNr"] = len(a) - 1
+    run = hdr.create_group("Runtime")
+    for key in ("PartMass", "BaryonFrac", "Yield", "RecycleFraction"):
+        if key in p:
+            run.attrs[key] = float(p[key])
+    hdr.create_group("Misc").attrs["sage_version"] = model
+    hdr.create_group("output_snapshots")
+    reds = hdr.create_group("snapshot_redshifts")
+    for i, z in enumerate(1 / a - 1):
+        reds.attrs[f"Snap_{i}"] = float(z)
+
+
 def convert(par: str | Path, header: str | Path, model: str) -> Path:
     """Write a run's binary output as `<OutputDir>/<name>_0.hdf5`; the path."""
     par = Path(par)
@@ -579,26 +603,9 @@ def convert(par: str | Path, header: str | Path, model: str) -> Path:
     if not files:
         raise FileNotFoundError(f"No {name}_z* files in {out_dir}")
     dtype = record_dtype(header, next(iter(files.values()))[0])
-    box = float(p.get("BoxLen", p.get("BoxSize", 0.0)))
     out = out_dir / f"{name}_0.hdf5"
     with h5py.File(out, "w") as f:
-        hdr = f.create_group("Header")
-        sim = hdr.create_group("Simulation")
-        sim.attrs["hubble_h"] = float(p["Hubble_h"])
-        sim.attrs["omega_matter"] = float(p["Omega"])
-        sim.attrs["omega_lambda"] = float(p["OmegaLambda"])
-        sim.attrs["box_size"] = box
-        sim.attrs["FileWithSnapList"] = str(alist)
-        sim.attrs["LastSnapshotNr"] = len(a) - 1
-        run = hdr.create_group("Runtime")
-        for key in ("PartMass", "BaryonFrac", "Yield", "RecycleFraction"):
-            if key in p:
-                run.attrs[key] = float(p[key])
-        hdr.create_group("Misc").attrs["sage_version"] = model
-        hdr.create_group("output_snapshots")
-        reds = hdr.create_group("snapshot_redshifts")
-        for i, z in enumerate(z_snap):
-            reds.attrs[f"Snap_{i}"] = float(z)
+        write_header(f, p, alist, model)
         for text, paths in files.items():
             gals = np.concatenate([read_galaxies(q, dtype) for q in paths])
             snap = int(np.abs(z_snap - float(text)).argmin())

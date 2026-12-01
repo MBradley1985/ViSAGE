@@ -8,6 +8,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Launch Mode: **MIMIC** ([darrencroton/mimic](https://github.com/darrencroton/mimic)), a framework for building semi-analytic models from modules, has its own card after SAGEswarm. **Clone** and **Install** set it up beside SAGE26 (libyaml and HDF5 checked, a build per package and simulation made on first use). Its SAGE16, SAGE26 and halos-only packages run on the trees already on the machine (mini-Millennium, micro-Uchuu). MIMIC's checkout is never changed.
+- MIMIC: **Build a model** shows the package's module library, the pipeline by stage (drag to reorder or move between stages, switch modules off, add or remove them) and the selected module's description, parameters and the properties it uses. Edits are made to the package's own run file, which MIMIC runs as shown.
+- MIMIC: **variants** as tabs (each a copy to change and compare), run one after another as separate boxes. The run page's board shows each box's changes, status, galaxies, stellar mass density and quenched fraction at z = 0, their stellar mass functions, and MIMIC's reason if it refuses a model. **Open all side by side** opens them together in Multi-box.
+- MIMIC: **Walk the trees** runs a model tree by tree or snapshot by snapshot (MIMIC's horizontal driver). The first snapshot-by-snapshot run on a simulation converts its trees once with MIMIC's own converter.
+- MIMIC: the **HOD** and **SHAM** packages (halo occupation and abundance matching). Their galaxy samples are the rows MIMIC doesn't flag as scaffold; HOD's massless galaxies show as neutral points.
+- MIMIC output is converted for the viewer (`python -m visage.io.mimic_hdf5`), with a `.par` for its trees.
+- `--side-by-side NAME` opens models beside the first at start, as the Launch menu's **+SBS** does.
+- SAGE26's card shows its own picture as its icon.
+- Plotting: **Grid of the plots** also makes one figure of all the plots made, side by side.
+- HD: a model that writes no radio-mode accretion (MIMIC) gets its jets from its radio-mode heating, the same quantity.
+- Galaxy fields keep their `Units` from the file, and HD reads merger times by them (SAGE16's are cosmic times in Gyr/h).
+- Record: **Capture** chooses **Whole window** (new default) or **View only**. Whole window records the ViSAGE tab exactly as it looks, with panels, top bar and the current info card. The browser records the tab and ViSAGE encodes it.
+- Record: **Quality** (Draft, Standard, High, Maximum) sets the recording bitrate, frame size, frame JPEG quality and the MOV's H.264 quality.
+
+### Fixed
+
+- Filters: the halo and galaxy dials draw on a page that opens with the panel already open (they stayed blank until the panel was reopened).
+- Explore: galaxies with stars but no gas, and galaxies with no masses, now show at box scale (they were drawn invisibly).
+- MIMIC's ID columns (`UniqueGalaxyID`, `UniqueCentralGalaxyID`, `MostBoundID`) aren't offered as filters or colours, as SAGE26's own IDs aren't.
+- **Load a previous model** opens DarkSAGE and DustySAGE runs (clicking one did nothing), counts them, and lists the size of the files the viewer reads.
+- View-only movies are cropped to the part of the view the side panel leaves clear, so the box sits centred as on screen, not pushed left.
+- View-only movies no longer paint an old-style info card on the frames.
+- Rotating recordings no longer switch the render window off-screen and back for every frame.
+
 ---
 
 ## [2.23.1] — 2026-11-29

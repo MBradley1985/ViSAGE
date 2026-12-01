@@ -3,6 +3,8 @@ from __future__ import annotations
 from trame.widgets import html
 from trame.widgets import vuetify3 as v3
 
+from visage.wizard.mimic_ui import mimic_board, mimic_build_view
+
 from visage.wizard.controller import WizardController, _STEPS, _MAX_PARAMS
 
 _WIZ_CSS = """
@@ -413,6 +415,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
             _mode_view(server)
             _pick_view(server)
             _setup_view(server)
+            mimic_build_view(server)
             _all_settings_view(server)
             _run_view(server)
             # Row wrapper — expands to two columns when an editor is visible.
@@ -659,8 +662,9 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
 
 
 def _home_view(server) -> None:
-    """Three big cards (SAGE26, LightSAGE, SAGEswarm) and a smaller Load
-    button: the Launch Mode home screen."""
+    """Big cards (SAGE26, LightSAGE, SAGEswarm, MIMIC, then DarkSAGE and
+    DustySAGE sharing one) and a smaller Load button: the Launch Mode home
+    screen."""
     choose = server.controller.wiz_choose
     with html.Div(
         v_if=("wiz_view === 'home'",),
@@ -672,7 +676,7 @@ def _home_view(server) -> None:
     ):
         with html.Div(
             style=(
-                "display:grid;grid-template-columns:repeat(4,minmax(0,1fr));"
+                "display:grid;grid-template-columns:repeat(5,minmax(0,1fr));"
                 "gap:24px;"
             ),
         ):
@@ -705,10 +709,21 @@ def _home_view(server) -> None:
                         "border:'1px solid ' + c.accent}",
                     ),
                 ):
-                    v3.VIcon(icon=("c.icon",), color=("c.accent",), size=30)
+                    # A tool's own picture where it has one, else its icon.
+                    html.Img(
+                        v_if=("c.img",),
+                        src=("c.img",),
+                        style="width:42px;height:42px;display:block;",
+                    )
+                    v3.VIcon(
+                        v_else=True,
+                        icon=("c.icon",),
+                        color=("c.accent",),
+                        size=30,
+                    )
                 html.Span(
                     "{{ c.title }}",
-                    style="font-size:2.4rem;font-weight:700;line-height:1.1;",
+                    style="font-size:2rem;font-weight:700;line-height:1.1;",
                 )
                 html.Span(
                     "{{ c.desc }}",
@@ -1639,6 +1654,8 @@ def _run_view(server) -> None:
                     alt="",
                     style="flex:1;min-width:60px;height:40px;",
                 )
+        # MIMIC: one row per box and their mass functions.
+        mimic_board(server)
         # Terminal (2/3) and what the run is making (1/3): one black
         # panel.
         with html.Div(

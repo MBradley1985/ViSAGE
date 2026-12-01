@@ -616,12 +616,15 @@ class CameraController:
         self._set_view_shift()
         self._pl.renderer.ResetCameraClippingRange()
 
+    def cover_px(self) -> int:
+        """Pixels on the right of the view the side panel covers."""
+        return _PANEL_PX if self._panel_open else 0
+
     def _set_view_shift(self) -> None:
         """Centre the picture in the clear view. The camera stays put, so
         everything still turns about what it is looking at."""
         w = self._pl.window_size[0]
-        cover = _PANEL_PX if self._panel_open else 0
-        self._pl.camera.SetWindowCenter(cover / w, 0.0)
+        self._pl.camera.SetWindowCenter(self.cover_px() / w, 0.0)
 
     def set_panel(self, is_open: bool) -> None:
         """The side panel opened or closed."""

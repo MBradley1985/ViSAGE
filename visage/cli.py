@@ -24,6 +24,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--side-by-side",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "Open this model beside the first, as the Launch menu's +SBS "
+            "does (Multi-box). Repeat for more; names as the menu lists them."
+        ),
+    )
+    p.add_argument(
         "--par-dir",
         metavar="DIR",
         default=None,
@@ -297,6 +307,7 @@ def _explore_mode(args) -> None:
         cache_gb=args.cache_gb,
         port=args.port,
         perf=args.perf,
+        side_by_side=args.side_by_side,
     )
     print("[3/4] Building scene and Trame UI...")
     print(f"Snapshot : {scene.snap_label}")

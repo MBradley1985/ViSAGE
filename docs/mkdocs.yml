@@ -88,6 +88,7 @@ nav:
       - Plotting: user_guide/plotting.md
       - Multi-Box Comparison: user_guide/multi_box.md
       - Launch Mode: user_guide/launch_mode.md
+      - MIMIC: user_guide/mimic.md
       - Lightcone Mode: user_guide/lightcone.md
       - Recording: user_guide/recording.md
       - Story Mode: user_guide/story_mode.md

@@ -1928,12 +1928,123 @@
     var t = st();
     if (!t || !t.watch) { setTimeout(watch, 300); return; }
     t.watch(['dial_items', 'dial_values', 'dial_halo', 'dial_gal'], all);
-    // (Until the server's first state arrives there is nothing to draw.)
+    // (Until the server's first state arrives there is nothing to draw,
+    // and on a page that opens with the Filters panel already open the
+    // state can arrive before the dials' hosts are built: keep trying
+    // until both dials are drawn.)
+    function drawn() {
+      return ['halo', 'gal'].every(function (s) {
+        var h = document.getElementById('dial-' + s);
+        return h && h.querySelector('svg');
+      });
+    }
     (function first(n) {
       all();
-      if (!(items && items.gal && items.gal.length) && n) setTimeout(function () { first(n - 1); }, 500);
+      var ready = items && items.gal && items.gal.length && drawn();
+      if (!ready && n) setTimeout(function () { first(n - 1); }, 500);
     })(40);
     // (The tab opening: the hosts exist from the start, but draw again.)
     t.watch(['nav_active_tab', 'panel_open'], function () { setTimeout(all, 60); });
   })();
+})();
+
+// ─── Record: Whole window ─────────────────────────────────────────────
+// With Capture set to Whole window, Start asks the browser to record this
+// tab (the click is needed for that, so it is caught here before Vuetify
+// sends it to the server), and Stop — or the browser's own "Stop sharing" —
+// uploads the video to /visage/record_upload.  The server makes frames of
+// it with ffmpeg and encodes them like any other recording.
+(function () {
+  var rec = null;  // {mr, stream, chunks, stopping}
+  function st(k) { try { return window.trame.state.get(k); } catch (e) { return undefined; } }
+  function trig(name, args) { try { window.trame.trigger(name, args || []); } catch (e) {} }
+  function failed(msg) { trig('rec_window_failed', [msg]); }
+
+  async function start() {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getDisplayMedia || !window.MediaRecorder) {
+      failed('this browser cannot record the window; use Capture: View only');
+      return;
+    }
+    var fps = Math.max(1, Math.min(60, +st('movie_fps') || 10));
+    var stream;
+    try {
+      stream = await md.getDisplayMedia({
+        video: { frameRate: { ideal: fps, max: fps }, displaySurface: 'browser' },
+        audio: false,
+        preferCurrentTab: true,       // Chrome: offer this tab first
+        selfBrowserSurface: 'include',
+        surfaceSwitching: 'exclude',
+        monitorTypeSurfaces: 'exclude',
+      });
+    } catch (e) {
+      failed('recording was not allowed (' + ((e && e.name) || 'refused') + ')');
+      return;
+    }
+    var types = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    var type = '';
+    for (var i = 0; i < types.length; i++) {
+      if (MediaRecorder.isTypeSupported(types[i])) { type = types[i]; break; }
+    }
+    var rates = st('rec_bitrates') || {};
+    var bps = rates[st('movie_quality')] || 25e6;
+    var mr;
+    try {
+      mr = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: bps }
+                                          : { videoBitsPerSecond: bps });
+    } catch (e) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      failed('the browser could not record (' + e.message + ')');
+      return;
+    }
+    rec = { mr: mr, stream: stream, chunks: [], stopping: false };
+    var mine = rec;
+    mr.ondataavailable = function (e) { if (e.data && e.data.size) mine.chunks.push(e.data); };
+    mr.onstop = function () { upload(mine); };
+    stream.getVideoTracks()[0].addEventListener('ended', stop);
+    mr.start(1000);
+    trig('rec_window_start');
+  }
+
+  function stop() {
+    if (!rec || rec.stopping) return;
+    rec.stopping = true;
+    trig('rec_window_stop');
+    try { rec.mr.stop(); } catch (e) { upload(rec); }
+    rec.stream.getTracks().forEach(function (t) { t.stop(); });
+  }
+
+  async function upload(r) {
+    if (rec === r) rec = null;
+    var blob = new Blob(r.chunks, { type: (r.mr && r.mr.mimeType) || 'video/webm' });
+    r.chunks = [];
+    if (!blob.size) { failed('nothing was recorded'); return; }
+    // (The server's key for this recording may still be on its way.)
+    var token = st('rec_token');
+    for (var i = 0; i < 50 && !token; i++) {
+      await new Promise(function (res) { setTimeout(res, 100); });
+      token = st('rec_token');
+    }
+    try {
+      var resp = await fetch('visage/record_upload?token=' + encodeURIComponent(token || ''),
+                             { method: 'POST', body: blob });
+      if (!resp.ok) throw new Error(resp.status + ' ' + (await resp.text()));
+    } catch (e) {
+      failed('the recording could not be saved (' + e.message + ')');
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('#btn-start-recording, #btn-stop-recording');
+    if (!b || st('movie_capture') !== 'window') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (b.id === 'btn-stop-recording') {
+      if (rec) stop();
+      // (A page reloaded mid-recording has nothing left to save.)
+      else if (st('recording_active')) failed('the page was reloaded during the recording');
+      return;
+    }
+    if (!rec && !st('recording_active')) start();
+  }, true);  // capture phase — before Vuetify sends the click to the server
 })();
