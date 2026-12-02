@@ -203,6 +203,7 @@ def create_app(
     lightcone_path: str | Path | None = None,
     perf: bool = False,
     min_particles: int | None = None,
+    side_by_side: list[str] | None = None,
 ):
     scene = Scene(
         primary_par_path=par_path,
@@ -1900,5 +1901,32 @@ def create_app(
             footer.height = 0
             footer.style = "display:none;"
             build_info_panel(server, scene)
+
+    if side_by_side:
+        # Models asked for on the command line open beside the first once
+        # the server is up, exactly as the Launch menu's +SBS opens them.
+        # (asyncio is the module's own import: importing it here would make
+        # it local to create_app and break every closure that uses it.)
+        beside = {"ready": False}
+
+        def _frame_all():
+            # As the toolbar's Reset: every box in view.
+            if beside["ready"] and hasattr(server.controller, "reset_camera"):
+                server.controller.reset_camera()
+
+        async def _open_beside():
+            for name in side_by_side:
+                await on_toggle_adjacent(name)
+            beside["ready"] = True
+            _frame_all()
+
+        server.controller.on_server_ready.add(
+            lambda **_: asyncio.ensure_future(_open_beside())
+        )
+        # A page that connects later starts from its own view: frame the
+        # boxes for it too, once it has settled.
+        server.controller.on_client_connected.add(
+            lambda **_: asyncio.get_event_loop().call_later(2.0, _frame_all)
+        )
 
     return server, scene

@@ -3,6 +3,8 @@ from __future__ import annotations
 from trame.widgets import html
 from trame.widgets import vuetify3 as v3
 
+from visage.wizard.mimic_ui import mimic_board, mimic_build_view
+
 from visage.wizard.controller import WizardController, _STEPS, _MAX_PARAMS
 
 _WIZ_CSS = """
@@ -413,6 +415,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
             _mode_view(server)
             _pick_view(server)
             _setup_view(server)
+            mimic_build_view(server)
             _all_settings_view(server)
             _run_view(server)
             # Row wrapper — expands to two columns when an editor is visible.
@@ -659,8 +662,9 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
 
 
 def _home_view(server) -> None:
-    """Three big cards (SAGE26, LightSAGE, SAGEswarm) and a smaller Load
-    button: the Launch Mode home screen."""
+    """Big cards (SAGE26, LightSAGE, SAGEswarm, MIMIC, then DarkSAGE and
+    DustySAGE sharing one) and a smaller Load button: the Launch Mode home
+    screen."""
     choose = server.controller.wiz_choose
     with html.Div(
         v_if=("wiz_view === 'home'",),
@@ -672,7 +676,7 @@ def _home_view(server) -> None:
     ):
         with html.Div(
             style=(
-                "display:grid;grid-template-columns:repeat(4,minmax(0,1fr));"
+                "display:grid;grid-template-columns:repeat(5,minmax(0,1fr));"
                 "gap:24px;"
             ),
         ):
@@ -705,10 +709,21 @@ def _home_view(server) -> None:
                         "border:'1px solid ' + c.accent}",
                     ),
                 ):
-                    v3.VIcon(icon=("c.icon",), color=("c.accent",), size=30)
+                    # A tool's own picture where it has one, else its icon.
+                    html.Img(
+                        v_if=("c.img",),
+                        src=("c.img",),
+                        style="width:42px;height:42px;display:block;",
+                    )
+                    v3.VIcon(
+                        v_else=True,
+                        icon=("c.icon",),
+                        color=("c.accent",),
+                        size=30,
+                    )
                 html.Span(
                     "{{ c.title }}",
-                    style="font-size:2.4rem;font-weight:700;line-height:1.1;",
+                    style="font-size:2rem;font-weight:700;line-height:1.1;",
                 )
                 html.Span(
                     "{{ c.desc }}",
@@ -1163,6 +1178,15 @@ def _setup_view(server) -> None:
                         "marginTop: g.small ? '0' : '6px'}",
                     ),
                 )
+                # Why a group can't be changed (e.g. no photometry).
+                html.Div(
+                    "{{ g.note }}",
+                    v_if=("g.note",),
+                    style=(
+                        "font-size:0.8rem;color:#94a3b8;text-align:center;"
+                        "margin-top:-4px;"
+                    ),
+                )
                 # Cards (pick one) and toggle tiles (switch on/off).
                 with html.Div(
                     v_if=("g.kind === 'cards' || g.kind === 'toggles'",),
@@ -1176,6 +1200,7 @@ def _setup_view(server) -> None:
                         key="ii",
                         type="button",
                         classes="wiz-big",
+                        disabled=("!!g.static || !!it.off",),
                         click=(choose, "[it.value]"),
                         style=(
                             "{flex:'0 1 228px',"
@@ -1183,7 +1208,7 @@ def _setup_view(server) -> None:
                             "display:'flex',flexDirection:'column',gap:'3px',"
                             "alignItems:'center',"
                             "textAlign:'center',color:'#e2e8f0',"
-                            "opacity: it.dim ? 0.55 : 1,"
+                            "opacity: it.dim || g.static ? 0.55 : 1,"
                             "border: it.on ? '2px solid ' + wiz_setup.accent "
                             ": '1px solid #1e293b',"
                             "background: it.on ? 'linear-gradient(145deg, ' + "
@@ -1236,7 +1261,7 @@ def _setup_view(server) -> None:
                         style=(
                             "{fontSize:'0.82rem',"
                             "padding:'5px 12px',borderRadius:'999px',"
-                            "opacity:1,"
+                            "opacity: g.off ? 0.45 : 1,"
                             "border: it.on ? '1px solid ' + wiz_setup.accent "
                             ": '1px solid #334155',"
                             "background: it.on ? wiz_setup.accent + '29' "
@@ -1639,6 +1664,8 @@ def _run_view(server) -> None:
                     alt="",
                     style="flex:1;min-width:60px;height:40px;",
                 )
+        # MIMIC: one row per box and their mass functions.
+        mimic_board(server)
         # Terminal (2/3) and what the run is making (1/3): one black
         # panel.
         with html.Div(

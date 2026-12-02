@@ -6,36 +6,49 @@ The **Record** tab captures screenshots and movies directly from the viewer.
 
 | Setting | Options |
 |---|---|
-| Format | PNG · JPG · TIFF |
-| Resolution | Native · 2× · 4× supersampled |
-| Label | Optional user-typed string prepended to the filename |
+| File format | PNG · PDF · JPEG · SVG (any number on; each is saved) |
+| File name | Optional; otherwise a timestamp |
 
-Click **Take Screenshot** (or press Enter in the label field) to save. All files go into a single session folder created on app launch, shown in the status line.
+Click **Take Screenshot** (or press Enter in the file-name field) to save. All files go into a single session folder created on app launch.
 
 ## Movies
 
 | Setting | Options |
 |---|---|
-| Format | GIF · MOV (H.264, requires `ffmpeg`) · PNG sequence |
+| Capture | **Whole window**: the ViSAGE tab exactly as you see it, with panels, top bar and cards. **View only**: the 3D view alone, cropped to the part the side panel leaves clear |
+| Quality | Draft · Standard · High (default) · Maximum (see below) |
 | FPS | 1 – 60 |
-| Resolution | Native · 2× · 4× supersampled |
+| Resolution | View only: Native · 2× · 4× |
 | Speed | Playback speed: a preset (0.1× to 5×) or any value typed in, 0.01× to 100× |
 | Rotate | Camera orbit: a preset (clockwise or anticlockwise, 15 / 30 / 60 ° s⁻¹) or any rate typed in, 0.1 to 720 ° s⁻¹ (negative or "ccw" for anticlockwise, "off" to stop) |
-| Label | Optional user-typed string |
+| Output format | GIF · MOV (H.264) · PNG sequence (any number on) |
 
-Click **Record** to start capturing frames, then **Stop** when done. The movie is assembled and saved to the session folder.
+Click **Start**, then **Stop** when done. The movie is encoded and saved to the session folder.
 
-### MOV recording
+### Whole window
 
-MOV output requires `ffmpeg` in your `PATH`. On HPC clusters:
+With **Whole window** the browser records the tab. On Start it asks once whether ViSAGE may record this tab; choose the tab and **Allow**. Everything on screen is recorded as it happens, including opening or closing panels. Stop with the **Stop** button or the browser's own *Stop sharing*. The video is sent to ViSAGE and turned into the chosen formats, which needs `ffmpeg`.
+
+This works in Chrome, Edge and other Chromium browsers. Firefox and Safari ask you to pick a window or screen instead of the tab. If the browser can't record, use **View only**.
+
+### Quality
+
+| Quality | Window bitrate | Size | Frame JPEG | MOV (H.264 CRF) |
+|---|---|---|---|---|
+| Draft | 6 Mbit/s | half | 85 | 28 |
+| Standard | 12 Mbit/s | full | 90 | 23 |
+| High | 25 Mbit/s | full | 95 | 18 |
+| Maximum | 50 Mbit/s | full | 100 | 12 |
+
+"Full" is the screen's own pixels: on a Retina display a whole-window recording is twice the window's size. Use Draft for small GIFs.
+
+### ffmpeg
+
+MOV output and Whole window recordings need `ffmpeg` in your `PATH` (or the `imageio-ffmpeg` package). On HPC clusters:
 
 ```bash
 module load ffmpeg
 ```
-
-### High-res GIFs
-
-4× supersampling + GIF produces large files; use PNG sequence for post-processing if file size matters.
 
 ## Output folder
 

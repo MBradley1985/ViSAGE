@@ -14,6 +14,7 @@ from visage.ui import plotting
 from visage.ui import regions as _regions
 from visage.ui import tracking
 from visage.utils.gif import dithered, each_format, shared_palette
+from visage.utils import recording as _rec
 from visage.utils.image_files import SCREENSHOT_FORMATS, save_image
 from visage.utils.filters import galaxy_mask, host_halo_rows
 
@@ -66,10 +67,14 @@ _HALO_MODES = [
 _GALAXY_MODES = [
     # Special / computed — always available
     {"title": "Structure", "value": "structure"},
-    {"title": labels.name("stellar_mass"), "value": "stellar_mass"},
-    {"title": labels.name("sfr"), "value": "sfr"},
-    {"title": labels.name("ssfr"), "value": "ssfr"},
-    {"title": labels.name("bt"), "value": "bt"},
+    {
+        "title": labels.name("stellar_mass"),
+        "value": "stellar_mass",
+        "requires": "stellar_mass",
+    },
+    {"title": labels.name("sfr"), "value": "sfr", "requires": "sfr"},
+    {"title": labels.name("ssfr"), "value": "ssfr", "requires": "sfr"},
+    {"title": labels.name("bt"), "value": "bt", "requires": "bulge_mass"},
     {"title": labels.name("age"), "value": "age", "requires": "mean_age"},
     {"title": labels.name("type"), "value": "type"},
     # Alphabetical — optional SAGE26 properties
@@ -78,7 +83,11 @@ _GALAXY_MODES = [
         "value": "bh_mass",
         "requires": "bh_mass",
     },
-    {"title": labels.name("bulge_mass"), "value": "bulge_mass"},
+    {
+        "title": labels.name("bulge_mass"),
+        "value": "bulge_mass",
+        "requires": "bulge_mass",
+    },
     {
         "title": labels.name("bulge_radius"),
         "value": "bulge_radius",
@@ -89,7 +98,11 @@ _GALAXY_MODES = [
         "value": "cgm_gas",
         "requires": "cgm_gas",
     },
-    {"title": labels.name("cold_gas"), "value": "cold_gas"},
+    {
+        "title": labels.name("cold_gas"),
+        "value": "cold_gas",
+        "requires": "cold_gas",
+    },
     {
         "title": labels.name("cooling"),
         "value": "cooling",
@@ -547,6 +560,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.screenshot_formats = ["png"]  # any of SCREENSHOT_FORMATS
     state.movie_label = ""
     state.movie_loop = True  # only used for GIF output
+    state.movie_capture = "window"  # window | view (visage.utils.recording)
+    state.movie_quality = _rec.DEFAULT_QUALITY
+    state.rec_token = ""  # the window upload's one-time key
+    state.rec_bitrates = {k: q["bitrate"] for k, q in _rec.QUALITY.items()}
 
     # Colorbar state — full style strings to avoid Vue concatenation issues
     from visage.utils.colormap import cmap_css_gradient
@@ -1914,6 +1931,33 @@ def build_navigation_panel(server, scene: Scene) -> None:
         ]
         return _PIL.fromarray(arr.astype(_np2.uint8), "RGB")
 
+    def _vtk_to_pil_rendered(scale: int = 1):
+        """Render the view once and read it, leaving the render window as
+        it is (switching it off-screen and back for each frame is what
+        _capture_image does for screenshots; a recording must not)."""
+        import vtk
+        from vtkmodules.util.numpy_support import vtk_to_numpy
+        import numpy as _np2
+        from PIL import Image as _PIL
+
+        rw = scene.plotter.ren_win
+        rw.Render()
+        w2i = vtk.vtkWindowToImageFilter()
+        w2i.SetInput(rw)
+        w2i.SetInputBufferTypeToRGB()
+        w2i.ReadFrontBufferOff()
+        w2i.ShouldRerenderOff()
+        w2i.Update()
+        vimg = w2i.GetOutput()
+        w, h, _ = vimg.GetDimensions()
+        arr = vtk_to_numpy(vimg.GetPointData().GetScalars()).reshape(h, w, 3)[
+            ::-1
+        ]
+        img = _PIL.fromarray(arr.astype(_np2.uint8), "RGB")
+        if scale > 1:
+            img = img.resize((w * scale, h * scale), _PIL.LANCZOS)
+        return img
+
     def _vtk_to_pil_passive(scale: int = 1):
         """Read the last rendered framebuffer without forcing a re-render.
 
@@ -2277,17 +2321,23 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
         # ── Live-mode frame writer (VTK capture) ──────────────────────────
         def _save_live_frame(force_render: bool = False) -> None:
+            # View only: the 3D view as it sits on screen, without the
+            # panels (Whole window records those as they are).
             sc = _record_state["scale"]
+            q = _record_state["quality"]
             raw = (
-                _vtk_to_pil(scale=sc)
+                _vtk_to_pil_rendered(scale=sc)
                 if force_render
                 else _vtk_to_pil_passive(scale=sc)
             )
+            raw = _rec.clear_view(raw, scene.camera.cover_px() * sc)
+            if q["scale"] != 1.0:
+                raw = _rec.half_size(raw)
             outpath = (
                 _record_state["dir"]
                 / f"frame_{_record_state['frames']:05d}.jpg"
             )
-            _composite_overlays(raw).save(str(outpath), "JPEG", quality=95)
+            raw.save(str(outpath), "JPEG", quality=q["jpeg"])
             _record_state["frames"] += 1
             state.recording_frames = _record_state["frames"]
             state.flush()
@@ -2305,30 +2355,29 @@ def build_navigation_panel(server, scene: Scene) -> None:
             from PIL import Image as _PIL
 
             sc = _record_state["scale"]
-            has_overlays = (
-                bool(getattr(state, "library_items", []))
-                or bool(getattr(state, "sel_show", False))
-                or bool(getattr(state, "console_popout_show", False))
-            )
-
+            q = _record_state["quality"]
             raw_bytes = _b64.b64decode(data_url.split(",", 1)[1])
             snap_idx = len(_record_state["snap_files"])
             snap_path = _record_state["dir"] / f"snap_{snap_idx:05d}.jpg"
 
-            if has_overlays or sc > 1:
-                img = _PIL.open(_io.BytesIO(raw_bytes)).convert("RGB")
-                if sc > 1:
-                    w, h = img.size
-                    try:
-                        _rs = _PIL.Resampling.LANCZOS
-                    except AttributeError:
-                        _rs = _PIL.LANCZOS
-                    img = img.resize((w * sc, h * sc), _rs)
-                _composite_overlays(img).save(
-                    str(snap_path), "JPEG", quality=95
-                )
-            else:
-                snap_path.write_bytes(raw_bytes)
+            img = _PIL.open(_io.BytesIO(raw_bytes)).convert("RGB")
+            if sc > 1:
+                w, h = img.size
+                try:
+                    _rs = _PIL.Resampling.LANCZOS
+                except AttributeError:
+                    _rs = _PIL.LANCZOS
+                img = img.resize((w * sc, h * sc), _rs)
+            # Playback frames are the full view, panel side included.
+            img = _rec.clear_view(
+                img,
+                scene.camera.cover_px()
+                * img.size[0]
+                / max(1, scene.plotter.ren_win.GetSize()[0]),
+            )
+            if q["scale"] != 1.0:
+                img = _rec.half_size(img)
+            img.save(str(snap_path), "JPEG", quality=q["jpeg"])
 
             _record_state["snap_files"].append(
                 {"file": str(snap_path), "count": n}
@@ -2411,7 +2460,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
     @ctrl.set("start_recording")
     def on_start_recording():
-        if _record_state["active"]:
+        # Whole window is started in the browser (visage.js), which needs
+        # the click itself to ask for the tab.
+        if _record_state["active"] or state.movie_capture == "window":
             return
         import asyncio
 
@@ -2433,11 +2484,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
         _record_state.update(
             {
                 "active": True,
+                "mode": "view",
+                "token": None,
                 "dir": frames_dir,
                 "frames": 0,
                 "fps": fps,
                 "formats": list(state.movie_formats) or ["gif"],
                 "scale": scale,
+                "quality": _rec.quality(state.movie_quality),
                 "movie_base": movie_base,
                 "session": sess,
                 # Playback recording: list of {"file": path, "count": n}
@@ -2543,6 +2597,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
         fmt: str,
         gif_loop: bool = True,
         snap_files: list | None = None,
+        crf: int = 18,
     ) -> str:
         """Convert PNG sequence in frames_dir → <session>/<movie_base>.<fmt>.
         For PNG sequence, renames the temp frames dir to <session>/<movie_base>/.
@@ -2649,6 +2704,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 str(frames_dir / "frame_%05d.jpg"),
                 "-c:v",
                 "libx264",
+                "-crf",
+                str(int(crf)),
+                "-preset",
+                "slow",
                 "-pix_fmt",
                 "yuv420p",
                 "-vf",
@@ -2688,7 +2747,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
     @ctrl.set("stop_recording")
     def on_stop_recording():
-        if not _record_state["active"]:
+        if (
+            not _record_state["active"]
+            or _record_state.get("mode") == "window"
+        ):
             return
         _record_state["active"] = False
         state.recording_active = False
@@ -2724,6 +2786,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         fmt=fmt,
                         gif_loop=bool(state.movie_loop),
                         snap_files=files,
+                        crf=snap["quality"]["crf"],
                     ),
                 )
             except Exception as exc:
@@ -2731,6 +2794,169 @@ def build_navigation_panel(server, scene: Scene) -> None:
             loop.call_soon_threadsafe(_publish, result)
 
         threading.Thread(target=_do_finalize, daemon=True).start()
+
+    # ── Whole window: the browser records the tab (visage.js) ──────────
+    # Start/stop come as triggers; the video arrives over HTTP at
+    # /visage/record_upload, keyed by a one-time token, and is turned into
+    # frames by ffmpeg, then encoded like any recording.
+
+    @ctrl.trigger("rec_window_start")
+    def on_rec_window_start():
+        import secrets
+
+        if _record_state["active"]:
+            return
+        sess = _get_session_dir()
+        movie_base = _resolve_name(state.movie_label, "movie")
+        frames_dir = sess / f"_{movie_base}_frames"
+        _remove_dir(frames_dir)
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        _record_state.update(
+            {
+                "active": True,
+                "mode": "window",
+                "dir": frames_dir,
+                "frames": 0,
+                "fps": max(1, int(state.movie_fps)),
+                "formats": list(state.movie_formats) or ["gif"],
+                "scale": 1,
+                "quality": _rec.quality(state.movie_quality),
+                "movie_base": movie_base,
+                "session": sess,
+                "snap_files": [],
+                "token": secrets.token_urlsafe(16),
+            }
+        )
+        state.rec_token = _record_state["token"]
+        state.recording_active = True
+        state.recording_dir = str(frames_dir)
+        state.last_movie = ""
+        state.flush()
+
+    @ctrl.trigger("rec_window_stop")
+    def on_rec_window_stop():
+        if not _record_state["active"]:
+            return
+        _record_state["active"] = False
+        state.recording_active = False
+        state.last_movie = "Saving…"
+        state.flush()
+
+    @ctrl.trigger("rec_window_failed")
+    def on_rec_window_failed(message=""):
+        """The tab could not be recorded (permission refused, no
+        support): nothing is kept."""
+        if _record_state.get("mode") == "window" and _record_state.get("dir"):
+            _remove_dir(_record_state["dir"])
+        _record_state["active"] = False
+        _record_state["token"] = None
+        state.recording_active = False
+        state.rec_token = ""
+        state.last_movie = f"ERROR: {message or 'the window was not recorded'}"
+        state.flush()
+
+    def _window_frames(snap, video) -> str | None:
+        """Frames from the recorded window video; an error, or None."""
+        import subprocess
+
+        from visage import procs
+        from visage.system import find_ffmpeg
+
+        ffmpeg = find_ffmpeg()
+        if ffmpeg is None:
+            return (
+                "ffmpeg not found — install it (brew install ffmpeg / winget "
+                "install ffmpeg / apt install ffmpeg) or pip install "
+                "imageio-ffmpeg"
+            )
+        q = snap["quality"]
+        cmd = _rec.frames_command(
+            ffmpeg, video, snap["dir"], snap["fps"], q["scale"], q["jpeg"]
+        )
+        proc = procs.track(
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=not procs.IS_WINDOWS,
+            )
+        )
+        try:
+            _, err = proc.communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            procs.stop_group(proc)
+            return "ffmpeg took too long reading the recording"
+        procs.untrack(proc)
+        if proc.returncode != 0:
+            return f"ffmpeg returned {proc.returncode}: {err[-300:]}"
+        if not any(pathlib.Path(snap["dir"]).glob("frame_*.jpg")):
+            return "the recording had no frames"
+        return None
+
+    async def _rec_upload(request):
+        from aiohttp import web
+
+        token = request.query.get("token", "")
+        if (
+            not token
+            or token != _record_state.get("token")
+            or _record_state.get("mode") != "window"
+        ):
+            return web.Response(status=403, text="no recording expected")
+        _record_state["token"] = None  # one upload per recording
+        snap = dict(_record_state)
+        video = pathlib.Path(snap["dir"]) / "window.webm"
+        # Streamed to disk: a long recording is far over aiohttp's 1 MB
+        # body limit, which only applies to reading it whole.
+        with open(video, "wb") as fh:
+            async for chunk in request.content.iter_chunked(1 << 20):
+                fh.write(chunk)
+        state.last_movie = "Encoding…"
+        state.rec_token = ""
+        state.flush()
+        loop = asyncio.get_running_loop()
+
+        def _publish(result):
+            state.last_movie = result
+            state.library_files = _scan_library()
+            state.flush()
+
+        def _do_finalize():
+            try:
+                err = _window_frames(snap, video)
+                if err:
+                    _remove_dir(snap["dir"])
+                    result = f"ERROR: {err}"
+                else:
+                    video.unlink(missing_ok=True)
+                    result = each_format(
+                        snap["formats"],
+                        snap["dir"],
+                        [],
+                        lambda fmt, here, files: _finalize_movie(
+                            frames_dir=here,
+                            session_dir=snap["session"],
+                            movie_base=snap["movie_base"],
+                            fps=snap["fps"],
+                            fmt=fmt,
+                            gif_loop=bool(state.movie_loop),
+                            snap_files=files,
+                            crf=snap["quality"]["crf"],
+                        ),
+                    )
+            except Exception as exc:
+                result = f"ERROR (finalize): {exc!s}"
+            loop.call_soon_threadsafe(_publish, result)
+
+        import threading
+
+        threading.Thread(target=_do_finalize, daemon=True).start()
+        return web.Response(text="ok")
+
+    @ctrl.add("on_server_bind")
+    def _bind_rec_upload(wslink_server):
+        wslink_server.app.router.add_post("/visage/record_upload", _rec_upload)
 
     @ctrl.set("track_save")
     def on_track_save():
@@ -5896,11 +6122,18 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "color:#7FDBFF;padding:2px 0 8px;display:block;"
                     ),
                 )
-                # No SED data → just say so (the LightSAGE run had SED off).
+                # No SED data → just say so: the LightSAGE run had SED off,
+                # or the model saved no star-formation histories (MIMIC).
                 html.Div(
                     "This lightcone was built without synthetic photometry. "
                     "Re-run the LightSAGE flow with SED enabled to use this.",
-                    v_show=("!has_sed_data",),
+                    v_show=("!has_sed_data && spec_ok",),
+                    style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
+                )
+                html.Div(
+                    "This lightcone's model saved no star-formation "
+                    "histories, so it has no photometry.",
+                    v_show=("!has_sed_data && !spec_ok",),
                     style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
                 )
                 with v3.VBtnToggle(
@@ -6923,6 +7156,25 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             style="padding-bottom:8px;",
                             keydown_enter=ctrl.start_recording,
                         )
+                    # Whole window: the tab as it looks, panels and all
+                    # (the browser records it, visage.js); View only: the
+                    # 3D view, cropped to the part the panel leaves clear.
+                    for model, items, label in (
+                        ("movie_capture", _rec.CAPTURE_ITEMS, "Capture"),
+                        ("movie_quality", _rec.QUALITY_ITEMS, "Quality"),
+                    ):
+                        v3.VSelect(
+                            v_model=(model,),
+                            label=label,
+                            classes="sage-right sage-sel-cyan",
+                            items=(items,),
+                            disabled=("recording_active",),
+                            hide_details=True,
+                            variant="outlined",
+                            color="cyan",
+                            density="compact",
+                            menu_props=("{contentClass: 'sage-menu'}",),
+                        )
                     v3.VLabel(
                         "FPS (output)  {{ '— ' + movie_fps }}",
                         classes="sage-select-head",
@@ -6940,6 +7192,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     )
                     v3.VSelect(
                         v_model=("movie_resolution",),
+                        v_show=("movie_capture === 'view'",),
                         label="Resolution",
                         classes="sage-right sage-sel-cyan",
                         items=(
@@ -7041,11 +7294,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 prepend_icon="mdi-stop",
                                 click=ctrl.stop_recording,
                                 disabled=("!recording_active",),
+                                id="btn-stop-recording",
                                 classes="sage-danger",
                             )
 
                     v3.VLabel(
-                        "{{ recording_active ? '● Recording — ' + recording_frames + ' frames' : 'Idle' }}",
+                        "{{ !recording_active ? 'Idle' : movie_capture === 'window' "
+                        "? '● Recording the window' "
+                        ": '● Recording — ' + recording_frames + ' frames' }}",
                         style="font-size:0.6rem;color:#9ca3af;display:block;padding:10px 0 2px;",
                     )
                     v3.VLabel(

@@ -18,6 +18,11 @@ from visage.scene.halo_layer import HaloLayer
 
 # HDF5 field names probed for availability, keyed by the filter UI state name
 _OPTIONAL_FIELDS: dict[str, str] = {
+    # Core for a SAGE model; a MIMIC package may not write them
+    "stellar_mass": "StellarMass",
+    "bulge_mass": "BulgeMass",
+    "cold_gas": "ColdGas",
+    "sfr_total": "StarFormationRate",
     # Already-handled optionals
     "bh_mass": "BlackHoleMass",
     "ics_mass": "IntraClusterStars",
@@ -63,6 +68,16 @@ _OPTIONAL_FIELDS: dict[str, str] = {
     "metals_ics": "MetalsIntraClusterStars",
     "metals_cgm_gas": "MetalsCGMgas",
 }
+
+
+def with_totals(fields: dict) -> dict:
+    """`fields` with "sfr": the model writes a total star formation rate,
+    as one dataset (MIMIC's SAGE16) or as disc and bulge rates (SAGE26)."""
+    fields["sfr"] = bool(
+        fields.get("sfr_total")
+        or (fields.get("sfr_disk") and fields.get("sfr_bulge"))
+    )
+    return fields
 
 
 class Model:
@@ -126,7 +141,7 @@ class Model:
                 )
         except Exception:
             pass
-        return out
+        return with_totals(out)
 
     @staticmethod
     def _pretty_label(name: str) -> str:

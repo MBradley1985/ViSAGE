@@ -46,5 +46,10 @@ Median and 1σ or each galaxy, colour by a property, log or linear axes, axis
 limits, a dark background. Save as PNG, PDF, JPEG or SVG; a PNG is always
 kept, to show. Observations are always markers, in their own legend.
 
+**Grid of the plots** also makes one figure of every plot made, each shown
+whole, as near square as it fits and no more than four across, saved as
+`grid_<time>` in the chosen formats. PDF and SVG grids hold the plots as
+images; each plot's own file keeps its vectors.
+
 Plots use SAGE26's stylesheet. With no LaTeX installed they fall back to
 matplotlib's own maths and a Palatino-style font.

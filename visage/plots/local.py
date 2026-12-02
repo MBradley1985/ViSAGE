@@ -30,7 +30,7 @@ BARYONS = tuple(f for _, f in RESERVOIRS) + ("BlackHoleMass",)
     "Mass functions",
     "smf",
     "Stellar mass function, by sSFR",
-    ("StellarMass", "SfrDisk", "SfrBulge"),
+    ("StellarMass", "SFR"),
 )
 def smf(p):
     fig, ax = p.figure()
@@ -200,7 +200,7 @@ def btf(p):
     "Star formation",
     "ssfr",
     "sSFR vs stellar mass",
-    ("StellarMass", "SfrDisk", "SfrBulge"),
+    ("StellarMass", "SFR"),
 )
 def ssfr(p):
     fig, ax = p.figure()
@@ -223,7 +223,7 @@ def ssfr(p):
     "Star formation",
     "ssfr_density",
     "sSFR vs stellar mass, density contours",
-    ("StellarMass", "SfrDisk", "SfrBulge"),
+    ("StellarMass", "SFR"),
 )
 def ssfr_density(p):
     from scipy.ndimage import gaussian_filter
@@ -278,7 +278,7 @@ def ssfr_density(p):
     "Star formation",
     "sfr",
     "SFR vs stellar mass",
-    ("StellarMass", "SfrDisk", "SfrBulge"),
+    ("StellarMass", "SFR"),
 )
 def sfr(p):
     fig, ax = p.figure()
@@ -423,7 +423,7 @@ def bh_bulge(p):
     "Star formation",
     "quiescent",
     "Quiescent fraction",
-    ("StellarMass", "SfrDisk", "SfrBulge", "Type", "CentralMvir"),
+    ("StellarMass", "SFR", "Type", "CentralMvir"),
 )
 def quiescent(p):
     fig, ax = p.figure()
@@ -1026,7 +1026,7 @@ def concentration(p):
     "Star formation",
     "sfr_accretion",
     "SFR vs halo accretion rate",
-    ("SfrDisk", "SfrBulge", "mdot_cool", "mdot_stream"),
+    ("SFR", "mdot_cool", "mdot_stream"),
 )
 def sfr_accretion(p):
     fig, ax = p.figure()
@@ -1088,7 +1088,7 @@ def cgm_fraction(p):
     "Feedback",
     "ejection",
     "Ejection efficiency vs Vvir",
-    ("SfrDisk", "SfrBulge", "MassLoading", "Vvir", "Mvir"),
+    ("SFR", "MassLoading", "Vvir", "Mvir"),
 )
 def ejection(p):
     fig, ax = p.figure()

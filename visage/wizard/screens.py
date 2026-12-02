@@ -230,6 +230,20 @@ def _num(v) -> float | None:
         return None
 
 
+def _model_name(m: dict) -> str:
+    """The model that wrote a run, as its header records it (a MIMIC box:
+    "MIMIC SAGE16"); "MIMIC" when it can't be read."""
+    try:
+        import h5py
+
+        with h5py.File(m["hdf5"], "r") as f:
+            v = f["Header/Misc"].attrs.get("sage_version", "")
+    except (OSError, KeyError):
+        return "MIMIC"
+    v = v.decode() if isinstance(v, bytes) else str(v)
+    return v or "MIMIC"
+
+
 def _constraint_group(name: str) -> str:
     if name.startswith("SMF"):
         return "Stellar mass functions"
@@ -249,6 +263,8 @@ _LIVE_NOTE = {
     "sagelightcone": "A LightSAGE cone (microUchuu, z < 0.2) filling outwards "
     "from the observer: star-forming blue, quiescent orange",
     "sageswarm": "SAGEswarm's plots, the newest of each constraint",
+    "mimic": "A box (Millennium, z = 0) filling with galaxies as the trees "
+    "are built: star-forming blue, quiescent orange",
 }
 
 
@@ -269,7 +285,7 @@ def _fill_frame(mode: str, pct: float) -> str:
     if mode == "sagelightcone":
         pct = pct / 0.55  # the cone is cut by 55%; photometry follows
     step = int(min(max(pct, 0.0), 100.0) // 5 * 5)
-    name = "box" if mode == "sage26" else "cone"
+    name = "cone" if mode == "sagelightcone" else "box"
     return f"/sage_static/wizard/fill/{name}_{step:03d}.webp?v={_FILL_V}"
 
 
@@ -378,6 +394,7 @@ class SetupRunMixin:
             "sage26": ("wiz_par_text", "par", "par"),
             "sagelightcone": ("wiz_lc_script_text", "sh", "lc"),
             "sageswarm": ("wiz_sw_script_text", "sh", "sw"),
+            "mimic": ("wiz_mimic_text", "yaml", "mimic"),
         }[mode]
 
     def _cfg_values(self, mode: str) -> dict:
@@ -408,12 +425,20 @@ class SetupRunMixin:
         with its section."""
         var, kind, target = self._cfg(mode)
         self._show_params(str(self._st[var] or ""), kind, target)
-        sections = {
-            "sage26": _PAR_SECTIONS,
-            "sagelightcone": _LC_SECTIONS,
-            "sageswarm": _SW_SECTIONS,
-        }[mode]
         vals = self._cfg_values(mode)
+        if mode == "mimic":
+            # The run file's own headings (Star Formation, ...).
+            heads = list(dict.fromkeys(p["section"] for p in vals.values()))
+            sections = [
+                (h, lambda k, h=h: vals.get(k, {}).get("section") == h)
+                for h in heads
+            ]
+        else:
+            sections = {
+                "sage26": _PAR_SECTIONS,
+                "sagelightcone": _LC_SECTIONS,
+                "sageswarm": _SW_SECTIONS,
+            }[mode]
         counts: dict[str, int] = {}
         for i, key in enumerate(self._param_keys):
             sec = _section(key, sections)
@@ -427,7 +452,9 @@ class SetupRunMixin:
             {"name": s, "count": counts[s]} for s in order if s in counts
         ]
         if self._st.wiz_section not in counts:
-            self._st.wiz_section = self._st.wiz_sections[0]["name"]
+            # A run file can have no settings at all (MIMIC's halos-only).
+            sections = self._st.wiz_sections
+            self._st.wiz_section = sections[0]["name"] if sections else ""
         self._st.flush()
 
     # ── setup: load, render, choose ──────────────────────────────────────
@@ -506,6 +533,10 @@ class SetupRunMixin:
             self._mpi = await loop.run_in_executor(None, self._mpi_info)
             if not hasattr(self, "_mpi_np"):
                 self._mpi_np = 1
+        elif mode == "mimic":
+            await self._mimic_setup()
+            self._mb_show()
+            return
         elif mode == "sagelightcone":
             await self._step_lc_config()
             self._st.wiz_lc_config_show = False
@@ -631,29 +662,52 @@ class SetupRunMixin:
             ).stem
             cur_out = str(vals.get("SAGE_OUTPUT_DIR", {}).get("value", ""))
             models = []
-            for m in self._models:
+            chosen_sfh = True
+            for m in self._lc_models():
                 out = Path(m["hdf5"]).parent
                 sfh = self._has_sfh(Path(m["hdf5"]))
+                on = self._tc_path(out).rstrip("/") == cur_out.rstrip("/")
+                if on:
+                    chosen_sfh = sfh
+                history = (
+                    "star-formation histories saved"
+                    if sfh
+                    else "no star-formation histories: no photometry"
+                )
+                from visage.io.sage_files import no_lightcone
+
+                why = no_lightcone(m["hdf5"])
+                if why:
+                    history, sfh = why, False
                 models.append(
                     {
                         "label": m["name"],
                         "sub": (
-                            "star-formation histories saved"
-                            if sfh
-                            else "no star-formation histories: no photometry"
+                            f"{m['family']} · {history}"
+                            if m["family"] != "SAGE26"
+                            else history
                         ),
-                        "value": f"su:lcm:{m['name']}",
-                        "on": self._tc_path(out).rstrip("/")
-                        == cur_out.rstrip("/"),
+                        "value": f"su:lcm:{m['key']}",
+                        "on": on,
                         "dim": not sfh,
+                        # Not made to give a lightcone: can't be chosen.
+                        "off": bool(why),
                     }
                 )
             groups.append(
                 {
-                    "title": "From which SAGE26 model",
+                    "title": "From which model",
                     "kind": "cards",
                     "items": models,
                 }
+            )
+            # Photometry needs each galaxy's star-formation history; a
+            # model that didn't save one (MIMIC never does) gets none.
+            no_light = (
+                None
+                if chosen_sfh
+                else "This model saved no star-formation histories, so "
+                "its lightcone has no photometry."
             )
             cur = {
                 k: _num(vals.get(k, {}).get("value"))
@@ -701,24 +755,39 @@ class SetupRunMixin:
                         {
                             "label": label,
                             "value": f"su:tog:{k}",
-                            "on": str(vals[k]["value"]).strip() == "1",
+                            "on": not no_light
+                            and str(vals[k]["value"]).strip() == "1",
                         }
                     )
             groups.append(
-                {"title": "Observe it with", "kind": "chips", "items": chips}
+                {
+                    "title": "Observe it with",
+                    "kind": "chips",
+                    "items": chips,
+                    "static": bool(no_light),
+                    "off": bool(no_light),
+                }
             )
             tiles = [
                 {
                     "label": label,
                     "sub": sub,
                     "value": f"su:tog:{key}",
-                    "on": str(vals[key]["value"]).strip() == "1",
+                    # Without photometry none of the light happens.
+                    "on": not no_light
+                    and str(vals[key]["value"]).strip() == "1",
                 }
                 for key, label, sub in _LC_TOGGLES
                 if key in vals
             ]
             groups.append(
-                {"title": "Light", "kind": "toggles", "items": tiles}
+                {
+                    "title": "Light",
+                    "kind": "toggles",
+                    "items": tiles,
+                    "static": bool(no_light),
+                    "note": no_light,
+                }
             )
             groups.append(_resolution_group("cone"))
             run_label = "Build lightcone"
@@ -788,6 +857,7 @@ class SetupRunMixin:
                 "sage26": "Run SAGE26",
                 "sagelightcone": "Build a lightcone",
                 "sageswarm": "Calibrate SAGE26",
+                "mimic": "Make a box with MIMIC",
             }[mode],
             "back_label": meta["title"],
             "accent": meta["accent"],
@@ -805,9 +875,13 @@ class SetupRunMixin:
             return [m["name"] for m in self._find_models()]
         if mode == "sagelightcone":
             return [f.stem for f in self._discover_lightcones()]
+        if mode == "mimic":
+            return [m["name"] for m in self._mimic_models()]
         return []
 
     def _has_sfh(self, hdf5: Path) -> bool:
+        """True when the run saved star-formation histories (SAGE26's
+        SaveFullSFH), which photometry needs."""
         try:
             import h5py
 
@@ -862,11 +936,16 @@ class SetupRunMixin:
             self._cfg_set(mode, {key: new})
         elif what.startswith("lcm:"):
             m = next(
-                (x for x in self._models if x["name"] == what[len("lcm:") :]),
+                (
+                    x
+                    for x in self._lc_models()
+                    if x["key"] == what[len("lcm:") :]
+                ),
                 None,
             )
             if m is not None:
                 self._cfg_set(mode, self._lc_model_paths(m))
+                self._lc_photometry(mode, self._has_sfh(Path(m["hdf5"])))
         elif what.startswith("preset:"):
             pv = next(
                 p[3] for p in _LC_PRESETS if p[0] == what[len("preset:") :]
@@ -895,7 +974,7 @@ class SetupRunMixin:
             from visage.utils import resolution
 
             resolution.set_particles(
-                "box" if mode == "sage26" else "cone",
+                "cone" if mode == "sagelightcone" else "box",
                 int(what[len("res:") :]),
             )
         elif what == "all":
@@ -903,6 +982,9 @@ class SetupRunMixin:
             return
         elif what == "back":
             self._sync_params_to_text()
+            if mode == "mimic":
+                self._mb_show()
+                return
             self._render_setup()
             self._st.wiz_view = "setup"
             self._set_choices([])
@@ -912,6 +994,34 @@ class SetupRunMixin:
             return
         self._render_setup()
         self._set_choices([])
+
+    def _lc_models(self) -> list[dict]:
+        """The models a lightcone can be built from: SAGE26's, then every
+        MIMIC box. Each has its "key" (for the page) and "family"."""
+        out = [
+            {**m, "key": m["name"], "family": "SAGE26"} for m in self._models
+        ]
+        for m in self._mimic_models():
+            out.append(
+                {**m, "key": f"MIMIC/{m['name']}", "family": _model_name(m)}
+            )
+        return out
+
+    def _lc_photometry(self, mode: str, sfh: bool) -> None:
+        """Photometry off for a model without star-formation histories; the
+        user's own choice back for one with them."""
+        vals = self._cfg_values(mode)
+        cur = str(vals.get("SED_ENABLED", {}).get("value", "1")).strip()
+        if not sfh:
+            if not getattr(self, "_lc_no_sfh", False):
+                self._lc_sed_choice = cur
+            self._lc_no_sfh = True
+            self._cfg_set(mode, {"SED_ENABLED": "0"})
+        elif getattr(self, "_lc_no_sfh", False):
+            self._lc_no_sfh = False
+            self._cfg_set(
+                mode, {"SED_ENABLED": getattr(self, "_lc_sed_choice", "1")}
+            )
 
     def _lc_model_paths(self, m: dict) -> dict:
         """run_lightcone.sh paths for a SAGE26 model: its output folder,
@@ -972,6 +1082,8 @@ class SetupRunMixin:
             od = str(vals.get("OUTDIR", {}).get("value", ""))
             parent = od.rstrip("/").rsplit("/", 1)[0] if "/" in od else od
             return {"OUTDIR": f"{parent}/{name}", "OUTFILE": f"{name}.h5"}
+        if mode == "mimic":
+            return {}  # the name is the run's folder, set when it runs
         return {"OUTPUT_PATH": f"./{name}", "CSVOUTPUT": f"./{name}/pso.csv"}
 
     def _on_setup_name(self, wiz_setup_name="", **_) -> None:
@@ -1024,10 +1136,23 @@ class SetupRunMixin:
             "sagelightcone": [
                 "Index the box",
                 "Cut the cone",
-                "Photometry",
+                (
+                    "Photometry"
+                    if str(
+                        vals.get("SED_ENABLED", {}).get("value", "0")
+                    ).strip()
+                    == "1"
+                    else "No photometry"
+                ),
                 "Open in Lightcone view",
             ],
             "sageswarm": ["Start the swarm", "Search", "Best fit"],
+            "mimic": [
+                "Compile",
+                "Build galaxies",
+                "Convert for ViSAGE",
+                "Ready",
+            ],
         }[mode]
         self._run = {
             "mode": mode,
@@ -1053,7 +1178,12 @@ class SetupRunMixin:
                 int(getattr(self, "_mpi_np", 1) or 1)
                 if mode == "sage26"
                 and (getattr(self, "_mpi", None) or {}).get("ok")
-                else 1
+                else (
+                    int(getattr(self, "_mimic_np", 1) or 1)
+                    if mode == "mimic"
+                    and (getattr(self, "_mimic_mpi", None) or {}).get("ok")
+                    else 1
+                )
             ),
         }
         sub = {
@@ -1066,6 +1196,7 @@ class SetupRunMixin:
             ),
             "sagelightcone": str(self._st.wiz_setup_name or ""),
             "sageswarm": ", ".join(self._sw_constraints(vals)),
+            "mimic": self._mimic_sub() if mode == "mimic" else "",
         }[mode]
         self._st.wiz_run = {
             "mode": mode,
@@ -1073,6 +1204,7 @@ class SetupRunMixin:
                 "sage26": "Running SAGE26",
                 "sagelightcone": "Building a lightcone",
                 "sageswarm": "Calibrating SAGE26",
+                "mimic": "Running MIMIC",
             }[mode],
             "sub": sub,
             "accent": meta["accent"],
@@ -1086,6 +1218,8 @@ class SetupRunMixin:
             "live_note": "",
             "actions": [],
         }
+        if mode == "mimic":
+            self._st.wiz_run = {**self._st.wiz_run, **self._mb_board_start()}
         self._run_publish(force=True)
 
     def _run_output(self, data: bytes) -> None:
@@ -1130,6 +1264,40 @@ class SetupRunMixin:
                 run["done_tasks"] = run.get("done_tasks", 0) + 1
                 if run["done_tasks"] >= run.get("ntasks", 1):
                     run["stage"], run["pct"] = 2, 100.0
+        elif mode == "mimic":
+            # MIMIC's first error is why a box stopped (the board says so).
+            m = re.search(r"ERROR:\s*(.+)", line)
+            if m and not run.get("error_line"):
+                run["error_line"] = m.group(1).strip()
+            m = re.search(r"Processing (\d+) input files", line)
+            if m:
+                run["nfiles"] = int(m.group(1))
+                run["done_files"] = 0
+            m = re.search(r"Processing (\d+) snapshots", line)
+            if m:  # horizontal: one bar over the snapshots
+                run["nsnaps"] = int(m.group(1))
+                run["done_snaps"] = 0
+            m = re.search(r"(\d+)% \((\d+)/(\d+)\)", line)
+            if m and run.get("nsnaps"):
+                run["done_snaps"] = max(run["done_snaps"], int(m.group(2)))
+                box = run["done_snaps"] / max(int(m.group(3)), 1)
+                run["pct"] = (
+                    100.0 * (run.get("box_i", 0) + box) / run.get("nbox", 1)
+                )
+            elif m and run.get("nfiles"):
+                if "\u2713" in line:  # a tree file finished
+                    run["done_files"] = run.get("done_files", 0) + 1
+                    frac = 0.0
+                else:
+                    frac = int(m.group(2)) / max(int(m.group(3)), 1)
+                # Under MPI only finished files count.
+                if run.get("ntasks", 1) > 1:
+                    frac = 0.0
+                box = min(1.0, (run["done_files"] + frac) / run["nfiles"])
+                # Overall: the boxes before this one, and this one so far.
+                run["pct"] = (
+                    100.0 * (run.get("box_i", 0) + box) / run.get("nbox", 1)
+                )
         elif mode == "sagelightcone":
             if "==> Stage 1" in line:
                 run["stage"] = 0
@@ -1203,6 +1371,43 @@ class SetupRunMixin:
                     "img": tree_svg(pct_t, info["accent"]),
                 }
             )
+        elif mode == "mimic":
+            pct_t = 100.0 if status == "done" else run["pct"]
+            files = run.get("nfiles")
+            if run.get("nsnaps"):
+                stats.append(
+                    {
+                        "k": "Snapshots",
+                        "v": f"{run.get('done_snaps', 0)} of {run['nsnaps']}",
+                    }
+                )
+            if run.get("nbox", 1) > 1:
+                stats.append(
+                    {
+                        "k": "Box",
+                        "v": f"{run.get('box_i', 0) + 1} of {run['nbox']}",
+                    }
+                )
+            if not run.get("nsnaps"):
+                stats.append(
+                    {
+                        "k": "Tree files",
+                        "v": (
+                            f"{run.get('done_files', 0)} of {files}"
+                            if files
+                            else "—"
+                        ),
+                    }
+                )
+            stats.append(
+                {
+                    "k": "Galaxies built",
+                    "v": f"{pct_t:.0f}% of "
+                    + ("snapshots" if run.get("nsnaps") else "trees"),
+                    "kind": "tree",
+                    "img": tree_svg(pct_t, info["accent"]),
+                }
+            )
         elif mode == "sagelightcone":
             stats.append(
                 {
@@ -1270,6 +1475,7 @@ class SetupRunMixin:
             "sage26": self._step_run_sage26,
             "sagelightcone": self._step_lc_run,
             "sageswarm": self._step_sw_run,
+            "mimic": self._step_mimic_run,
         }[mode]
         await step()
         self._st.pso_gallery_show = False
@@ -1311,6 +1517,8 @@ class SetupRunMixin:
                             "primary": True,
                         }
                     )
+            elif mode == "mimic":
+                actions += self._mb_finish_actions()
             elif mode == "sagelightcone":
                 # As the lightcone picker does, so the page shows Opening
                 # and reloads itself once ViSAGE has restarted on it.
@@ -1324,6 +1532,9 @@ class SetupRunMixin:
                     }
                 )
         else:
+            if mode == "mimic":
+                # Boxes that finished before one stopped still open.
+                actions += self._mb_finish_actions()
             actions.append(
                 {
                     "label": "Change settings",

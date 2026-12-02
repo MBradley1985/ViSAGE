@@ -199,3 +199,19 @@ def test_a_run_without_the_modes_is_not_offered_their_plots(monkeypatch):
     assert not {"Dust", "Discs"} & titles({"stellarmass"})
     assert "Dust" in titles({"colddust"})
     assert "Dust" not in titles({"discradii"})
+
+
+def test_plot_grid_is_near_square():
+    from matplotlib.figure import Figure
+
+    from visage.plots import style
+
+    tiles = []
+    for _ in range(6):
+        fig = Figure(figsize=(4, 3))
+        fig.subplots().plot([0, 1])
+        tiles.append(style.image(fig, dpi=40))
+    grid = style.grid(tiles, dark=True)
+    shown = [ax for ax in grid.axes if ax.images]
+    assert len(shown) == 6
+    assert grid.axes[0].get_gridspec().ncols == 3  # 6 plots: 3 x 2

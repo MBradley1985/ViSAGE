@@ -138,6 +138,9 @@ def test_serial_run_is_untouched(mini_hdf5_path):
 def test_stale_rank_files_stop_a_lightcone_build(tmp_path):
     for i in range(2):
         _write_rank(tmp_path / f"model_{i}.hdf5", i, 3, num_cores=2)
+        with h5py.File(tmp_path / f"model_{i}.hdf5", "a") as f:
+            for s in range(63):  # LightSAGE reads from Snap_0 up
+                f.create_group(f"Snap_{s}")
     main([str(tmp_path)])  # clean: no error
     _write_rank(tmp_path / "model_2.hdf5", 2, 3, num_cores=4)
     assert stale_rank_files(tmp_path / "model_0.hdf5") == [

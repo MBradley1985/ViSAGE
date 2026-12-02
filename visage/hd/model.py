@@ -242,6 +242,10 @@ def jet_power_log(g) -> float:
     step; 0 with none.  From the accretion before SAGE26's cap of heating
     at cooling where the adapter passes it on (only for snapshots whose
     capped accretion makes no radio-loud galaxy), else the capped one."""
+    if not getattr(g, "radio_known", True):
+        # No radio-mode accretion written, but its power is: Heating, log10
+        # of 0.1 Mdot c^2 (erg/s), the same quantity.
+        return float(g.heating_log) if g.heating_log > 0 else 0.0
     acc = (
         g.radio_accretion_uncapped
         if g.radio_accretion_uncapped >= 0
@@ -301,6 +305,9 @@ class SageGalaxy:
     qso_accretion: float = 0.0  # Msun accreted in quasar mode this step
     dt_myr: float = 0.0  # Myr the step took (SAGE26's dT)
     radio_accretion: float = 0.0  # Msun accreted in radio mode this step
+    # False for a model that writes no radio-mode accretion (MIMIC): its
+    # jet power is then its Heating.
+    radio_known: bool = True
     # Its accretion before SAGE26 caps heating at cooling (newer SAGE26's
     # RadioModeBHaccretionMassUncapped; -1 without): the jet's power.
     radio_accretion_uncapped: float = -1.0

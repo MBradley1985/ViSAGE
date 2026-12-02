@@ -407,6 +407,15 @@ def build_galaxy_info(
         "Cold gas (M_cold)": f"{cg:.2e} Msun",
         "Bulge-to-total ratio (B/T)": bt_label,
     }
+    # Only what the model writes (MIMIC's halos-only and HOD write none).
+    for key, row in (
+        ("stellar_mass", "Stellar mass (M*)"),
+        ("sfr", "sSFR"),
+        ("cold_gas", "Cold gas (M_cold)"),
+        ("bulge_mass", "Bulge-to-total ratio (B/T)"),
+    ):
+        if not fields_available.get(key, True):
+            del info[row]
 
     if fields_available.get("galaxy_id", False):
         info["GalaxyIndex"] = str(int(galaxies.galaxy_id[idx]))

@@ -283,6 +283,12 @@ def load_lightcone_snapshot(
         stellar_mass_all = (
             stellar_raw * mfac if stellar_raw is not None else np.zeros(n_all)
         )
+        # A sample of galaxies with no masses (MIMIC's HOD), as the box's
+        # header says: none is cut by stellar mass.
+        misc = f.get("SageOutputHeader/Misc")
+        massless = bool(
+            misc is not None and misc.attrs.get("massless_galaxies")
+        )
 
         header = {
             k: (
@@ -299,7 +305,9 @@ def load_lightcone_snapshot(
 
     # ── Select galaxies: stellar-mass floor, then downsample for speed ──
     keep = stellar_mass_all >= float(min_stellar_mass)
-    if min_particles and part_mass and cols.get("Mvir") is not None:
+    if massless:
+        keep = np.ones(n_all, dtype=bool)
+    elif min_particles and part_mass and cols.get("Mvir") is not None:
         # Resolution (visage.utils.resolution): haloes of at least
         # min_particles particles, galaxies from the stellar mass that
         # resolves them in each snapshot shell.
@@ -339,7 +347,15 @@ def load_lightcone_snapshot(
     z32 = lambda: np.zeros(n, dtype=np.float32)  # noqa: E731
     sfr_disk = col("SfrDisk", np.float32)
     sfr_bulge = col("SfrBulge", np.float32)
-    sfr = (sfr_disk + sfr_bulge).astype(np.float32)
+    # A model writing one total SFR (MIMIC's SAGE16), not disc and bulge.
+    sfr_split = cols.get("SfrDisk") is not None or (
+        cols.get("StarFormationRate") is None
+    )
+    sfr = (
+        (sfr_disk + sfr_bulge)
+        if sfr_split
+        else col("StarFormationRate", np.float32)
+    ).astype(np.float32)
     stellar_mass = col("StellarMass", np.float32, mass=True)
     ssfr = (sfr / np.where(stellar_mass > 0, stellar_mass, np.inf)).astype(
         np.float32
@@ -400,6 +416,7 @@ def load_lightcone_snapshot(
         snap_num=0,
         source_path=str(path),
         has_sfh=bool({"SFHMassDisk", "SFHMassBulge"} <= present),
+        sfr_split=sfr_split,
         extra=LazyColumns(
             path,
             idx,
@@ -579,6 +596,7 @@ _RAW_FIELDS = (
     "Rvir",
     "SfrDisk",
     "SfrBulge",
+    "StarFormationRate",
     "ColdGas",
     "BulgeMass",
     "Type",

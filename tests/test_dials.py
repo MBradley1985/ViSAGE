@@ -32,18 +32,19 @@ def _data(n=500, seed=0):
 
 def test_items_only_what_the_model_has():
     halos, gals = _data()
-    out = dials.items(halos, gals, {"vmax": True})
+    out = dials.items(halos, gals, {"vmax": True, "stellar_mass": True})
     keys = {d["key"] for side in out.values() for d in side}
     assert "filter_gal_smass" in keys and "filter_halo_vmax" in keys
-    # (No BH masses in this model: no BH dial.)
+    # (No BH masses or SFRs in this model: no BH or SFR dials.)
     assert "filter_gal_bhmass" not in keys
+    assert "filter_gal_sfr" not in keys and "filter_gal_ssfr" not in keys
 
 
 def test_ring_spans_the_data_inside_the_filter_range():
     halos, gals = _data()
     sm = next(
         d
-        for d in dials.items(halos, gals, {})["gal"]
+        for d in dials.items(halos, gals, {"stellar_mass": True})["gal"]
         if d["key"] == "filter_gal_smass"
     )
     assert len(sm["hist"]) == dials.NBINS

@@ -1,0 +1,119 @@
+diff --git a/src/libtao/base/kdtree_backend/kdtree_backend.hh b/src/libtao/base/kdtree_backend/kdtree_backend.hh
+index bb09c91..a6aa86d 100644
+--- a/src/libtao/base/kdtree_backend/kdtree_backend.hh
++++ b/src/libtao/base/kdtree_backend/kdtree_backend.hh
+@@ -712,8 +712,11 @@ protected:
+             auto ra = _bat->template scalar<real_type>("ra");
+             auto dec = _bat->template scalar<real_type>("dec");
+             auto dist = _bat->template scalar<real_type>("distance");
+-            auto disk_sfr = _bat->template scalar<real_type>("sfrdisk");
+-            auto bulge_sfr = _bat->template scalar<real_type>("sfrbulge");
++            // A model that writes no disc and bulge SFRs gets no "sfr" (it
++            // is left out of the output; see lightcone.hh and hdf5.hh).
++            bool const has_sfr = _bat->has_field("sfrdisk") && _bat->has_field("sfrbulge");
++            auto disk_sfr = _bat->template scalar<real_type>(has_sfr ? "sfrdisk" : "sfr");
++            auto bulge_sfr = _bat->template scalar<real_type>(has_sfr ? "sfrbulge" : "sfr");
+             auto sfr = _bat->template scalar<real_type>("sfr");
+             // Note: global_index is only used in commented-out debug code
+             // It may not be in data/ group if computed fields are filtered out
+@@ -905,7 +908,8 @@ protected:
+              }*/
+ 
+                 // Combine disk and bulge SFRs.
+-                sfr[ii] = disk_sfr[ii] + bulge_sfr[ii];
++                if (has_sfr)
++                    sfr[ii] = disk_sfr[ii] + bulge_sfr[ii];
+             }
+         }
+     }
+diff --git a/src/libtao/base/mandatory_fields.hh b/src/libtao/base/mandatory_fields.hh
+index a3a8f3e..616c3be 100644
+--- a/src/libtao/base/mandatory_fields.hh
++++ b/src/libtao/base/mandatory_fields.hh
+@@ -1,6 +1,7 @@
+ #ifndef tao_mandatory_fields_hh
+ #define tao_mandatory_fields_hh
+ 
++#include <cctype>
+ #include <set>
+ #include <string>
+ #include <vector>
+@@ -86,6 +87,23 @@ std::set<std::string> get_kdtree_required_fields();
+ /// Case-insensitive string comparison utility
+ bool iequals(const std::string& a, const std::string& b);
+ 
++// True when `fields` (any case) hold SfrDisk and SfrBulge, the parts of the
++// calculated "sfr". A model without them (e.g. one writing a single total)
++// gets no "sfr" rather than an undefined one.
++inline bool has_sfr_parts(const std::vector<std::string>& fields)
++{
++    bool disk = false, bulge = false;
++    for (const auto& f : fields)
++    {
++        std::string l = f;
++        for (auto& c : l)
++            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++        disk = disk || l == "sfrdisk";
++        bulge = bulge || l == "sfrbulge";
++    }
++    return disk && bulge;
++}
++
+ } // namespace tao
+ 
+ #endif
+diff --git a/src/libtao/modules/hdf5.hh b/src/libtao/modules/hdf5.hh
+index d8b688a..11a234f 100644
+--- a/src/libtao/modules/hdf5.hh
++++ b/src/libtao/modules/hdf5.hh
+@@ -2,6 +2,7 @@
+ #define tao_modules_hdf5_hh
+ 
+ #include "libtao/base/batch.hh"
++#include "libtao/base/mandatory_fields.hh"
+ #include "libtao/base/filter.hh"
+ #include "libtao/base/module.hh"
+ #include <libhpc/libhpc.hh>
+@@ -481,6 +482,10 @@ public:
+                 if (field_name == "central_spatial_index" && !global_cli_dict._central_galaxies)
+                     continue;
+ 
++                // "sfr" is SfrDisk + SfrBulge: none for a model without them.
++                if (field_name == "sfr" && !has_sfr_parts(available_fields))
++                    continue;
++
+                 if (!exists)
+                 {
+                     _fields.push_back(field_name);
+diff --git a/src/libtao/modules/lightcone.hh b/src/libtao/modules/lightcone.hh
+index bad0844..52cd803 100644
+--- a/src/libtao/modules/lightcone.hh
++++ b/src/libtao/modules/lightcone.hh
+@@ -2,6 +2,7 @@
+ #define tao_modules_lightcone_hh
+ 
+ #include "libtao/base/base.hh"
++#include "libtao/base/mandatory_fields.hh"
+ #include <boost/optional.hpp>
+ #include <boost/property_tree/json_parser.hpp>
+ #include <iostream>
+@@ -373,6 +374,8 @@ protected:
+             LOGILN("Adding calculated fields by default.");
+             for (const auto& field : calculated_fields)
+             {
++                if (field == "sfr" && !has_sfr_parts(all_field_names))
++                    continue;
+                 _qry.add_output_field(field);
+             }
+         }
+@@ -388,7 +391,9 @@ protected:
+                                ::tolower);
+ 
+                 // Allow known calculated fields even if not in input file
+-                if (calculated_fields.count(field_lower) > 0)
++                // ("sfr" only from a model that writes disc and bulge SFRs)
++                if (calculated_fields.count(field_lower) > 0 &&
++                    (field_lower != "sfr" || has_sfr_parts(all_field_names)))
+                 {
+                     _qry.add_output_field(field);
+                     return;

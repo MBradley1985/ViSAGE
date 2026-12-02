@@ -41,9 +41,19 @@ def _present(scene) -> set:
     model = scene.active_model
     lc = getattr(model, "_lc", None)
     if lc is not None:
-        return {f.lower() for f in lc.present_fields}
+        return with_sfr({f.lower() for f in lc.present_fields})
     with open_snapshot(scene._cfg.hdf5_path, scene.current_snap) as group:
-        return {str(k).lower() for k in group.keys()} if group else set()
+        return with_sfr(
+            {str(k).lower() for k in group.keys()} if group else set()
+        )
+
+
+def with_sfr(fields: set) -> set:
+    """`fields`, with "sfr" when the model writes a total star formation
+    rate: one dataset (StarFormationRate), or disc and bulge rates."""
+    if "starformationrate" in fields or {"sfrdisk", "sfrbulge"} <= fields:
+        return fields | {"sfr"}
+    return fields
 
 
 def plot_groups(scene) -> list:
@@ -102,6 +112,7 @@ def setup(server, scene, region_indices, open_image, refresh, out_dir) -> None:
     state.plot_filters = True
     state.plot_scatter = False
     state.plot_dark = True
+    state.plot_grid = False
     state.plot_colour = ""
     state.plot_colours = [{"title": "None", "value": ""}] + [
         {"title": k, "value": k}
@@ -159,6 +170,7 @@ def setup(server, scene, region_indices, open_image, refresh, out_dir) -> None:
         req = dict(
             plots=list(state.plot_selected),
             formats=list(state.plot_formats) or ["png"],
+            grid=bool(state.plot_grid),
             options=dict(
                 scatter=bool(state.plot_scatter),
                 dark=bool(state.plot_dark),
@@ -441,6 +453,14 @@ def tab(ctrl) -> None:
             v3.VCheckbox(
                 v_model=("plot_dark",),
                 label="Dark mode",
+                density="compact",
+                hide_details=True,
+                color="cyan",
+            )
+            # Also one figure of all the plots made, side by side.
+            v3.VCheckbox(
+                v_model=("plot_grid",),
+                label="Grid of the plots",
                 density="compact",
                 hide_details=True,
                 color="cyan",

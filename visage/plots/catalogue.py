@@ -68,6 +68,10 @@ class Sample:
 
     def __call__(self, name: str) -> np.ndarray:
         if name == "SFR":
+            # One total where the model writes one (MIMIC's SAGE16),
+            # else SAGE26's disc and bulge rates.
+            if self.has("StarFormationRate"):
+                return self("StarFormationRate")
             return self("SfrDisk") + self("SfrBulge")
         if name == "sSFR":
             mass = self("StellarMass")

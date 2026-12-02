@@ -146,6 +146,38 @@ def legends(ax, model_loc: str = "upper right", obs_loc: str = "lower left"):
         )
 
 
+def image(fig, dpi: int = 150) -> np.ndarray:
+    """The figure as it saves (tight), as an RGBA image."""
+    import io
+
+    import matplotlib.image as mpimg
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    buf.seek(0)
+    return mpimg.imread(buf)
+
+
+def grid(tiles: list, dark: bool, columns: int = 4, cell_in: float = 4.5):
+    """One figure of plot images, each shown whole in an equal cell: as
+    near square as it can be, no more than `columns` across."""
+    n = len(tiles)
+    cols = min(columns, int(np.ceil(np.sqrt(n))))
+    rows = -(-n // cols)
+    aspect = max(t.shape[0] / t.shape[1] for t in tiles)
+    fig = Figure(figsize=(cols * cell_in, rows * cell_in * aspect))
+    axes = fig.subplots(rows, cols, squeeze=False)
+    bg = "#000000" if dark else "#ffffff"
+    fig.patch.set_facecolor(bg)
+    for ax in axes.flat:
+        ax.axis("off")
+        ax.set_facecolor(bg)
+    for ax, tile in zip(axes.flat, tiles, strict=False):
+        ax.imshow(tile, interpolation="lanczos")
+    fig.subplots_adjust(0.01, 0.01, 0.99, 0.99, 0.04, 0.04)
+    return fig
+
+
 def save(fig, stem: Path, formats) -> list[Path]:
     """Write the figure in each format; the PNG is always kept to show."""
     out = []

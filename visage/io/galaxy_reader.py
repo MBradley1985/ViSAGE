@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import functools
+
 import h5py
 import numpy as np
 
@@ -82,6 +84,13 @@ class GalaxySnapshot:
     # no code change here.  Values are raw (no unit conversion is possible
     # without knowing what the field means).
     extra: dict = field(default_factory=dict)
+    # Each extra field's units where the file gives them (its `Units`
+    # attribute), so a field one model writes differently is read right.
+    extra_units: dict = field(default_factory=dict)
+    # False when the model writes one total star formation rate
+    # (StarFormationRate) rather than disc and bulge rates: then `sfr` is
+    # that total and `sfr_disk`/`sfr_bulge` are not the model's.
+    sfr_split: bool = True
     # ── Rendering ───────────────────────────────────────────────────────
     # How many galaxy glows overlap at each galaxy (utils.sizing.
     # glow_crowding), filled in by the loader's background thread.
@@ -214,6 +223,8 @@ KNOWN_HDF5_FIELDS: frozenset[str] = frozenset(
         "SfrDisk",
         "SfrBulge",
         "Type",
+        # A model's one total SFR, in place of SfrDisk and SfrBulge
+        "StarFormationRate",
         # Optional, read explicitly above
         "BlackHoleMass",
         "IntraClusterStars",
@@ -259,6 +270,20 @@ KNOWN_HDF5_FIELDS: frozenset[str] = frozenset(
 )
 
 
+@functools.lru_cache(maxsize=32)
+def massless_galaxies(hdf5_path) -> bool:
+    """Whether the run's galaxies carry no masses (its header's
+    Misc/massless_galaxies, set for MIMIC's HOD): then none is cut by mass."""
+    try:
+        with h5py.File(hdf5_path, "r") as f:
+            misc = f.get("Header/Misc")
+            return bool(
+                misc is not None and misc.attrs.get("massless_galaxies")
+            )
+    except OSError:
+        return False
+
+
 # Datasets to leave out of discovery: bookkeeping, tree indices and internal
 # SAGE state rather than physical properties worth filtering or colouring by.
 # Matched case- and underscore-insensitively, so a spelling change in SAGE's
@@ -272,6 +297,10 @@ IGNORED_HDF5_FIELDS: frozenset[str] = frozenset(
         "SAGETreeIndex",
         "SimulationHaloIndex",
         "SnapNum",
+        # MIMIC's IDs (its GalaxyIndex, CentralGalaxyIndex and halo ID).
+        "UniqueGalaxyID",
+        "UniqueCentralGalaxyID",
+        "MostBoundID",
     }
 )
 
@@ -395,12 +424,7 @@ def load_galaxy_snapshot(
             posx = _get("Posx")
             posy = _get("Posy")
             posz = _get("Posz")
-            stellar_raw = _get("StellarMass")
-            bulge_raw = _get("BulgeMass")
-            cold_gas_raw = _get("ColdGas")
             mvir_raw = _get("Mvir")
-            sfr_disk_arr = _get("SfrDisk")
-            sfr_bulge_arr = _get("SfrBulge")
             gal_type = _get("Type").astype(np.int32)
         except KeyError as e:
             raise KeyError(
@@ -412,6 +436,20 @@ def load_galaxy_snapshot(
             if field in grp:
                 return np.array(grp[field])
             return np.zeros(len(posx), dtype=default_dtype)
+
+        # A model without galaxy physics (MIMIC's halos-only, HOD) writes
+        # no masses or rates; Model.fields_available says which it has.
+        stellar_raw = _opt("StellarMass", np.float32)
+        bulge_raw = _opt("BulgeMass", np.float32)
+        cold_gas_raw = _opt("ColdGas", np.float32)
+        sfr_split = "SfrDisk" in grp or "StarFormationRate" not in grp
+        sfr_disk_arr = _opt("SfrDisk", np.float32)
+        sfr_bulge_arr = _opt("SfrBulge", np.float32)
+        sfr_total_arr = (
+            sfr_disk_arr + sfr_bulge_arr
+            if sfr_split
+            else np.array(grp["StarFormationRate"])
+        )
 
         bh_raw = _opt("BlackHoleMass", np.float32)
         ics_raw = _opt("IntraClusterStars", np.float32)
@@ -469,6 +507,13 @@ def load_galaxy_snapshot(
             name: np.asarray(grp[name])
             for name in discover_extra_fields(grp, len(posx))
         }
+        extra_units = {}
+        for name in extra_raw:
+            unit = grp[name].attrs.get("Units")
+            if unit is not None:
+                extra_units[name] = (
+                    unit.decode() if isinstance(unit, bytes) else str(unit)
+                )
 
     # All mass fields stored as 10^10 Msun/h → convert to Msun
     f = 1.0e10 / hubble_h
@@ -481,7 +526,7 @@ def load_galaxy_snapshot(
     h2_mass = h2_raw.astype(np.float32) * f
     cgm_gas = cgm_gas_raw.astype(np.float32) * f
     hot_gas = hot_gas_raw.astype(np.float32) * f
-    sfr = (sfr_disk_arr + sfr_bulge_arr).astype(np.float32)
+    sfr = sfr_total_arr.astype(np.float32)
     sfr_bulge = sfr_bulge_arr.astype(np.float32)
     sfr_disk = sfr_disk_arr.astype(np.float32)
     ssfr = sfr / np.where(stellar_mass > 0, stellar_mass, np.inf)
@@ -527,7 +572,11 @@ def load_galaxy_snapshot(
                 f"  Galaxies: resolved (haloes >= {min_particles} particles)"
                 f" from M* = {min_stellar_mass:.2e} Msun"
             )
-    mask = (stellar_mass > min_stellar_mass) & (mvir_raw > 0)
+    if massless_galaxies(hdf5_path):
+        # Galaxies with no masses at all (MIMIC's HOD): every row is one.
+        mask = np.ones(len(stellar_mass), bool)
+    else:
+        mask = (stellar_mass > min_stellar_mass) & (mvir_raw > 0)
     indices = np.where(mask)[0]
 
     # max_galaxies=None → load every galaxy (no downsample). All snapshots are
@@ -605,6 +654,8 @@ def load_galaxy_snapshot(
         metals_ics=metals_ics[indices],
         metals_cgm_gas=metals_cgm_gas[indices],
         extra={k: v[indices] for k, v in extra_raw.items()},
+        extra_units=extra_units,
+        sfr_split=sfr_split,
         sage_indices=indices.astype(np.int64),
         snap_num=snap_num,
         source_path=str(hdf5_path),

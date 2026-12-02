@@ -9,6 +9,7 @@ ViSAGE reads all simulation parameters directly from the SAGE `.par` file. No se
 | `--par FILE` | (required unless `--lightcone`) | Path to SAGE .par file. Omit both `--par` and `--lightcone` to start in Launch Mode |
 | `--lightcone FILE` | — | Path to a `cli_lightcone` HDF5 output file — opens the full Explore UI on the lightcone instead of a SAGE box |
 | `--snap N` | last snap | Initial snapshot number |
+| `--side-by-side NAME` | — | Open this model beside the first, as the Launch menu's **+SBS** does ([Multi-box](../user_guide/multi_box.md)). Repeat for more. Names as the menu lists them |
 | `--port N` | 8080 | Trame server port |
 | `--n-jobs N` | usable CPUs − 1 | Parallel workers for halo loading (respects a cluster job's CPU allocation) |
 | `--cache-gb GB` | half of RAM | Snapshot cache budget; half of physical RAM, or of an HPC job's memory limit. Also `VISAGE_CACHE_GB` |
