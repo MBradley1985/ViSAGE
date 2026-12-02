@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [2.24.0] — 2026-12-02
+
 ### Added
 
 - Launch Mode: **MIMIC** ([darrencroton/mimic](https://github.com/darrencroton/mimic)), a framework for building semi-analytic models from modules, has its own card after SAGEswarm. **Clone** and **Install** set it up beside SAGE26 (libyaml and HDF5 checked, a build per package and simulation made on first use). Its SAGE16, SAGE26 and halos-only packages run on the trees already on the machine (mini-Millennium, micro-Uchuu). MIMIC's checkout is never changed.
@@ -29,6 +33,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Opening a model: the trees' dots now arrive one by one and twinkle as the trees grow, all there by about when the model is up (as long as the last opening took), instead of all appearing at once.
 - Filters: the halo and galaxy dials draw on a page that opens with the panel already open (they stayed blank until the panel was reopened).
 - Explore: galaxies with stars but no gas, and galaxies with no masses, now show at box scale (they were drawn invisibly).
 - Colour-by, the filter dials and the galaxy card offer stellar mass, SFR, sSFR, cold gas, bulge mass and B/T only for a model that writes them (MIMIC's halos-only and HOD write none).

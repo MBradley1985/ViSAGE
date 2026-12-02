@@ -556,6 +556,15 @@
     // "Connection closed" screen until the page reloads.
     function _showRelaunchCard(name) {
       if (document.getElementById('visage-relaunch')) return;
+      try { sessionStorage.setItem('visage-relaunch-t0', String(Date.now())); } catch (e) {}
+      // The leaves and twinkles arrive one by one until about when the
+      // model should be up: as long as the last relaunch took.
+      var TFULL = 12;
+      try {
+        var last = parseFloat(localStorage.getItem('visage-relaunch-secs'));
+        if (last > 0) TFULL = Math.min(45, Math.max(6, last));
+      } catch (e) {}
+      TFULL *= 0.95;
       var d = document.createElement('div');
       d.id = 'visage-relaunch';
       d.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#000;' +
@@ -661,6 +670,16 @@
           if (!n.hide) kept.push(n);
         }
       });
+      // When each outer twig and tip lights up: spread from when its limb
+      // has grown to TFULL, so they build up rather than all at once.
+      var aseed = 557;
+      nodes.forEach(function (n) {
+        if (n.d < DEPTH - 1) return;
+        aseed = (aseed * 16807) % 2147483647;
+        var done = n.d * 1.1;
+        n.arr = done + Math.pow(aseed / 2147483647, 1.2) *
+          Math.max(0, TFULL - done - 0.6);
+      });
       var c = cv.getContext('2d'), start = null;
       function dot(x, y, r, col, al) {
         c.globalAlpha = al;
@@ -728,6 +747,23 @@
           var m = on((now * 0.16 + i * 0.31) % 1);
           var nr = Math.max(0.6, 0.45 * n.w);
           dot(X(m[0]), Y(m[1]), (0.6 + 0.4 * nr) * size, n.c, 0.9);
+          // Every dot that has arrived twinkles now and then, at its own
+          // random times, so the tree sparkles while it grows.
+          var tw = Math.pow(Math.max(0, Math.sin(now * (0.7 + 0.5 * n.p / 6) +
+            n.p * 5.3)), 24);
+          if (tw > 0.02 && (n.arr === undefined || now > n.arr)) {
+            glow(X(n.x), Y(n.y), (5 + 7 * tw) * size, n.c + 'cc', tw);
+            dot(X(n.x), Y(n.y), (0.6 + 1.2 * tw) * size, '#fff', tw);
+          }
+          // Fades in from its own arrival time (outer twigs and tips).
+          var k = n.arr === undefined ? 1 :
+            Math.max(0, Math.min(1, (now - n.arr) / 0.6));
+          if (k < 1) dot(X(n.x), Y(n.y), 0.5 * nr * size, n.c, 0.9 * (1 - k));
+          if (k <= 0) return;
+          c.globalAlpha = 1;
+          var _g = glow, _d = dot;
+          glow = function (x, y, r, col, al) { _g(x, y, r * (0.4 + 0.6 * k), col, al * k); };
+          dot = function (x, y, r, col, al) { _d(x, y, r, col, al * k); };
           if (n.leaf && n.big) {
             var r = 1.5 * (9 + 3 * Math.sin(now * 0.8 + n.p));
             glow(X(n.x), Y(n.y), r * size, n.c + 'bb', 1);
@@ -757,6 +793,8 @@
               dot(X(tx), Y(ty), 0.5 * size, '#fff', 0.7);
             }
           }
+          glow = _g;
+          dot = _d;
         });
         nodes.forEach(function (n) {
           if (!n.root) return;
@@ -767,6 +805,16 @@
       }
       requestAnimationFrame(frame);
     }
+
+    // Back after a relaunch: remember how long it took, for the next card.
+    try {
+      var _rt0 = parseFloat(sessionStorage.getItem('visage-relaunch-t0'));
+      if (_rt0 > 0) {
+        var _rs = (Date.now() - _rt0) / 1000;
+        if (_rs > 2 && _rs < 300) localStorage.setItem('visage-relaunch-secs', _rs.toFixed(1));
+        sessionStorage.removeItem('visage-relaunch-t0');
+      }
+    } catch (e) {}
 
     function _getState(key) {
       try { return window.trame.state.get(key); } catch (e) { return undefined; }
