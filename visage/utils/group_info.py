@@ -5,14 +5,15 @@ import numpy as np
 from visage.io.galaxy_reader import GalaxySnapshot
 
 
-# What a FOF group is, by its host halo's mass (clusters from 1e14 Msun,
-# groups 1e13-1e14 Msun: e.g. Kravtsov & Borgani 2012, ARA&A 50, 353;
-# Lovisari et al. 2021, Universe 7, 139) and, in galaxy-sized haloes, by
-# how many members are at least BRIGHT_MSTAR -- a fixed mass, so the label
-# doesn't change with the viewer's resolution cut.
-CLUSTER_MVIR = 1e14  # Msun
-GROUP_MVIR = 1e13
-BRIGHT_MSTAR = 1e9  # Msun
+# What a FOF group is (visage.utils.environment, after Van Kempen et al.
+# 2024): a cluster by its host halo's mass, otherwise by how many members
+# are at least BRIGHT_MSTAR -- a fixed mass, so the label doesn't change
+# with the viewer's resolution cut.
+from visage.utils.environment import (
+    CLUSTER_MVIR,
+    MEMBER_MSTAR as BRIGHT_MSTAR,
+)
+
 # Quenched: sSFR below 1e-11 /yr (e.g. Weinmann et al. 2006, MNRAS 366, 2).
 QUENCHED_SSFR = 1e-11
 # A fossil group: the brightest two members >= 2 mag apart in r (Jones
@@ -48,24 +49,43 @@ def sigma_mass(
     return float(1e15 / hz * (sigma / SIGMA_A) ** (1 / SIGMA_ALPHA))
 
 
-def _classify(host_mvir_msun: float, n_bright: int) -> str:
-    """Cluster / Group by host halo mass; below that Small group, Pair or
-    Isolated by the number of members of at least BRIGHT_MSTAR."""
+def _classify(
+    host_mvir_msun: float, n_bright: int, close: bool = False
+) -> str:
+    """Cluster by host halo mass; Group from three members of at least
+    BRIGHT_MSTAR; Close pair for two that are one (Van Kempen et al. 2024;
+    visage.utils.environment); Field otherwise."""
     if host_mvir_msun >= CLUSTER_MVIR:
         return "Cluster"
-    if host_mvir_msun >= GROUP_MVIR:
-        return "Group"
     if n_bright >= 3:
-        return "Small group"
-    if n_bright == 2:
-        return "Pair"
-    return "Isolated"
+        return "Group"
+    if n_bright == 2 and close:
+        return "Close pair"
+    return "Field"
 
 
 def classify_members(galaxies, members, host_mvir_msun: float) -> str:
     """_classify for a group given by its member rows."""
-    n = int(np.sum(galaxies.stellar_mass[members] >= BRIGHT_MSTAR))
-    return _classify(host_mvir_msun, n)
+    members = np.asarray(members, dtype=np.int64)
+    bright = members[galaxies.stellar_mass[members] >= BRIGHT_MSTAR]
+    close = False
+    if len(bright) == 2:
+        from visage.utils.environment import environment
+
+        close = environment(galaxies).partner[bright[0]] == bright[1]
+    return _classify(host_mvir_msun, len(bright), bool(close))
+
+
+def _type_label(galaxies, members, host_mvir_msun: float) -> str:
+    """classify_members, with a group's membership bin (Van Kempen et al.
+    2024): 'Group (6–9 members)'."""
+    from visage.utils.environment import membership_bin
+
+    kind = classify_members(galaxies, members, host_mvir_msun)
+    if kind == "Group":
+        n = int(np.sum(galaxies.stellar_mass[members] >= BRIGHT_MSTAR))
+        kind += f" ({membership_bin(n)} members)"
+    return kind
 
 
 def host_mass(galaxies, members, hubble_h: float) -> float:
@@ -212,7 +232,7 @@ def group_summary(
     mvir = host_mass(galaxies, members, hubble_h)
     lead = int(members[0])
     out = [
-        ("Type", classify_members(galaxies, members, mvir)),
+        ("Type", _type_label(galaxies, members, mvir)),
         ("Host halo mass (Mvir)", f"{mvir:.2e} M☉"),
     ]
     if galaxies.gal_type[lead] == 0 and galaxies.rvir[lead] > 0:

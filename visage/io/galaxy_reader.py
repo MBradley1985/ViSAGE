@@ -114,6 +114,12 @@ class GalaxySnapshot:
     # The cone's PhotometryHeader (how its synthetic photometry was made;
     # empty without photometry).
     photometry: dict = field(default_factory=dict)
+    # The snapshot's redshift, Omega_m and periodic box size (Mpc/h; None
+    # for a lightcone): what close pairs need to turn separations along the
+    # line of sight into velocities (visage.utils.environment).
+    redshift: float = 0.0
+    omega_m: float = 0.3
+    box_size: float | None = None
 
     def sed_dust(self) -> tuple[str | None, float]:
         """The dust in this catalogue's synthetic photometry: ("charlot_fall",
@@ -604,7 +610,15 @@ def load_galaxy_snapshot(
         omega_l=omega_l,
     )
 
+    snap_z = 0.0
+    if scale_factors is not None and len(scale_factors):
+        a_snap = float(scale_factors[min(snap_num, len(scale_factors) - 1)])
+        snap_z = 1.0 / a_snap - 1.0 if a_snap > 0 else 0.0
+
     return GalaxySnapshot(
+        redshift=snap_z,
+        omega_m=float(omega_m),
+        box_size=hdr.get("box_size"),
         positions=positions,
         stellar_mass=stellar_mass[indices],
         mvir=mvir_raw[indices].astype(np.float32),

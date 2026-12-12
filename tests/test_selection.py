@@ -298,6 +298,11 @@ def test_find_presets_list_galaxies_to_select(panel):
     res = state.find_results
     top = int(np.argmax(galaxies.stellar_mass))
     assert res and res[0]["idx"] == top
+    # A close pair (Van Kempen et al. 2024): 20 h^-1 kpc apart on the sky,
+    # both above 1e9 Msun, and nothing else that close.
+    galaxies.positions[2] = galaxies.positions[4] + [0.02, 0.0, 0.0]
+    galaxies.stellar_mass[[2, 4]] = 1e10
+    galaxies.__dict__.pop("_environment", None)
     state.find_preset = "pairs"
     state.flush()
     assert [r["idx"] for r in state.find_results][:1] in ([2], [4])

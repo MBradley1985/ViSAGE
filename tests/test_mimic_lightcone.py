@@ -14,8 +14,8 @@ from visage.io import sage_files
 from visage.io.lightcone_reader import load_lightcone_snapshot
 from visage.wizard import controller as wc
 
-from tests.test_lightcone_flow import _ctrl
-from tests.test_mimic import _convert, _run
+from test_lightcone_flow import _ctrl
+from test_mimic import _convert, _run
 
 PATCHES = Path(wc.__file__).parent / "patches" / "lightsage"
 

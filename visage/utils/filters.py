@@ -275,34 +275,18 @@ def galaxy_mask(galaxies, fields: dict, state) -> np.ndarray:
         else:
             g_mask &= (ages == 0) | age_mask
 
-    # Environment categories — checkbox-driven; subset → mask
-    show_f = bool(state.env_show_field)
-    show_i = bool(state.env_show_isolated)
-    show_p = bool(state.env_show_pairs)
-    show_g = bool(state.env_show_group)
-    show_c = bool(state.env_show_cluster)
-    all_on = show_f and show_i and show_p and show_g and show_c
-    if not all_on and fields.get("central_mvir", False):
-        cm = galaxies.central_mvir
-        log_cm = np.log10(np.maximum(cm, 1.0))
-        cat_mask = np.zeros(galaxies.count, dtype=bool)
-        if show_f:
-            cat_mask |= log_cm < 11.0
-        if show_i:
-            cat_mask |= (log_cm >= 11.0) & (log_cm < 12.5)
-        if show_p and fields.get("central_id", False):
-            # Use central_id (not central_mvir) for accurate FOF group count
-            _, _inv, _grp_sizes = np.unique(
-                galaxies.central_id,
-                return_inverse=True,
-                return_counts=True,
-            )
-            cat_mask |= _grp_sizes[_inv] == 2
-        if show_g:
-            cat_mask |= (log_cm >= 12.5) & (log_cm < 14.0)
-        if show_c:
-            cat_mask |= log_cm >= 14.0
-        g_mask &= cat_mask
+    # Environments (visage.utils.environment): a galaxy shows if it is in
+    # any ticked one.
+    show = dict(
+        field=bool(getattr(state, "env_show_field", True)),
+        pair=bool(getattr(state, "env_show_pairs", True)),
+        group=bool(getattr(state, "env_show_group", True)),
+        cluster=bool(getattr(state, "env_show_cluster", True)),
+    )
+    if not all(show.values()) and fields.get("central_mvir", False):
+        from visage.utils.environment import environment
+
+        g_mask &= environment(galaxies).mask(**show)
     return g_mask
 
 

@@ -244,7 +244,7 @@ The **Focus button** (top of the right panel) is tab-aware: it focuses on the se
 
 ### Filtering
 - Halo filters: Mvir (log10), Rvir (h⁻¹ Mpc), Vvir (km s⁻¹)
-- Galaxy filters: stellar mass, sSFR, B/T, age, BH mass, ICS mass, type (centrals / satellites), FFB regime, CGM / Hot regime, environment class (Field / Isolated / Pairs / Groups / Clusters, via the Environment filter in the Structure tab)
+- Galaxy filters: stellar mass, sSFR, B/T, age, BH mass, ICS mass, type (centrals / satellites), FFB regime, CGM / Hot regime, environment class (Field / Close pairs / Groups / Clusters, as Van Kempen et al. 2024 define them, via the Environment filter in the Structure tab)
 - Filters are **active-only** — a slider sitting at its full-range endpoints has no effect; move it inward to filter. Every galaxy with detectable mass is visible at startup.
 - Filters auto-disable when the loaded model doesn't contain the underlying field
 - Reset Filters button restores defaults

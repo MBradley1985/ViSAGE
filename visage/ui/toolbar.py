@@ -96,7 +96,6 @@ _SCENE_FILTER_VARS: tuple[str, ...] = (
     "filter_gal_cgm",
     "filter_gal_age",
     "env_show_field",
-    "env_show_isolated",
     "env_show_pairs",
     "env_show_group",
     "env_show_cluster",

@@ -460,17 +460,12 @@ def build_galaxy_info(
 
     # Group / environment classification
     if fields_available.get("central_id", False):
-        from visage.utils.group_info import (
-            classify_members,
-            host_mass,
-            member_indices,
-        )
+        from visage.utils.environment import environment
+        from visage.utils.group_info import member_indices
 
         members = member_indices(galaxies, idx)
         n_members = len(members)
-        env = classify_members(
-            galaxies, members, host_mass(galaxies, members, hubble_h)
-        )
+        env = environment(galaxies).label(idx)
         if n_members == 1:
             members_str = f"{env}"
         else:

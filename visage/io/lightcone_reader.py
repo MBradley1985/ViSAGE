@@ -362,6 +362,8 @@ def load_lightcone_snapshot(
     )
 
     galaxies = GalaxySnapshot(
+        omega_m=float(omega_m) if omega_m else 0.3,
+        box_size=None,
         positions=positions,
         stellar_mass=stellar_mass,
         mvir=col("Mvir", np.float32),  # raw 10^10 Msun/h (as galaxy_reader)

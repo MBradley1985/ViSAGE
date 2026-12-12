@@ -52,7 +52,7 @@ Inside HD, double-click picks among the galaxies HD draws; under the cursor, the
 
 The card lists every member of the selected galaxy's group (scroll for the rest). In **Halo + group** context it also describes the group:
 
-- **Type:** a **Cluster** (host halo from 10¹⁴ M☉) or **Group** (10¹³–10¹⁴ M☉) by its halo mass (e.g. Kravtsov & Borgani 2012; Lovisari et al. 2021); in smaller haloes a **Small group**, **Pair** or **Isolated** galaxy by how many members have at least 10⁹ M☉ of stars, so the name doesn't change with the resolution cut.
+- **Type:** a **Cluster** (host halo from 10¹⁴ M☉; Kravtsov & Borgani 2012); otherwise a **Group** (with its membership bin), **Close pair** or **Field** galaxy by how many members have at least 10⁹ M☉ of stars, as Van Kempen et al. (2024) classify them (see [Environment filter](navigation.md#environment-filter-and-find)).
 - the host halo's Mvir and Rvir, the members (and how many have M* ≥ 10⁹ M☉), their velocity dispersion along one axis, total stellar mass, the gap in stellar mass between the two most massive (and in a lightcone with photometry, the r-band gap Δm₁₂, a **fossil** group from 2 mag; Jones et al. 2003), the share quenched (sSFR < 10⁻¹¹ yr⁻¹; Weinmann et al. 2006), the intracluster light and the hot gas.
 
 ## In a lightcone
