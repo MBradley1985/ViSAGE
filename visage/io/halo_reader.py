@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import re
+from threading import Lock
 
 import h5py
 import numpy as np
@@ -232,6 +233,56 @@ def _empty_result() -> tuple:
     )
 
 
+# Every snapshot of a tree file is in one array, so a file is read once and
+# split by snapshot (above the mass cut) rather than read again for each of
+# the run's snapshots.  A snapshot's share is handed out once and dropped:
+# the loader's memory-bounded snapshot cache keeps what is resident, and a
+# snapshot it evicted is simply read again.
+_file_index: dict[tuple, dict] = {}
+_file_locks: dict[tuple, Lock] = {}
+_locks_lock = Lock()
+
+
+def _split_tree_file(tree_file: Path, mass_cut_msun: float, hubble_h: float):
+    """{snap: (positions, masses, vmax, rvir, vvir, mass_field)} for every
+    snapshot in one lhalo_binary tree file, above the mass cut."""
+    with open(tree_file, "rb") as f:
+        nforests = np.fromfile(f, dtype=np.int32, count=1)[0]
+        nhalos_total = np.fromfile(f, dtype=np.int32, count=1)[0]
+        if nhalos_total == 0:
+            return {}
+        # Skip past the per-forest halo counts to reach the halo records
+        # (this fromfile advances the file cursor; the values are unused).
+        np.fromfile(f, dtype=np.int32, count=nforests)
+        halos = np.fromfile(f, dtype=HALO_DTYPE, count=nhalos_total)
+
+    snaps = halos["SnapNum"]
+    order = np.argsort(snaps, kind="stable")
+    bounds = np.flatnonzero(np.diff(snaps[order])) + 1
+    out = {}
+    for rows in np.split(order, bounds):
+        if len(rows) == 0:
+            continue
+        snap_halos = halos[rows]
+        # Halo mass in tree files is in units of 1e10 Msun/h, whichever
+        # column holds it. Satellites carry Mvir=0, so the mass cut keeps
+        # only FOF centrals (what we render as splats).
+        mass_field = _pick_mass_field(snap_halos)
+        mvir_tree = snap_halos[mass_field].astype(np.float32)  # 10^10 Msun/h
+        masses = mvir_tree * 1.0e10 / hubble_h  # Msun
+        keep = masses > mass_cut_msun
+        rvir = _compute_rvir(mvir_tree[keep])
+        out[int(snap_halos["SnapNum"][0])] = (
+            np.ascontiguousarray(snap_halos["Pos"][keep]),
+            masses[keep],
+            snap_halos["Vmax"].astype(np.float32)[keep],
+            rvir,
+            _compute_vvir(rvir),
+            mass_field,
+        )
+    return out
+
+
 def _read_tree_file(
     tree_file: Path,
     snap_num: int,
@@ -246,41 +297,41 @@ def _read_tree_file(
     """
     if not tree_file.exists():
         return _empty_result()
-
-    _empty_ret = _empty_result()
-    with open(tree_file, "rb") as f:
-        nforests = np.fromfile(f, dtype=np.int32, count=1)[0]
-        nhalos_total = np.fromfile(f, dtype=np.int32, count=1)[0]
-
-        if nhalos_total == 0:
-            return _empty_ret
-
-        # Skip past the per-forest halo counts to reach the halo records
-        # (this fromfile advances the file cursor; the values are unused).
-        np.fromfile(f, dtype=np.int32, count=nforests)
-        halos = np.fromfile(f, dtype=HALO_DTYPE, count=nhalos_total)
-
-    snap_glob = np.flatnonzero(halos["SnapNum"] == snap_num)
-    if len(snap_glob) == 0:
-        return _empty_ret
-    snap_halos = halos[snap_glob]
-
-    # Halo mass in tree files is in units of 1e10 Msun/h, whichever column
-    # holds it. Satellites carry Mvir=0, so the mass cut keeps only FOF
-    # centrals (what we render as splats).
-    mass_field = _pick_mass_field(snap_halos)
-    mvir_tree = snap_halos[mass_field].astype(np.float32)  # 10^10 Msun/h
-    masses = mvir_tree * 1.0e10 / hubble_h  # Msun
-    mass_mask = masses > mass_cut_msun
-
-    return (
-        snap_halos["Pos"][mass_mask],
-        masses[mass_mask],
-        snap_halos["Vmax"].astype(np.float32)[mass_mask],
-        _compute_rvir(mvir_tree[mass_mask]),
-        _compute_vvir(_compute_rvir(mvir_tree[mass_mask])),
-        mass_field,
+    st = tree_file.stat()  # a replaced file is read afresh
+    key = (
+        str(tree_file),
+        st.st_size,
+        st.st_mtime_ns,
+        float(mass_cut_msun),
+        float(hubble_h),
     )
+    with _locks_lock:
+        lock = _file_locks.setdefault(key, Lock())
+    with lock:
+        entry = _file_index.get(key)
+        if entry is None:
+            split = _split_tree_file(tree_file, mass_cut_msun, hubble_h)
+            entry = {"snaps": split, "present": set(split), "served": set()}
+            _file_index[key] = entry
+        if snap_num not in entry["present"]:
+            return _empty_result()  # no haloes of this snapshot in the file
+        if snap_num in entry["served"]:
+            # Handed out before and since evicted: read it again, without
+            # holding the file's other snapshots a second time.
+            hit = _split_tree_file(tree_file, mass_cut_msun, hubble_h).get(
+                snap_num
+            )
+        else:
+            hit = entry["snaps"].pop(snap_num)
+            entry["served"].add(snap_num)
+    return hit if hit is not None else _empty_result()
+
+
+def clear_cache() -> None:
+    """Drop every tree file's split snapshots (used by the tests)."""
+    with _locks_lock:
+        _file_index.clear()
+        _file_locks.clear()
 
 
 def load_halo_snapshot(

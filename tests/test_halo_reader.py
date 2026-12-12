@@ -217,3 +217,33 @@ def test_density_scale_is_monotonic():
     counts = [10_000, 150_000, 200_000, 300_000, 400_000, 1_000_000]
     scales = [HaloLayer.density_scale(c) for c in counts]
     assert scales == sorted(scales, reverse=True)
+
+
+def test_a_tree_file_is_read_once_for_all_its_snapshots(
+    mini_tree_path, monkeypatch
+):
+    """Preloading a run asks for every snapshot: each file is read and split
+    once, not once per snapshot; a snapshot handed out and then needed
+    again (evicted by the loader's cache) is read afresh, unchanged."""
+    from visage.io import halo_reader as hr
+
+    hr.clear_cache()
+    reads = []
+    real = hr._split_tree_file
+    monkeypatch.setattr(
+        hr, "_split_tree_file", lambda *a: reads.append(a) or real(*a)
+    )
+    kw = dict(
+        tree_dir=mini_tree_path.parent,
+        tree_name="trees_063",
+        first_file=0,
+        last_file=0,
+        mass_cut=0.0,
+        n_jobs=1,
+    )
+    counts = {s: load_halo_snapshot(snap_num=s, **kw).count for s in range(64)}
+    assert len(reads) == 1
+    assert {s: n for s, n in counts.items() if n} == {61: 30, 62: 30, 63: 30}
+    first = load_halo_snapshot(snap_num=63, **kw)  # handed out already
+    assert len(reads) == 2 and first.count == 30
+    hr.clear_cache()
