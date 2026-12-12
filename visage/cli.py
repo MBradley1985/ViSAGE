@@ -155,6 +155,28 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--bench",
+        action="store_true",
+        help=(
+            "With --par: time how the model loads and renders, stage by "
+            "stage (reads, render, the whole app), with no browser or "
+            "screen, and write it to visage_bench_<run>.json, then exit. "
+            "Made for comparing box sizes, e.g. as an HPC batch job."
+        ),
+    )
+    p.add_argument(
+        "--bench-out",
+        metavar="FILE",
+        default=None,
+        help="With --bench: where to write the JSON.",
+    )
+    p.add_argument(
+        "--bench-parts",
+        default="reads,render,app",
+        metavar="LIST",
+        help="With --bench: which parts to run (default reads,render,app).",
+    )
+    p.add_argument(
         "--no-browser",
         action="store_true",
         help="With --diagnose: skip the test in your browser.",
@@ -217,6 +239,17 @@ def main(argv: list[str] | None = None) -> None:
             from visage.diagnose import run
 
             run(par=args.par, browser=not args.no_browser, port=args.port)
+            return
+        if args.bench:
+            if not args.par:
+                parser.error("--bench needs --par")
+            from visage.bench import PARTS, run as bench
+
+            parts = [p.strip() for p in args.bench_parts.split(",")]
+            unknown = [p for p in parts if p not in PARTS]
+            if unknown:
+                parser.error(f"unknown --bench-parts: {', '.join(unknown)}")
+            bench(args.par, args.bench_out, parts, args.n_jobs)
             return
         if args.lightcone is not None:
             _lightcone_mode(args)

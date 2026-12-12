@@ -251,7 +251,14 @@ class SnapshotLoader:
         )
 
     def _load(self, snap_num: int) -> tuple[HaloSnapshot, GalaxySnapshot]:
-        halos = load_halo_snapshot(
+        halos = self.load_halos(snap_num)
+        galaxies = self.load_galaxies(snap_num)
+        self.derive(snap_num, halos, galaxies)
+        return halos, galaxies
+
+    def load_halos(self, snap_num: int) -> HaloSnapshot:
+        """Read one snapshot's haloes from the trees (no caching here)."""
+        return load_halo_snapshot(
             tree_dir=self._cfg.tree_dir,
             tree_name=self._cfg.tree_name,
             tree_type=getattr(self._cfg, "tree_type", ""),
@@ -264,7 +271,10 @@ class SnapshotLoader:
             n_jobs=self._n_jobs,
             box_size=self._cfg.box_size,
         )
-        galaxies = load_galaxy_snapshot(
+
+    def load_galaxies(self, snap_num: int) -> GalaxySnapshot:
+        """Read one snapshot's galaxies from the SAGE output (no caching)."""
+        return load_galaxy_snapshot(
             hdf5_path=self._cfg.hdf5_path,
             snap_num=snap_num,
             min_stellar_mass=self._min_stellar_mass,
@@ -276,6 +286,12 @@ class SnapshotLoader:
             min_particles=self._min_particles,
             particle_mass=self._cfg.part_mass,
         )
+
+    def derive(
+        self, snap_num: int, halos: HaloSnapshot, galaxies: GalaxySnapshot
+    ) -> None:
+        """What the view needs beyond the files: the halo KDTree and the
+        galaxies' glow crowding."""
         # Build the spatial index while still on the background thread so
         # snap navigation never blocks on KDTree construction (~50 ms / snap).
         if len(halos.positions) > 0:
@@ -286,7 +302,6 @@ class SnapshotLoader:
             galaxies.positions,
             galaxy_world_radii_rvir(galaxies.rvir, galaxies.mvir),
         )
-        return halos, galaxies
 
     def _on_evict(self, snap_num: int) -> None:
         """Drop everything else tied to an evicted snapshot."""
