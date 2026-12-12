@@ -10,6 +10,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.25.1] — 2026-12-12
+
+### Fixed
+
+- Big boxes load much faster: each lhalo_binary tree file is now read once and split by snapshot, instead of being read in full for every snapshot preloaded. A 50-snapshot run used to read its trees 50 times; on a supercomputer, where the trees don't stay in memory, this held up loading the haloes. The haloes are unchanged, and the snapshot cache still bounds memory.
+
+---
+
 ## [2.25.0] — 2026-12-12
 
 ### Changed
