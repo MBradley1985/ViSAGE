@@ -591,9 +591,19 @@ def build_selection(server, scene) -> None:
             except Exception:
                 histories[key] = None
         past = histories[key]
-        if past is None or len(past.snaps) < 2:
+        if past is None:
             return
         table = scene.active_model.snap_table
+        if len(past.snaps) < 2:
+            if past.since is not None:
+                state.sel_history = [
+                    {
+                        "label": "History",
+                        "value": "needs the snapshots before this one, "
+                        "which this run doesn't write",
+                    }
+                ]
+            return
         h = float(scene._cfg.hubble_h)
 
         om = float(getattr(scene._cfg, "omega", 0.25))
@@ -605,7 +615,18 @@ def build_selection(server, scene) -> None:
             ) - cosmic_time_gyr(table.snap_to_a(s), h, om)
             return f"z = {table.snap_to_z(s):.2f} (−{ago:.1f} Gyr)"
 
-        rows = [("Formed (½ mass)", when(past.formed()))]
+        cut = past.since  # the run skips the snapshot before this one
+        formed = past.formed()
+        rows = [
+            (
+                "Formed (½ mass)",
+                (
+                    f"before z = {table.snap_to_z(cut):.2f}"
+                    if cut is not None and formed == cut
+                    else when(formed)
+                ),
+            )
+        ]
         z_now = table.snap_to_z(snap)
         grown = []
         for z_then in (1, 2):
@@ -631,7 +652,11 @@ def build_selection(server, scene) -> None:
                 (
                     f"{when(major[0])} · 1:{1 / major[1]:.1f}"
                     if major
-                    else "none"
+                    else (
+                        f"none since z = {table.snap_to_z(cut):.2f}"
+                        if cut is not None
+                        else "none"
+                    )
                 ),
             )
         )

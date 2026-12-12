@@ -368,3 +368,34 @@ def test_a_halos_history_is_its_growth_formation_and_mergers(tmp_path):
     assert past.last_major() == (3, 0.5)  # 1:8 is minor
     # Up to an earlier snapshot, its mass then is what counts.
     assert halo_history(tmp_path / "h.hdf5", A, 2).formed() == 1
+
+
+def test_a_history_stops_at_a_snapshot_the_run_did_not_write(tmp_path):
+    """A run that writes only some snapshots (here not snapshot 3) must not
+    step across the gap: going from 4 straight to 2 would call all of the
+    halo's growth in between one merger at snapshot 4."""
+    from visage.utils.track import halo_history
+
+    path = _halo_run(tmp_path / "h.hdf5")
+    with h5py.File(path, "a") as f:
+        del f["Snap_3"]
+    past = halo_history(path, A, 4)
+    assert past.snaps == [4] and past.since == 4
+    assert past.mergers == []
+    # Cut short at the start of what the run wrote, not at formation.
+    whole = halo_history(path, A, 2)
+    assert whole.snaps == [1, 2] and whole.since == 1
+
+
+def test_a_history_back_to_formation_is_not_cut_short(tmp_path):
+    from visage.utils.track import halo_history
+
+    path = _halo_run(tmp_path / "h.hdf5")
+    with h5py.File(path, "a") as f:
+        g = f.create_group("Snap_0")  # written, but the halo isn't there yet
+        g["GalaxyIndex"] = np.array([OTHER], np.int64)
+        g["CentralGalaxyIndex"] = np.array([OTHER], np.int64)
+        g["Type"] = np.array([0], np.int32)
+        g["Mvir"] = np.array([1.0], np.float32)
+    past = halo_history(path, A, 4)
+    assert past.snaps == [1, 2, 3, 4] and past.since is None

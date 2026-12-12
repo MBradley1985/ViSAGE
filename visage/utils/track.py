@@ -350,6 +350,10 @@ class HaloHistory:
     snaps: list[int] = field(default_factory=list)
     mvir: list[float] = field(default_factory=list)
     mergers: list[tuple[int, float]] = field(default_factory=list)
+    # The run doesn't write the snapshot before this one, so the history
+    # stops here rather than jumping the gap (None: it goes back as far as
+    # the halo does).
+    since: int | None = None
 
     def formed(self) -> int | None:
         """The first snapshot its halo had half its last mass."""
@@ -402,14 +406,23 @@ def halo_history(first: str | Path, galaxy_id: int, snap: int) -> HaloHistory:
         return out
     host = int(cen[at[0]])
     back = [(int(snap), mass(snap, host))]
-    for s in sorted((k for k in rows if k < snap), reverse=True):
+    # Only the unbroken run of written snapshots leading to ``snap``: a
+    # step across snapshots the run didn't write would take a halo's whole
+    # assembly for one merger.
+    first = int(snap)
+    while first - 1 in rows:
+        first -= 1
+    if first > 0:
+        out.since = first
+    for s in range(int(snap) - 1, first - 1, -1):
         later = back[-1][0]
         ids, cen, _ = rows[later]
         members = ids[cen == host]
         p_ids, p_cen, _ = rows[s]
         hosts = np.unique(p_cen[np.isin(p_ids, members)])
         if not len(hosts):
-            break  # it formed after this
+            out.since = None  # it formed after this: the history is whole
+            break
         m = np.array([mass(s, int(c)) for c in hosts])
         main = int(np.argmax(m))
         for k in np.flatnonzero(np.arange(len(hosts)) != main):
