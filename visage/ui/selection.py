@@ -686,7 +686,15 @@ def build_selection(server, scene) -> None:
             else host_mass(galaxies, mem, h)
         )
         kind = classify_members(galaxies, mem, host_mass(galaxies, mem, h))
-        state.sel_badge = kind + (f" of {len(mem)}" if len(mem) > 1 else "")
+        state.sel_badge = (
+            kind
+            if len(mem) < 2
+            else (
+                f"{kind} · {len(mem)} members"
+                if kind == "Field"
+                else f"{kind} of {len(mem)}"
+            )
+        )
         halo_name = "" if host is None else halo_label(galaxies, lead, host)
         state.sel_has_halo = host is not None
         halo_ctx = state.sel_kind == "halo" and host is not None

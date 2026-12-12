@@ -8,7 +8,6 @@ from visage.utils.command_parser import CommandContext, execute_command
 
 ENV = (
     "env_show_field",
-    "env_show_isolated",
     "env_show_group",
     "env_show_cluster",
     "env_show_pairs",
@@ -44,17 +43,15 @@ def test_show_only_clusters_turns_everything_else_off():
     # The reported bug: "show only clusters" used to leave pairs shown.
     assert _env(_run("show only clusters")) == {
         "field": False,
-        "isolated": False,
         "group": False,
         "cluster": True,
         "pairs": False,
     }
 
 
-def test_show_only_pairs_is_distinct_from_isolated():
+def test_show_only_pairs_is_distinct_from_field():
     assert _env(_run("show only pairs")) == {
         "field": False,
-        "isolated": False,
         "group": False,
         "cluster": False,
         "pairs": True,
@@ -64,7 +61,6 @@ def test_show_only_pairs_is_distinct_from_isolated():
 def test_show_only_combines_named_classes():
     assert _env(_run("show only groups, clusters")) == {
         "field": False,
-        "isolated": False,
         "group": True,
         "cluster": True,
         "pairs": False,
@@ -74,7 +70,11 @@ def test_show_only_combines_named_classes():
 def test_show_add_is_additive():
     s = _run("show groups, clusters", env_on=False)
     assert s.env_show_group and s.env_show_cluster
-    assert not (s.env_show_field or s.env_show_isolated or s.env_show_pairs)
+    assert not (s.env_show_field or s.env_show_pairs)
+
+
+def test_isolated_means_the_field():
+    assert _env(_run("show only isolated"))["field"] is True
 
 
 def test_hide_pairs():

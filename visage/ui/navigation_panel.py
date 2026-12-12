@@ -537,7 +537,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # Environment categories — each checkbox toggles inclusion of that class.
     # When all four are checked the filter is a no-op (= "show all").
     state.env_show_field = True
-    state.env_show_isolated = True
     state.env_show_pairs = True
     state.env_show_group = True
     state.env_show_cluster = True
@@ -983,7 +982,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         "filter_gal_ffb",
         "filter_gal_cgm",
         "env_show_field",
-        "env_show_isolated",
         "env_show_pairs",
         "env_show_group",
         "env_show_cluster",
@@ -1054,7 +1052,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         state.filter_gal_ffb = "any"
         state.filter_gal_cgm = "any"
         state.env_show_field = True
-        state.env_show_isolated = True
         state.env_show_pairs = True
         state.env_show_group = True
         state.env_show_cluster = True
@@ -6060,18 +6057,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     classes="sage-show-hide",
                 )
                 v3.VCheckbox(
-                    v_model=("env_show_isolated",),
-                    label="Isolated",
-                    hide_details=True,
-                    density="compact",
-                    color="cyan",
-                    disabled=("!model_fields.central_mvir",),
-                    style=_ENV_CB_STYLE,
-                    classes="sage-show-hide",
-                )
-                v3.VCheckbox(
                     v_model=("env_show_pairs",),
-                    label="Pairs",
+                    label="Close pairs",
                     hide_details=True,
                     density="compact",
                     color="cyan",

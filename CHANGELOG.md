@@ -10,6 +10,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.25.0] — 2026-12-12
+
+### Changed
+
+- Environments follow Van Kempen et al. (2024, PASA): **Groups** from three members of at least 10⁹ M☉ (the card gives the membership bin, 3–5 to 40+), **Close pairs** within 50 h⁻¹ kpc on the sky and 500 km s⁻¹ (major or minor, and allowed inside groups), **Clusters** from 10¹⁴ M☉, and the **Field** for the rest. The Environment filter, the selection card, the group card and Find's close pairs all use them. **Isolated** is gone (it is the field); `show only isolated` in the Console now shows the field.
+- Lightcones count a group's members around the nearest copy of its central, so groups the cone repeats are no longer merged.
+
+### Fixed
+
+- The model header's snapshot list is now paired with the right redshifts (`snapshot_redshifts` is indexed by snapshot number; `output_snapshots` only lists those written, newest first).
+
+---
+
 ## [2.24.0] — 2026-12-02
 
 ### Added

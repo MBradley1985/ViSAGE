@@ -64,7 +64,14 @@ The rail's **Info** button opens the card:
 
 ## Environment filter and Find
 
-The **Environment filter** at the end of the Structure tab shows only galaxies in the ticked environments: Field (< 10¹¹ M☉), Isolated (10¹¹–10¹²·⁵), Pairs, Groups (10¹²·⁵–10¹⁴) and Clusters (> 10¹⁴).
+The **Environment filter** at the end of the Structure tab shows only galaxies in the ticked environments, as Van Kempen et al. (2024) classify galaxies in 2dFGRS and GAMA:
+
+- **Clusters:** host halo of at least 10¹⁴ M☉ (Kravtsov & Borgani 2012).
+- **Groups:** FOF groups with at least three members of 10⁹ M☉ or more of stars; the selection card gives their membership bin (3–5, 6–9, 10–19, 20–39, 40+).
+- **Close pairs:** two galaxies of at least 10⁹ M☉ within 50 h⁻¹ kpc of each other on the sky and 500 km s⁻¹ along the line of sight (Hubble flow included), with no third galaxy that close to either. A box is seen along its z axis; a lightcone from its observer. Pairs can sit inside groups and clusters, and are *major* when the smaller has at least a quarter of the larger's stellar mass.
+- **Field:** everything else.
+
+A galaxy shows if it is in any ticked environment. The member mass is fixed, so classes don't change with the resolution cut.
 
 **Find**, at the end of the Filters tab, lists galaxies worth a look in the current snapshot. Pick a preset, then click a result to select it and fly there. The presets are:
 

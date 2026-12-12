@@ -122,7 +122,7 @@ def test_only_clusters_when_only_clusters_are_ticked():
         central_id=np.arange(4),
     )
     env = dict.fromkeys(
-        (f"env_show_{k}" for k in ("field", "isolated", "pairs", "group")),
+        (f"env_show_{k}" for k in ("field", "pairs", "group")),
         False,
     )
     state = _Open(env_show_cluster=True, **env)

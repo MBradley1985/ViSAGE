@@ -71,11 +71,10 @@ def read_sage_header(hdf5_path: str | Path) -> dict:
                 order = np.argsort(a)
                 a_sorted = a[order]
                 z_sorted = z[order]
-                snap_sorted = (
-                    np.asarray(f["Header/output_snapshots"])[order]
-                    if "Header/output_snapshots" in f
-                    else np.arange(len(a_sorted))
-                )
+                # snapshot_redshifts is indexed by snapshot number;
+                # output_snapshots only lists which were written (newest
+                # first), so it can't be paired with it.
+                snap_sorted = np.arange(len(z))[order]
                 out["scale_factors"] = a_sorted.astype(np.float64)
                 out["redshifts"] = z_sorted.astype(np.float64)
                 out["snap_list"] = snap_sorted.astype(np.int32)

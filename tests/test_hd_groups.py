@@ -39,16 +39,17 @@ def _snap(n=6, h=0.7):
     return g
 
 
-def test_groups_are_named_by_their_halo_and_bright_members():
+def test_groups_are_named_as_van_kempen_et_al_name_them():
     from visage.utils.group_info import _classify
 
     assert _classify(2e14, 1) == "Cluster"
-    assert _classify(5e13, 1) == "Group"
-    # Galaxy-sized haloes: by members of at least 1e9 Msun, whatever the
+    # Below a cluster, by members of at least 1e9 Msun, whatever the
     # resolution cut lets in below that.
-    assert _classify(5e12, 4) == "Small group"
-    assert _classify(5e12, 2) == "Pair"
-    assert _classify(5e12, 1) == "Isolated"
+    assert _classify(5e13, 3) == "Group"
+    assert _classify(5e12, 4) == "Group"
+    assert _classify(5e12, 2, close=True) == "Close pair"
+    assert _classify(5e12, 2) == "Field"
+    assert _classify(5e13, 1) == "Field"
 
 
 def test_group_summary_describes_the_group():

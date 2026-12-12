@@ -17,7 +17,6 @@ ENV_KEYS: list[str] = [
     "env_show_cluster",
     "env_show_field",
     "env_show_group",
-    "env_show_isolated",
     "env_show_pairs",
 ]
 

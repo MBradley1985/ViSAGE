@@ -36,9 +36,9 @@ General:
 
 Show / hide (filters):
   show all  /  reset filters    reset every filter
-  show only groups | clusters | isolated | field | pair
+  show only groups | clusters | field | pairs
   show groups, clusters         (combine — checkboxes additive)
-  hide clusters | field | isolated | group  (deselect env checkboxes)
+  hide clusters | field | pairs | groups  (deselect env checkboxes)
   show centrals  /  show satellites
   hide haloes  /  show haloes
   hide galaxies  /  show galaxies
@@ -111,7 +111,7 @@ def _h_reset_filters(_m, ctx) -> str:
 
 
 # Canonical environment classes — each maps to a state flag env_show_<class>.
-_ENV_CLASSES = ("field", "isolated", "group", "cluster", "pairs")
+_ENV_CLASSES = ("field", "group", "cluster", "pairs")
 
 
 def _h_show_only_env(m, ctx) -> str:
@@ -136,7 +136,7 @@ def _h_show_env_add(m, ctx) -> str:
 
 
 def _h_hide_env(m, ctx) -> str:
-    """`hide clusters` / `hide field, isolated` — deselect env checkboxes."""
+    """`hide clusters` / `hide field, pairs` — deselect env checkboxes."""
     classes = _parse_env_classes(m.group("kinds"))
     if not classes:
         return f"Unknown environment class in: {m.group('kinds')!r}"
@@ -423,10 +423,10 @@ def _parse_env_classes(text: str) -> set:
     """`groups, clusters and field` → {'group', 'cluster', 'field'}"""
     text = text.lower()
     out = set()
-    if "field" in text:
+    # "isolated" was a class of its own; Van Kempen et al. (2024) call it
+    # the field.
+    if "field" in text or "isolat" in text:
         out.add("field")
-    if "isolat" in text:
-        out.add("isolated")
     if "group" in text:
         out.add("group")
     if "cluster" in text:

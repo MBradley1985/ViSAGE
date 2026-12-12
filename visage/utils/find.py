@@ -79,19 +79,21 @@ def find(galaxies, preset: str, box: float | None = None, n: int = 15):
         pick = c[np.argsort(np.abs(lm[c] - 10.75))]
         detail = {int(k): f"B/T {bt[k]:.2f}" for k in pick[:n]}
     elif preset == "pairs":
-        size, cid = _group_sizes(galaxies, ok)
-        two = np.flatnonzero(ok & (size == 2))
+        # Close pairs as Van Kempen et al. (2024) find them
+        # (visage.utils.environment), nearest first, each by its primary.
+        from visage.utils.environment import environment
+
+        part = environment(galaxies).partner
         pos = np.asarray(galaxies.positions, float)
-        by_group: dict = {}
-        for k in two:
-            by_group.setdefault(int(cid[k]), []).append(int(k))
         rows = []
-        for a, b in (v for v in by_group.values() if len(v) == 2):
+        for a in np.flatnonzero(part >= 0):
+            b = int(part[a])
+            if ms[a] < ms[b] or (ms[a] == ms[b] and a > b):
+                continue
             d = pos[a] - pos[b]
             if box:
                 d -= box * np.round(d / box)
-            big = a if ms[a] >= ms[b] else b
-            rows.append((float(np.linalg.norm(d)), big))
+            rows.append((float(np.linalg.norm(d)), int(a)))
         rows.sort()
         pick = np.array([k for _, k in rows], int)
         detail = {k: f"{1000 * d:.0f} h^-1 kpc apart" for d, k in rows[:n]}
@@ -187,11 +189,10 @@ def available(galaxies, box: float | None = None) -> list[str]:
         return []
     out = []
     for k in PRESETS:
-        if k == "pairs":  # (cheaply: some group of exactly two)
-            size, _ = _group_sizes(
-                galaxies, np.asarray(galaxies.stellar_mass) > 0
-            )
-            if np.any(size == 2):
+        if k == "pairs":  # (cheaply: the catalogue's close pairs, cached)
+            from visage.utils.environment import environment
+
+            if np.any(environment(galaxies).pair):
                 out.append(k)
         elif find(galaxies, k, box=box, n=1):
             out.append(k)
