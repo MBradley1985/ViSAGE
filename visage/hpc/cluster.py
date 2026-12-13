@@ -36,6 +36,9 @@ class Site:
     name: str = "generic"
     python_module: str = ""  # module to load for the venv's Python
     gpu_opengl: bool = True  # GPU nodes can draw with OpenGL (EGL)
+    # Node-local disk for a job's scratch files: the variable naming it
+    # (requested with sbatch --tmp), or "" for none.
+    jobfs: str = ""
     notes: list = field(default_factory=list)
 
 
@@ -142,6 +145,7 @@ SITES = (
             name="ozstar",
             python_module="python/3.13.1",
             gpu_opengl=False,
+            jobfs="JOBFS",
             notes=[
                 "GPU nodes have no OpenGL: ViSAGE draws on the CPU there.",
             ],

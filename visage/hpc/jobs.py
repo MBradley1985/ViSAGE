@@ -27,6 +27,7 @@ class Job:
     memory_gb: int = 4
     hours: float = 1.0
     gpus: int = 0
+    tmp_gb: int = 0  # node-local disk (sbatch --tmp), e.g. $JOBFS
     partition: str = ""
     account: str = ""
     setup: list = field(default_factory=list)  # module loads, venv, env
@@ -57,6 +58,8 @@ def render(job: Job, folder: Path, chain_name: str) -> str:
         head.append(f"#SBATCH --account={job.account}")
     if job.gpus:
         head.append(f"#SBATCH --gres=gpu:{job.gpus}")
+    if job.tmp_gb:
+        head.append(f"#SBATCH --tmp={job.tmp_gb}G")
     body = [
         "",
         f"# Made by ViSAGE (visage-hpc.sh): {job.note or job.name}",

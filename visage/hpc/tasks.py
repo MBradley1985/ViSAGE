@@ -37,6 +37,7 @@ class Settings:
     account: str = ""
     partition: str = ""
     python_module: str = ""
+    jobfs: str = ""  # the site's node-local disk variable (e.g. JOBFS)
     runs: list = field(default_factory=list)  # .par files used before
 
     @classmethod
@@ -70,6 +71,40 @@ def _q(path) -> str:
     return shlex.quote(str(path))
 
 
+def _gb(nbytes: float, least: int = 10) -> int:
+    return max(least, int(-(-nbytes // 1024**3)))
+
+
+def run_bytes(output_dir) -> int:
+    """The size of a SAGE26 run's rank files."""
+    total = 0
+    for f in Path(output_dir).glob("*_[0-9]*.hdf5"):
+        try:
+            total += f.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def tree_bytes(par) -> int:
+    """The size of a run's merger tree files (0 if unknown)."""
+    try:
+        from visage.io.halo_reader import _resolve_tree_files
+        from visage.io.par_reader import parse_par
+
+        cfg = parse_par(par)
+        files = _resolve_tree_files(
+            cfg.tree_dir,
+            cfg.tree_name,
+            cfg.first_file,
+            cfg.last_file,
+            cfg.tree_type,
+        )
+        return sum(Path(f).stat().st_size for f in files)
+    except Exception:
+        return 0
+
+
 # ── Lightcone: KD-tree -> cone -> photometry -> report ────────────────────
 
 
@@ -99,6 +134,11 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     cone = out / f"{plan.name}.h5"
     kd = out / f"{plan.name}-kdtree.h5"
     flags = " --compress" if plan.compress else ""
+    # sage2kdtree's three intermediate files (each about the run's size)
+    # on node-local disk where the site has it; only the KD-tree on the
+    # shared filesystem.
+    tmpdir = f' --tmpdir "${s.jobfs}"' if s.jobfs else ""
+    tmp_gb = _gb(3 * run_bytes(plan.output_dir)) if s.jobfs else 0
     jobs = [
         Job(
             "kdtree",
@@ -109,11 +149,12 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 f"python -W ignore -m visage.io.sage_files {_q(plan.output_dir)}",
                 f"{_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
                 f" -p {_q(plan.par)} -a {_q(plan.alist)} -o {_q(kd)}"
-                f" --zmax {plan.z[1]:g}{flags}",
+                f" --zmax {plan.z[1]:g}{flags}{tmpdir}",
             ],
             cpus=1,
             memory_gb=32,
             hours=12,
+            tmp_gb=tmp_gb,
             setup=setup_lines(s),
             note="sage2kdtree (one core): only the snapshots the cone reaches",
         ),
@@ -263,6 +304,8 @@ def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
         cpus=cores,
         memory_gb=32,
         hours=2,
+        # Its scratch file (about the index's size) on node-local disk.
+        tmp_gb=_gb(0.5 * tree_bytes(par)) if s.jobfs else 0,
         setup=setup_lines(s),
         account=s.account,
         partition=s.partition,

@@ -244,3 +244,66 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
         "report",
     ]
     assert chain["jobs"][1]["cpus"] == 8
+
+
+def test_jobfs_for_scratch(tmp_path):
+    """Where the site has node-local disk, the KD-tree job puts
+    sage2kdtree's intermediate files there and asks for room."""
+    from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "model_0.hdf5").write_bytes(b"x" * 1000)
+    plan = ConePlan(
+        par="/r.par", output_dir=str(out), alist="/a", out_dir="/c"
+    )
+    s = _settings(tmp_path)
+    kd = lightcone_chain(plan, s).jobs[0]
+    assert kd.tmp_gb == 0 and "--tmpdir" not in kd.commands[-1]
+    s.jobfs = "JOBFS"
+    kd = lightcone_chain(plan, s).jobs[0]
+    assert '--tmpdir "$JOBFS"' in kd.commands[-1] and kd.tmp_gb >= 10
+    assert "#SBATCH --tmp=" in jobs.render(kd, tmp_path, "x")
+
+
+def test_index_scratch_on_jobfs(tmp_path, monkeypatch, mini_par_path):
+    """The halo index's scratch file goes to $JOBFS when there's room, and
+    the index is the same."""
+    from visage.io import halo_index
+    from visage.io.halo_reader import _resolve_tree_files
+    from visage.io.par_reader import parse_par
+
+    cfg = parse_par(mini_par_path)
+    files = _resolve_tree_files(
+        cfg.tree_dir,
+        cfg.tree_name,
+        cfg.first_file,
+        cfg.last_file,
+        cfg.tree_type,
+    )
+    a = halo_index.build(
+        tmp_path / "a.hdf5", files, cfg.tree_type, cfg.box_size
+    )
+    jobfs = tmp_path / "jobfs"
+    jobfs.mkdir()
+    monkeypatch.setenv("JOBFS", str(jobfs))
+    seen = []
+    real = halo_index.h5py.File
+
+    def spy(name, *a_, **k):
+        seen.append(str(name))
+        return real(name, *a_, **k)
+
+    monkeypatch.setattr(halo_index.h5py, "File", spy)
+    b = halo_index.build(
+        tmp_path / "b.hdf5", files, cfg.tree_type, cfg.box_size
+    )
+    monkeypatch.setattr(halo_index.h5py, "File", real)
+    assert any(n.startswith(str(jobfs)) for n in seen)
+    assert not list(jobfs.iterdir())  # removed after
+    import h5py
+    import numpy as np
+
+    with h5py.File(a) as fa, h5py.File(b) as fb:
+        for k in fa:
+            np.testing.assert_array_equal(fa[k][()], fb[k][()])

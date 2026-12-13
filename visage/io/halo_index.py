@@ -252,13 +252,24 @@ def build(
 
     Each file's centrals go to a scratch file in the order read; then each
     snapshot's haloes are copied from there into place in the index, which
-    is renamed to `path` when complete.  Disk needed: about twice the
+    is renamed to `path` when complete (the scratch file on node-local
+    disk when the job has it, $JOBFS).  Disk needed: about twice the
     index, briefly."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # Per-process names, then one atomic rename: a reader never sees half
     # an index, and two builders couldn't clash (build_once stops a
     # second one starting at all).
     scratch = path.with_suffix(f".runs.{os.getpid()}.hdf5")
+    # In an HPC job with node-local disk ($JOBFS), the scratch file goes
+    # there: the shared filesystem then sees only the index itself.
+    # Only with room for it (about the index, at most half the trees).
+    jobfs = os.environ.get("JOBFS")
+    if jobfs and os.path.isdir(jobfs):
+        import shutil
+
+        need = sum(Path(f).stat().st_size for f in tree_files) // 2
+        if shutil.disk_usage(jobfs).free > need:
+            scratch = Path(jobfs) / scratch.name
     building = path.with_suffix(f".building.{os.getpid()}.hdf5")
     t0 = time.perf_counter()
     runs = []  # per file: {snap: (start, count)} in the scratch datasets

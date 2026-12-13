@@ -170,6 +170,7 @@ def first_setup(ui: UI, s: tk.Settings, c: cl.Cluster) -> tk.Settings:
         s.partition = ui.ask("Slurm partition", c.default_partition.name)
     if not s.python_module:
         s.python_module = c.site.python_module
+    s.jobfs = c.site.jobfs
     s.save()
     return s
 
@@ -223,6 +224,7 @@ def review(
         )
         for i, j in enumerate(chain.jobs, 1):
             gpu = f", {j.gpus} GPU" if j.gpus else ""
+            gpu += f", {j.tmp_gb} GB local disk" if j.tmp_gb else ""
             ui.say(
                 f"  {i}  {j.name:<11} {j.cpus:>3} cores {j.memory_gb:>4} GB "
                 f"{j.time_limit():>11}{gpu}   {j.note}"
@@ -240,6 +242,10 @@ def review(
                 j.cpus = int(ui.number("  cores", j.cpus))
                 j.memory_gb = int(ui.number("  memory (GB)", j.memory_gb))
                 j.hours = ui.number("  hours", j.hours)
+                if j.tmp_gb:
+                    j.tmp_gb = int(
+                        ui.number("  node-local disk (GB)", j.tmp_gb)
+                    )
             continue
         if act == "v":
             i = int(ui.number("Which job", 1)) - 1
