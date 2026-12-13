@@ -166,96 +166,175 @@ def build(
 ) -> Path:
     """Write the index for `tree_files` to `path` (atomically).  Each tree
     file is read once; memory is bounded by one file's centrals.
-    `progress(done, total)` is called after each file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Per-process names, then one atomic rename: two jobs building the
-    # same run's index at once can't clash, and a reader never sees half
-    # an index.
-    tmp = path.with_suffix(f".building.{os.getpid()}.hdf5")
-    final_tmp = path.with_suffix(f".ready.{os.getpid()}.hdf5")
-    t0 = time.perf_counter()
-    runs = []  # per file: {snap: (start, count)} in the run datasets
-    total = 0
-    with h5py.File(tmp, "w") as f:
-        cols = {
-            "pos": f.create_dataset(
-                "run_pos", (0, 3), np.float32, maxshape=(None, 3), chunks=True
-            ),
-            "mass": f.create_dataset(
-                "run_mass", (0,), np.float32, maxshape=(None,), chunks=True
-            ),
-            "vmax": f.create_dataset(
-                "run_vmax", (0,), np.float32, maxshape=(None,), chunks=True
-            ),
-        }
-        fields: dict[int, int] = {}
-        for i, tf in enumerate(tree_files):
-            per = (
-                _hdf5_centrals(tf, box_size)
-                if h5py.is_hdf5(tf)
-                else _lhalo_binary_centrals(tf)
-            )
-            spans = {}
-            for snap in sorted(per):
-                pos, mass, vmax, k = per[snap]
-                n = len(mass)
-                for name, arr in (
-                    ("pos", pos),
-                    ("mass", mass),
-                    ("vmax", vmax),
-                ):
-                    ds = cols[name]
-                    ds.resize(total + n, axis=0)
-                    ds[total : total + n] = arr
-                spans[snap] = (total, n)
-                fields.setdefault(snap, k)
-                total += n
-            runs.append(spans)
-            del per
-            if progress is not None:
-                progress(i + 1, len(tree_files))
+    `progress(done, total)` is called after each file.
 
-        # Gather each snapshot's haloes, file by file, into place.
+    Each file's centrals go to a scratch file in the order read; then each
+    snapshot's haloes are copied from there into place in the index, which
+    is renamed to `path` when complete.  Disk needed: about twice the
+    index, briefly."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Per-process names, then one atomic rename: a reader never sees half
+    # an index, and two builders couldn't clash (build_once stops a
+    # second one starting at all).
+    scratch = path.with_suffix(f".runs.{os.getpid()}.hdf5")
+    building = path.with_suffix(f".building.{os.getpid()}.hdf5")
+    t0 = time.perf_counter()
+    runs = []  # per file: {snap: (start, count)} in the scratch datasets
+    total = 0
+    fields: dict[int, int] = {}
+    try:
+        with h5py.File(scratch, "w") as f:
+            cols = {
+                "pos": f.create_dataset(
+                    "pos", (0, 3), np.float32, maxshape=(None, 3), chunks=True
+                ),
+                "mass": f.create_dataset(
+                    "mass", (0,), np.float32, maxshape=(None,), chunks=True
+                ),
+                "vmax": f.create_dataset(
+                    "vmax", (0,), np.float32, maxshape=(None,), chunks=True
+                ),
+            }
+            for i, tf in enumerate(tree_files):
+                per = (
+                    _hdf5_centrals(tf, box_size)
+                    if h5py.is_hdf5(tf)
+                    else _lhalo_binary_centrals(tf)
+                )
+                spans = {}
+                for snap in sorted(per):
+                    pos, mass, vmax, k = per[snap]
+                    n = len(mass)
+                    for name, arr in (
+                        ("pos", pos),
+                        ("mass", mass),
+                        ("vmax", vmax),
+                    ):
+                        ds = cols[name]
+                        ds.resize(total + n, axis=0)
+                        ds[total : total + n] = arr
+                    spans[snap] = (total, n)
+                    fields.setdefault(snap, k)
+                    total += n
+                runs.append(spans)
+                del per
+                if progress is not None:
+                    progress(i + 1, len(tree_files))
+
+        # Each snapshot's haloes, file by file, straight into place.
         last = max((s for spans in runs for s in spans), default=-1)
         counts = np.zeros(last + 2, np.int64)
         for spans in runs:
             for s, (_, n) in spans.items():
                 counts[s + 1] += n
         offsets = np.cumsum(counts)
-        out = {
-            "pos": f.create_dataset("pos", (total, 3), np.float32),
-            "mass": f.create_dataset("mass", (total,), np.float32),
-            "vmax": f.create_dataset("vmax", (total,), np.float32),
-        }
-        cursor = offsets[:-1].copy()
-        for spans in runs:
-            for s, (start, n) in sorted(spans.items()):
-                at = int(cursor[s])
-                for name in out:
-                    out[name][at : at + n] = cols[name][start : start + n]
-                cursor[s] += n
-        f.create_dataset("offsets", data=offsets)
-        field = np.full(last + 1, -1, np.int8)
-        for s, k in fields.items():
-            field[s] = k
-        f.create_dataset("mass_field", data=field)
-        for name in ("run_pos", "run_mass", "run_vmax"):
-            del f[name]
-        f.attrs["version"] = VERSION
-        f.attrs["sources"] = json.dumps(_sources(tree_files))
-        f.attrs["tree_type"] = tree_type
-        f.attrs["mass_fields"] = json.dumps(list(MASS_FIELDS))
-        f.attrs["build_seconds"] = time.perf_counter() - t0
-    # The temporary file still holds the space of the deleted run
-    # datasets: copy the final ones into a fresh file.
-    with h5py.File(tmp, "r") as src, h5py.File(final_tmp, "w") as dst:
-        for name in ("pos", "mass", "vmax", "offsets", "mass_field"):
-            src.copy(name, dst)
-        for k, v in src.attrs.items():
-            dst.attrs[k] = v
-    os.remove(tmp)
-    os.replace(final_tmp, path)
+        with h5py.File(scratch, "r") as src, h5py.File(building, "w") as dst:
+            out = {
+                "pos": dst.create_dataset("pos", (total, 3), np.float32),
+                "mass": dst.create_dataset("mass", (total,), np.float32),
+                "vmax": dst.create_dataset("vmax", (total,), np.float32),
+            }
+            cursor = offsets[:-1].copy()
+            for spans in runs:
+                for s, (start, n) in sorted(spans.items()):
+                    at = int(cursor[s])
+                    for name in out:
+                        out[name][at : at + n] = src[name][start : start + n]
+                    cursor[s] += n
+            dst.create_dataset("offsets", data=offsets)
+            field = np.full(last + 1, -1, np.int8)
+            for s, k in fields.items():
+                field[s] = k
+            dst.create_dataset("mass_field", data=field)
+            dst.attrs["version"] = VERSION
+            dst.attrs["sources"] = json.dumps(_sources(tree_files))
+            dst.attrs["tree_type"] = tree_type
+            dst.attrs["mass_fields"] = json.dumps(list(MASS_FIELDS))
+            dst.attrs["build_seconds"] = time.perf_counter() - t0
+        os.replace(building, path)
+    finally:
+        for leftover in (scratch, building):
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
     return path
+
+
+# A build in progress, seen by every process and node (the run folder is on
+# a shared filesystem on HPC): a second job waits for it instead of reading
+# the trees again.  The lock is touched as each tree file is read, so one
+# whose builder died goes stale.
+LOCK_STALE_S = 1800.0
+LOCK_POLL_S = 10.0
+
+
+def _lock_path(path: Path) -> Path:
+    return path.with_suffix(".lock")
+
+
+def build_once(
+    path: Path,
+    tree_files: list[Path],
+    tree_type: str = "",
+    box_size: float = 0.0,
+    progress=None,
+    on_wait=None,
+) -> bool:
+    """Build the index unless another process is already building it, in
+    which case wait for that one (``on_wait(message)`` says so once).
+    True if this process built it."""
+    import socket
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = _lock_path(path)
+    told = False
+    while True:
+        if is_current(path, tree_files, tree_type):
+            return False
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except OSError:
+                continue  # just released: look again
+            if age > LOCK_STALE_S:
+                try:
+                    os.remove(lock)  # its builder is gone
+                except OSError:
+                    pass
+                continue
+            if not told and on_wait is not None:
+                try:
+                    who = lock.read_text().strip()
+                except OSError:
+                    who = "another process"
+                on_wait(f"waiting for the halo index being built by {who}")
+                told = True
+            time.sleep(LOCK_POLL_S)
+            continue
+        with os.fdopen(fd, "w") as fh:
+            fh.write(f"{socket.gethostname()}:{os.getpid()}\n")
+        try:
+            if is_current(path, tree_files, tree_type):
+                return False  # finished just before we took the lock
+
+            def touched(done, total):
+                try:
+                    os.utime(lock)
+                except OSError:
+                    pass
+                if progress is not None:
+                    progress(done, total)
+
+            build(path, tree_files, tree_type, box_size, touched)
+            return True
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
 
 
 def ensure(
@@ -278,8 +357,19 @@ def ensure(
                     f"into {path} (once)..."
                 )
             t = time.perf_counter()
-            build(path, tree_files, tree_type, box_size, progress)
-            if halo_reader.VERBOSE:
+            built = build_once(
+                path,
+                tree_files,
+                tree_type,
+                box_size,
+                progress,
+                on_wait=(
+                    (lambda m: print(f"  Haloes: {m}"))
+                    if halo_reader.VERBOSE
+                    else None
+                ),
+            )
+            if halo_reader.VERBOSE and built:
                 print(f"  Haloes: indexed in {time.perf_counter() - t:.1f} s")
     return path
 

@@ -130,3 +130,49 @@ def test_index_command(mini_par_path, tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "Halo index" in proc.stdout
+
+
+def _files(mini_tree_path):
+    return hr._resolve_tree_files(mini_tree_path.parent, "trees_063", 0, 0)
+
+
+def test_a_second_job_waits_for_the_first(
+    mini_tree_path, tmp_path, monkeypatch
+):
+    import threading
+    import time
+
+    monkeypatch.setattr(halo_index, "LOCK_POLL_S", 0.05)
+    files = _files(mini_tree_path)
+    path = tmp_path / "visage_index" / "haloes.hdf5"
+    path.parent.mkdir()
+    lock = halo_index._lock_path(path)
+    lock.write_text("othernode:123\n")  # another job is building it
+
+    def other_job_finishes():
+        time.sleep(0.3)
+        halo_index.build(path, files)
+        lock.unlink()
+
+    t = threading.Thread(target=other_job_finishes)
+    t.start()
+    said = []
+    built = halo_index.build_once(path, files, on_wait=said.append)
+    t.join()
+    assert built is False  # it used the other job's index
+    assert said == ["waiting for the halo index being built by othernode:123"]
+    assert halo_index.is_current(path, files, "")
+
+
+def test_a_stale_lock_is_taken_over(mini_tree_path, tmp_path):
+    import os
+
+    files = _files(mini_tree_path)
+    path = tmp_path / "haloes.hdf5"
+    lock = halo_index._lock_path(path)
+    lock.write_text("deadnode:1\n")
+    old = lock.stat().st_mtime - halo_index.LOCK_STALE_S - 60
+    os.utime(lock, (old, old))
+    assert halo_index.build_once(path, files) is True
+    assert not lock.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["haloes.hdf5"]

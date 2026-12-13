@@ -332,13 +332,18 @@ def _build_index(par: str) -> None:
         print(f"  tree file {done}/{total}  ({time.perf_counter() - t:.0f} s)")
 
     halo_reader.VERBOSE = False
-    halo_index.build(
-        path, files, getattr(cfg, "tree_type", ""), cfg.box_size, progress
+    built = halo_index.build_once(
+        path,
+        files,
+        getattr(cfg, "tree_type", ""),
+        cfg.box_size,
+        progress,
+        on_wait=lambda m: print(f"  {m[0].upper()}{m[1:]} ...", flush=True),
     )
     size = path.stat().st_size / 1024**2
     print(
-        f"Halo index written: {path} ({size:.0f} MB, "
-        f"{time.perf_counter() - t:.0f} s)"
+        f"Halo index {'written' if built else 'ready (built by another job)'}: "
+        f"{path} ({size:.0f} MB, {time.perf_counter() - t:.0f} s)"
     )
 
 
