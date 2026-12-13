@@ -267,6 +267,13 @@ def _preload(par: str, n_jobs: int | None) -> dict:
             readers=int(getattr(pool, "_max_workers", 0) or 0),
             held=len(loader._cached_load._items),
             evictions=loader._cached_load.evictions,
+            reader_need_gb=round(loader._reader_need / 1024**3, 2),
+            # Inside the reader processes: each stage's mean time a load.
+            stages_s={
+                k: round(sum(v) / len(v), 2)
+                for k, v in loader.stage_times.items()
+                if v
+            },
         )
     finally:
         loader.shutdown()
@@ -764,6 +771,15 @@ def run(
                 f"{got['evictions']} evicted",
                 flush=True,
             )
+            if got.get("stages_s"):
+                print(
+                    "   in a reader, per load: "
+                    + ", ".join(
+                        f"{k} {v:.1f} s" for k, v in got["stages_s"].items()
+                    )
+                    + f"; each needed {got['reader_need_gb']:.1f} GB",
+                    flush=True,
+                )
         use = got.get("usage")
         if use and use["series"]:
             print(

@@ -134,6 +134,7 @@ def note_snapshot(nbytes: int, points: int) -> None:
 
 def forget_snapshots() -> None:
     _largest["bytes"] = _largest["points"] = 0
+    _reader_need[0] = 0
 
 
 def draw_reserve() -> int:
@@ -142,9 +143,22 @@ def draw_reserve() -> int:
     return max(DRAW_RESERVE_BYTES, DRAW_BYTES_PER_POINT * _largest["points"])
 
 
+_reader_need = [0]  # the most a reader process was measured to need
+
+
+def note_reader_need(nbytes: int) -> None:
+    """A reader process held `nbytes` at its peak (measured)."""
+    _reader_need[0] = max(_reader_need[0], int(nbytes))
+
+
 def load_reserve() -> int:
-    """Kept for loading a snapshot: its peak beyond what it then holds."""
-    return int((LOAD_PEAK_FACTOR - 1.0) * _largest["bytes"])
+    """Kept for loading a snapshot: its peak beyond what it then holds, or,
+    once a reader process has been measured, what one needs plus the copy
+    made handing its snapshot back (if that is more: OzSTAR, miniUchuu,
+    6.3 GB a reader against a 5 GB estimate, and the job ran over)."""
+    guess = int((LOAD_PEAK_FACTOR - 1.0) * _largest["bytes"])
+    measured = _reader_need[0] + _largest["bytes"] if _reader_need[0] else 0
+    return max(guess, measured)
 
 
 def need_bytes(points: int) -> int:

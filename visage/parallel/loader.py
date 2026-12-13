@@ -259,7 +259,8 @@ _reader_loaders: dict = {}
 
 
 def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
-    """Worker process: one snapshot, as SnapshotLoader._load reads it."""
+    """Worker process: one snapshot, as SnapshotLoader._load reads it;
+    returns it, this process's peak memory and each stage's time."""
     from visage.io import galaxy_reader as gr, halo_reader as hr
 
     gr.VERBOSE = hr.VERBOSE = False
@@ -271,10 +272,18 @@ def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
         loader = _reader_loaders[key] = SnapshotLoader(
             cfg, table, n_jobs=1, processes=0, **kw
         )
-    halos, galaxies = loader._load(snap_num)
+    t0 = time.perf_counter()
+    halos = loader.load_halos(snap_num)
+    t1 = time.perf_counter()
+    galaxies = loader.load_galaxies(snap_num)
+    t2 = time.perf_counter()
+    loader.derive(snap_num, halos, galaxies)
+    t3 = time.perf_counter()
     loader._hot_columns = columns
     loader._warm(galaxies)
-    return halos, galaxies, _peak_rss()
+    t4 = time.perf_counter()
+    times = dict(halos=t1 - t0, galaxies=t2 - t1, derive=t3 - t2, warm=t4 - t3)
+    return halos, galaxies, _peak_rss(), times
 
 
 def _peak_rss() -> int:
@@ -491,6 +500,7 @@ class SnapshotLoader:
         self._admit_cv = Condition()
         self._in_flight = 0
         self._reader_need = 0
+        self.stage_times: dict = {}  # stage -> seconds, per reader load
         self._stopper = None
         _LOADERS.add(self)
         self._futures: dict[int, Future] = {}
@@ -714,19 +724,23 @@ class SnapshotLoader:
         if not used:  # can't be measured: as many as the pool has
             return True
         free = budget.cap_bytes() - used - budget.draw_reserve()
-        return free >= self._reader_need
+        return free >= self._reader_need + snap  # and its hand-back copy
 
     def _load_in_reader(self, pool, snap_num: int) -> tuple:
         """Read a snapshot in a reader process (in-process if it fails)."""
         try:
-            halos, galaxies, peak = pool.submit(
+            halos, galaxies, peak, times = pool.submit(
                 _read_in_worker, self._spec, snap_num, self._hot_columns
             ).result()
         except Exception:
             return self._load(snap_num)
-        # What readers need, measured (each reader's peak so far).
+        # What readers need, measured (each reader's peak so far), and how
+        # long each stage took (the bench reports them).
         with self._admit_cv:
             self._reader_need = max(self._reader_need, int(peak))
+            for k, v in times.items():
+                self.stage_times.setdefault(k, []).append(v)
+        budget.note_reader_need(self._reader_need)
         _note(halos, galaxies)
         galaxies.set_on_load(
             lambda nbytes, s=snap_num: self._cached_load.grow(s, nbytes)
