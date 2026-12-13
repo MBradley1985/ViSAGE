@@ -11,6 +11,7 @@ from threading import BoundedSemaphore, Lock
 from collections.abc import Callable
 from typing import Optional
 
+import h5py
 import numpy as np
 from scipy.spatial import KDTree
 
@@ -275,14 +276,92 @@ def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
 
 def reader_count(snapshot_bytes_: int) -> int:
     """Readers for snapshots of about this size: one per core (less one for
-    the view), up to MAX_READERS (no limit on HPC), as many as fit in READER_SHARE of the
-    snapshot cache's share (each holds about two copies of a snapshot in
-    flight, its own and the one being handed over)."""
-    per = READER_BASE_BYTES + 2 * max(0, int(snapshot_bytes_))
+    the view), up to MAX_READERS (no limit on HPC), as many as fit in
+    READER_SHARE of the snapshot cache's share (each peaks at
+    LOAD_PEAK_FACTOR times a snapshot while reading it, and one more copy
+    is handed over)."""
+    per = READER_BASE_BYTES + int(
+        (budget.LOAD_PEAK_FACTOR + 1.0) * max(0, int(snapshot_bytes_))
+    )
     room = int(READER_SHARE * budget.cache_bytes()) // max(per, 1)
     # On HPC every core the job was given (it asked for them).
     most = system.cpu_count() - 1 if budget.hpc_mode() else MAX_READERS
     return max(0, min(system.cpu_count() - 1, most, room))
+
+
+def _note(halos, galaxies) -> None:
+    """Tell the budget how big a loaded snapshot is."""
+    budget.note_snapshot(
+        snapshot_bytes((halos, galaxies)),
+        int(halos.count) + int(galaxies.count),
+    )
+
+
+def biggest_snapshot_points(loader) -> int:
+    """Galaxies plus haloes the view would draw in the run's biggest
+    snapshot, counted without loading it: the last snapshot and two earlier
+    ones (a big box peaks at intermediate redshift), from the columns the
+    cut reads and the halo index."""
+    from visage.io import halo_index
+    from visage.io.sage_files import open_snapshot
+    from visage.utils.resolution import resolved_stellar_mass
+
+    cfg, table = loader._cfg, loader._snap_table
+    n = table.count
+    best = 0
+    for snap in sorted({n - 1, (3 * n) // 4, n // 2}, reverse=True):
+        gals = 0
+        with open_snapshot(cfg.hdf5_path, snap) as grp:
+            if grp is not None and "Mvir" in grp:
+                mvir = np.asarray(grp["Mvir"])
+                if "StellarMass" in grp:
+                    mass = np.asarray(grp["StellarMass"]).astype(
+                        np.float32
+                    ) * (1.0e10 / cfg.hubble_h)
+                    cut = loader._min_stellar_mass
+                    if loader._min_particles and cfg.part_mass:
+                        central = np.asarray(grp["Type"]) == 0
+                        got = resolved_stellar_mass(
+                            mass,
+                            mvir / cfg.part_mass,
+                            central,
+                            loader._min_particles,
+                        )
+                        cut = got if got is not None else 0.0
+                    gals = int(np.count_nonzero((mass > cut) & (mvir > 0)))
+                else:
+                    gals = len(mvir)
+                del mvir
+        halos = 0
+        path = halo_index.index_path(cfg.output_dir)
+        try:
+            if path.exists():
+                with h5py.File(path, "r") as f:
+                    off = f["offsets"]
+                    if snap + 1 < len(off):
+                        a, b = int(off[snap]), int(off[snap + 1])
+                        raw = f["mass"][a:b]
+                        from visage.io import halo_reader
+
+                        halos = int(
+                            np.count_nonzero(
+                                halo_reader.halo_keep(
+                                    raw,
+                                    raw * 1.0e10 / cfg.hubble_h,
+                                    loader._min_halo_mass,
+                                    (
+                                        loader._min_particles * cfg.part_mass
+                                        if loader._min_particles
+                                        and cfg.part_mass
+                                        else None
+                                    ),
+                                )
+                            )
+                        )
+        except (OSError, KeyError):
+            halos = 0
+        best = max(best, gals + halos)
+    return best
 
 
 def _end_pool(pool, owner: int) -> None:
@@ -404,6 +483,7 @@ class SnapshotLoader:
         halos = self.load_halos(snap_num)
         galaxies = self.load_galaxies(snap_num)
         self.derive(snap_num, halos, galaxies)
+        _note(halos, galaxies)
         return halos, galaxies
 
     def load_halos(self, snap_num: int) -> HaloSnapshot:
@@ -560,6 +640,7 @@ class SnapshotLoader:
             return self._load(snap_num)
         if tree is not None:
             self._tree_cache[snap_num] = tree
+        _note(halos, galaxies)
         galaxies.set_on_load(
             lambda nbytes, s=snap_num: self._cached_load.grow(s, nbytes)
         )
@@ -601,7 +682,12 @@ class SnapshotLoader:
             # or the loader simply dropped.
             owner = id(self)
             budget.set_reader_reserve(
-                owner, n * (READER_BASE_BYTES + 2 * snap)
+                owner,
+                n
+                * (
+                    READER_BASE_BYTES
+                    + int((budget.LOAD_PEAK_FACTOR + 1.0) * snap)
+                ),
             )
             self._stopper = weakref.finalize(self, _end_pool, pool, owner)
             procs.add_cleanup(self._stopper)

@@ -103,6 +103,7 @@ class Model:
             snap_table=self.snap_table,
             **loader_kwargs,
         )
+        self._check_memory()
         self.halo_layer: HaloLayer = HaloLayer(plotter)
         self.galaxy_layer: GalaxyLayer = GalaxyLayer(plotter)
         self.fields_available: dict[str, bool] = self._detect_fields()
@@ -112,6 +113,23 @@ class Model:
         self.extra_fields: list[dict] = self._detect_extra_fields()
         self._current_snap: int = -1
         self._offset: np.ndarray = np.zeros(3, dtype=np.float64)
+
+    def _check_memory(self) -> None:
+        """Refuse a model too big for the memory cap, saying what it
+        needs (it is never squeezed in or thinned to fit); otherwise tell
+        the budget how big its snapshots are before the first loads."""
+        from visage.parallel.loader import biggest_snapshot_points
+        from visage.utils import budget
+
+        try:
+            points = biggest_snapshot_points(self.loader)
+        except Exception:  # unreadable here: the first load will say
+            return
+        need = budget.need_bytes(points)
+        if need > budget.cap_bytes():
+            self.loader.shutdown()
+            raise budget.TooBig(self.name, need, points)
+        budget.note_snapshot(budget.BYTES_PER_OBJECT * points, points)
 
     # ------------------------------------------------------------------
     # Field availability detection

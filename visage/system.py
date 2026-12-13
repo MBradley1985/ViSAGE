@@ -244,6 +244,22 @@ def prefer_offscreen_rendering() -> bool:
     return False
 
 
+def use_gpu_when_headless() -> str | None:
+    """On a Linux machine with no display but an NVIDIA GPU (an HPC GPU
+    node), have VTK draw on the GPU through EGL: left alone it falls back to
+    OSMesa, software rendering on the CPU, and the GPU sits idle.  Call
+    before the first render window is made.  Returns the window class set,
+    or None (a choice already made in VTK_DEFAULT_OPENGL_WINDOW is kept)."""
+    if not IS_LINUX or os.environ.get("VTK_DEFAULT_OPENGL_WINDOW"):
+        return None
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return None
+    if not (Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()):
+        return None
+    os.environ["VTK_DEFAULT_OPENGL_WINDOW"] = "vtkEGLRenderWindow"
+    return "vtkEGLRenderWindow"
+
+
 # Renderer strings that mean OpenGL is running on the CPU.
 _SOFTWARE_RENDERERS = (
     "llvmpipe",

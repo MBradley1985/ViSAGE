@@ -205,21 +205,28 @@ def create_app(
     min_particles: int | None = None,
     side_by_side: list[str] | None = None,
 ):
-    scene = Scene(
-        primary_par_path=par_path,
-        off_screen=system.prefer_offscreen_rendering(),
-        initial_snap=initial_snap,
-        n_jobs=n_jobs,
-        min_halo_mass=min_halo_mass,
-        min_stellar_mass=min_stellar_mass,
-        max_halos=max_halos,
-        max_galaxies=max_galaxies,
-        cache_bytes=(
-            int(cache_gb * 1024**3) if cache_gb is not None else None
-        ),
-        lightcone_path=lightcone_path,
-        min_particles=min_particles,
-    )
+    from visage.utils.budget import TooBig
+
+    try:
+        scene = Scene(
+            primary_par_path=par_path,
+            off_screen=system.prefer_offscreen_rendering(),
+            initial_snap=initial_snap,
+            n_jobs=n_jobs,
+            min_halo_mass=min_halo_mass,
+            min_stellar_mass=min_stellar_mass,
+            max_halos=max_halos,
+            max_galaxies=max_galaxies,
+            cache_bytes=(
+                int(cache_gb * 1024**3) if cache_gb is not None else None
+            ),
+            lightcone_path=lightcone_path,
+            min_particles=min_particles,
+        )
+    except TooBig as exc:
+        # Said plainly, with what it needs, never squeezed in to fit.
+        print(f"\nNot opened: {exc}\n", flush=True)
+        raise SystemExit(2) from None
 
     server = get_server(client_type="vue3")
     server.enable_module(has_capabilities)
@@ -733,7 +740,13 @@ def create_app(
                 entry = discovered_by_name.get(name)
                 if entry is None:
                     return
-                scene.add_model(entry["par"])
+                try:
+                    scene.add_model(entry["par"])
+                except TooBig as exc:
+                    server.state.notice_text = str(exc)
+                    server.state.notice_color = "warning"
+                    server.state.notice_show = True
+                    return
             scene.switch_primary(name)
             # Preload all snapshots of the new primary in the background.
             server.controller.preload_snapshots(scene.primary.loader)
@@ -774,7 +787,13 @@ def create_app(
                 entry = discovered_by_name.get(name)
                 if entry is None:
                     return
-                scene.add_model(entry["par"])
+                try:
+                    scene.add_model(entry["par"])
+                except TooBig as exc:
+                    server.state.notice_text = str(exc)
+                    server.state.notice_color = "warning"
+                    server.state.notice_show = True
+                    return
             model = scene._models[name]
             # Try the toggle; capture any compatibility error
             err = scene.set_overlay_visible(name, not model.visible)

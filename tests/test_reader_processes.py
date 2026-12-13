@@ -69,9 +69,10 @@ def test_reader_count_fits_the_cap(monkeypatch):
     budget.set_cap_gb(4)
     try:
         # 2.5 GB for snapshots; a third of it for readers of ~1 GB
-        # snapshots (2 copies each in flight) fits none, of 50 MB ones 3.
+        # snapshots (each peaks at 3.5 snapshots and hands one over) fits
+        # none, of 50 MB ones 2.
         assert ld.reader_count(1024**3) == 0
-        assert ld.reader_count(50 * 1024**2) == 3
+        assert ld.reader_count(50 * 1024**2) == 2
     finally:
         budget.set_cap_gb(None)
     monkeypatch.setattr(system, "cpu_count", lambda: 2)

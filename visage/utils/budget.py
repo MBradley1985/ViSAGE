@@ -32,6 +32,14 @@ OVERHEAD_BYTES = int(1.0 * GB)
 DRAW_RESERVE_BYTES = int(0.5 * GB)
 # The snapshot cache never gets less than this, however low the cap.
 MIN_CACHE_BYTES = 256 * 1024**2
+# Measured on miniUchuu (OzSTAR, 2026-12): a snapshot held takes ~44 bytes
+# per object (galaxy or halo; the same at every box size), reading and
+# preparing it peaks at ~3.4 times that (whole columns read for the cut,
+# the crowding, the halo KD-tree), and VTK's copies for drawing take ~50-55
+# bytes per point drawn.  Kept a little generous.
+BYTES_PER_OBJECT = 44
+LOAD_PEAK_FACTOR = 3.5
+DRAW_BYTES_PER_POINT = 64
 
 _cap_gb: list[float | None] = [None]
 
@@ -112,6 +120,60 @@ def hd_open() -> bool:
     return _hd_open[0]
 
 
+# The biggest snapshot loaded so far: what drawing it and loading the next
+# one take is set aside from the snapshot cache.
+_largest = {"bytes": 0, "points": 0}
+
+
+def note_snapshot(nbytes: int, points: int) -> None:
+    """A snapshot was loaded: remember the biggest."""
+    _largest["bytes"] = max(_largest["bytes"], int(nbytes))
+    _largest["points"] = max(_largest["points"], int(points))
+
+
+def forget_snapshots() -> None:
+    _largest["bytes"] = _largest["points"] = 0
+
+
+def draw_reserve() -> int:
+    """Kept for drawing: VTK's copies of the biggest snapshot's points,
+    frame buffers, plots (never under DRAW_RESERVE_BYTES)."""
+    return max(DRAW_RESERVE_BYTES, DRAW_BYTES_PER_POINT * _largest["points"])
+
+
+def load_reserve() -> int:
+    """Kept for loading a snapshot: its peak beyond what it then holds."""
+    return int((LOAD_PEAK_FACTOR - 1.0) * _largest["bytes"])
+
+
+def need_bytes(points: int) -> int:
+    """The least memory a model whose biggest snapshot has `points`
+    objects needs: the program, drawing that snapshot, and holding it while
+    the next one loads (the cache then holds just the one in use)."""
+    held = BYTES_PER_OBJECT * int(points)
+    return int(
+        OVERHEAD_BYTES
+        + max(DRAW_RESERVE_BYTES, DRAW_BYTES_PER_POINT * int(points))
+        + (LOAD_PEAK_FACTOR + 1.0) * held
+    )
+
+
+class TooBig(RuntimeError):
+    """A model needs more memory than the cap allows."""
+
+    def __init__(self, name: str, need: int, points: int) -> None:
+        self.need_gb = need / GB
+        self.cap_gb = cap_gb()
+        suggest = max(int(self.need_gb + 1.999), int(self.cap_gb) + 1)
+        super().__init__(
+            f"{name} needs about {self.need_gb:.1f} GB of memory to show in "
+            f"full (its biggest snapshot has {points:,} galaxies and "
+            f"haloes), more than ViSAGE's {self.cap_gb:g} GB cap.  Run it "
+            f"with --memory-gb {suggest} (if this machine has that much "
+            f"free), or on an HPC node."
+        )
+
+
 # Memory set aside for the background reader processes (the snapshot
 # loader's pool): what they and the snapshots in flight can take.
 _readers: dict[int, int] = {}  # owner id -> bytes
@@ -131,13 +193,17 @@ def reader_reserve() -> int:
 
 def cache_bytes() -> int:
     """What every snapshot cache together may hold: the cap less the fixed
-    cost, the drawing reserve and the background readers (only the
-    snapshot in use while HD is open)."""
+    cost, drawing and loading the biggest snapshot, and the background
+    readers (only the snapshot in use while HD is open)."""
     if _hd_open[0]:
         return MIN_CACHE_BYTES
     return max(
         MIN_CACHE_BYTES,
-        cap_bytes() - OVERHEAD_BYTES - DRAW_RESERVE_BYTES - reader_reserve(),
+        cap_bytes()
+        - OVERHEAD_BYTES
+        - draw_reserve()
+        - load_reserve()
+        - reader_reserve(),
     )
 
 
@@ -149,7 +215,8 @@ def hd_mb() -> int:
     free = (
         cap_bytes()
         - OVERHEAD_BYTES
-        - DRAW_RESERVE_BYTES
+        - draw_reserve()
+        - load_reserve()
         - reader_reserve()
         - held_bytes()
     )

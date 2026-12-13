@@ -336,3 +336,32 @@ def test_session_options_survive_relaunch(monkeypatch):
     assert argv[1:3] == ["-m", "visage.cli"]
     here = str(system.Path(system.__file__).resolve().parent.parent)
     assert env["PYTHONPATH"].split(system.os.pathsep)[0] == here
+
+
+def test_headless_gpu_node_draws_with_egl(monkeypatch, tmp_path):
+    """No display but an NVIDIA device: VTK is pointed at EGL (the GPU)
+    rather than falling back to software rendering; a display, or a choice
+    already made, is left alone."""
+    from pathlib import Path as P
+
+    from visage import system
+
+    monkeypatch.setattr(system, "IS_LINUX", True)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("VTK_DEFAULT_OPENGL_WINDOW", raising=False)
+    real_exists = P.exists
+    monkeypatch.setattr(
+        system.Path,
+        "exists",
+        lambda self: str(self) == "/dev/nvidia0" or real_exists(self),
+    )
+    assert system.use_gpu_when_headless() == "vtkEGLRenderWindow"
+    assert system.os.environ["VTK_DEFAULT_OPENGL_WINDOW"] == (
+        "vtkEGLRenderWindow"
+    )
+    monkeypatch.setenv("VTK_DEFAULT_OPENGL_WINDOW", "vtkOSOpenGLRenderWindow")
+    assert system.use_gpu_when_headless() is None  # their choice stays
+    monkeypatch.delenv("VTK_DEFAULT_OPENGL_WINDOW")
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert system.use_gpu_when_headless() is None

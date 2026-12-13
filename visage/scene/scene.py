@@ -228,7 +228,12 @@ class Scene:
         """
         # Load the model if not already known
         if not self.has_model_by_path(par_path):
-            model = Model(par_path, self._plotter, self._loader_kwargs)
+            from visage.utils.budget import TooBig
+
+            try:
+                model = Model(par_path, self._plotter, self._loader_kwargs)
+            except TooBig as exc:
+                return False, str(exc)
             self._models[model.name] = model
         else:
             model = self._model_by_path(par_path)

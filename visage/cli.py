@@ -284,6 +284,9 @@ def main(argv: list[str] | None = None) -> None:
         # Worker processes and relaunches read it from the environment.
         os.environ["VISAGE_MEMORY_GB"] = str(budget.cap_gb())
     system.SESSION_ARGS[:] = session_args(args, parser)
+    # A headless GPU node draws on its GPU (EGL), not in software; worker
+    # processes and the bench's parts inherit it from the environment.
+    system.use_gpu_when_headless()
     tuned = system.tune_for_interactivity()
     if tuned:
         print(f"Tuning   : {', '.join(tuned)}")

@@ -203,3 +203,13 @@ def _free_vtk_on_main_thread():
     import gc
 
     gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_budget():
+    """Each test starts with no snapshot sizes remembered by the budget."""
+    from visage.utils import budget
+
+    budget.forget_snapshots()
+    yield
+    budget.forget_snapshots()

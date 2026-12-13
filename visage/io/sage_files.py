@@ -91,15 +91,51 @@ def _galaxy_files(first: str | Path) -> list[Path]:
 
 
 class MergedDataset:
-    """One column of a snapshot, joined across rank files (read on use)."""
+    """One column of a snapshot, joined across rank files (read on use).
 
-    def __init__(self, parts: list[h5py.Dataset]) -> None:
-        self._parts = parts
-        self._offsets = np.cumsum([0] + [p.shape[0] for p in parts])
-        self.attrs = parts[0].attrs
-        self.dtype = parts[0].dtype
-        self.shape = (int(self._offsets[-1]), *parts[0].shape[1:])
+    Its type and shape come from the first rank and the rows each rank
+    holds; the column is opened in the other rank files only when its
+    values are read (each lookup is a metadata read, slow on a parallel
+    filesystem with many rank files), and checked then."""
+
+    def __init__(
+        self,
+        parts: list[h5py.Dataset] | None = None,
+        *,
+        groups=None,
+        name: str | None = None,
+        rows: list[int] | None = None,
+    ) -> None:
+        if parts is not None:  # opened already
+            groups, name, rows = None, None, [p.shape[0] for p in parts]
+            first = parts[0]
+        else:
+            first = groups[0][name]
+        self._open = parts
+        self._groups, self._name = groups, name
+        self._offsets = np.cumsum([0] + list(rows))
+        self.attrs = first.attrs
+        self.dtype = first.dtype
+        self.shape = (int(self._offsets[-1]), *first.shape[1:])
         self.ndim = len(self.shape)
+
+    @property
+    def _parts(self) -> list[h5py.Dataset]:
+        if self._open is None:
+            parts = [g.get(self._name) for g in self._groups]
+            for k, part in enumerate(parts):
+                if (
+                    not isinstance(part, h5py.Dataset)
+                    or part.dtype != self.dtype
+                    or part.shape[1:] != self.shape[1:]
+                    or part.shape[0] != self._offsets[k + 1] - self._offsets[k]
+                ):
+                    raise ValueError(
+                        f"rank file {k} has a different {self._name!r} "
+                        "from the first (a run written by another SAGE?)"
+                    )
+            self._open = parts
+        return self._open
 
     def __len__(self) -> int:
         return self.shape[0]
@@ -146,9 +182,28 @@ class MergedGroup:
     wrote with the same shape and type are offered."""
 
     def __init__(self, groups: list[h5py.Group]) -> None:
+        # The columns as the first rank wrote them; how many rows each rank
+        # holds, from one column (every galaxy column has one row per
+        # galaxy).  A column whose first rank differs from that (not one
+        # row per galaxy) is opened in every rank now, as before.
         self._cols: dict[str, MergedDataset] = {}
-        for name, ds in groups[0].items():
-            if not isinstance(ds, h5py.Dataset) or ds.ndim < 1:
+        first = {
+            name: ds
+            for name, ds in groups[0].items()
+            if isinstance(ds, h5py.Dataset) and ds.ndim >= 1
+        }
+        if not first:
+            return
+        ref = "Mvir" if "Mvir" in first else next(iter(first))
+        rows = []
+        for g in groups:
+            d = g.get(ref)
+            rows.append(d.shape[0] if isinstance(d, h5py.Dataset) else -1)
+        for name, ds in first.items():
+            if ds.shape[0] == rows[0] and min(rows) >= 0:
+                self._cols[name] = MergedDataset(
+                    groups=groups, name=name, rows=rows
+                )
                 continue
             parts = [g.get(name) for g in groups]
             if all(
