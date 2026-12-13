@@ -165,6 +165,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--index",
+        action="store_true",
+        help=(
+            "With --par: build the run's halo index (visage_index/ in the "
+            "run's output folder) and exit. Opening the run builds it too; "
+            "this is for doing it beforehand, e.g. as an HPC batch job."
+        ),
+    )
+    p.add_argument(
         "--bench",
         action="store_true",
         help=(
@@ -257,6 +266,11 @@ def main(argv: list[str] | None = None) -> None:
 
             run(par=args.par, browser=not args.no_browser, port=args.port)
             return
+        if args.index:
+            if not args.par:
+                parser.error("--index needs --par")
+            _build_index(args.par)
+            return
         if args.bench:
             if not args.par:
                 parser.error("--bench needs --par")
@@ -277,6 +291,44 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         procs.cleanup()
         procs.exit_after(5.0)
+
+
+def _build_index(par: str) -> None:
+    """Build (or confirm) the halo index of the run in `par`."""
+    import time
+
+    from visage.io import halo_index, halo_reader
+    from visage.io.par_reader import parse_par
+
+    cfg = parse_par(par)
+    files = halo_reader._resolve_tree_files(
+        Path(cfg.tree_dir),
+        cfg.tree_name,
+        cfg.first_file,
+        cfg.last_file,
+        getattr(cfg, "tree_type", ""),
+    )
+    if not files:
+        print(f"No readable tree files for {cfg.tree_dir / cfg.tree_name}")
+        sys.exit(1)
+    path = halo_index.index_path(cfg.output_dir)
+    if halo_index.is_current(path, files, getattr(cfg, "tree_type", "")):
+        print(f"Halo index is up to date: {path}")
+        return
+    t = time.perf_counter()
+
+    def progress(done, total):
+        print(f"  tree file {done}/{total}  ({time.perf_counter() - t:.0f} s)")
+
+    halo_reader.VERBOSE = False
+    halo_index.build(
+        path, files, getattr(cfg, "tree_type", ""), cfg.box_size, progress
+    )
+    size = path.stat().st_size / 1024**2
+    print(
+        f"Halo index written: {path} ({size:.0f} MB, "
+        f"{time.perf_counter() - t:.0f} s)"
+    )
 
 
 def _launch_mode(args) -> None:

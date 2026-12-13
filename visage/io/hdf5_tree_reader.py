@@ -308,6 +308,7 @@ def read_snapshot(
     mass_cut_msun: float,
     hubble_h: float,
     box_size: float = 0.0,
+    min_mass_raw: float | None = None,
 ) -> tuple:
     """Halo columns for one snapshot, matching ``halo_reader._read_tree_file``.
 
@@ -320,7 +321,7 @@ def read_snapshot(
 
     mass_raw = index.mass_raw[sel]
     masses = mass_raw * 1.0e10 / hubble_h  # Msun
-    keep = masses > mass_cut_msun
+    keep = halo_reader.halo_keep(mass_raw, masses, mass_cut_msun, min_mass_raw)
     rvir = _compute_rvir(mass_raw[keep])
     return (
         index.positions[sel][keep],

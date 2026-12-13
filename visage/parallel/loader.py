@@ -307,6 +307,9 @@ class SnapshotLoader:
             hubble_h=self._cfg.hubble_h,
             n_jobs=self._n_jobs,
             box_size=self._cfg.box_size,
+            index_dir=self._cfg.output_dir,
+            min_particles=self._min_particles,
+            particle_mass=self._cfg.part_mass,
         )
 
     def load_galaxies(self, snap_num: int) -> GalaxySnapshot:
