@@ -1238,7 +1238,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
             if scene.is_lightcone:
                 path = getattr(model, "path", None)
                 prov = provenance.read(path) if path else {}
-                warnings = []
+                warnings = provenance.cone_warnings(prov)
             else:
                 from visage.io import halo_reader
 

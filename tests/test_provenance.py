@@ -189,3 +189,26 @@ def test_sage26_version_and_dirty_build_are_shown(tmp_path):
     assert line.startswith(
         "SAGE26 1.1.2 (commit abc1234def, with uncommitted changes)"
     )
+
+
+def test_a_cone_from_a_run_with_few_snapshots_is_named(tmp_path):
+    """Shells from written snapshots only: the cone says how many of its
+    redshift range's snapshots it drew from, and the biggest offset."""
+    zs = np.array([2.0, 1.5, 1.0, 0.5, 0.0])  # snapshots 0..4
+    for name, snaps in (("all", (1, 2, 3, 4)), ("few", (2, 4))):
+        path = tmp_path / f"{name}.h5"
+        rng = np.random.default_rng(0)
+        z = rng.uniform(0.0, 1.4, 4000)
+        with h5py.File(path, "w") as f:
+            f.create_group("LightconeOutputHeader")
+            f["SageOutputHeader/snapshot_redshifts"] = zs
+            near = np.array(snaps)[
+                np.argmin(np.abs(zs[list(snaps)][None, :] - z[:, None]), 1)
+            ]
+            f["SnapNum"] = near
+            f["redshift_cosmological"] = z
+    full, few = pv.read(tmp_path / "all.h5"), pv.read(tmp_path / "few.h5")
+    assert pv.cone_warnings(full) == []
+    (msg,) = pv.cone_warnings(few)
+    assert "from 2 snapshots" in msg and "Delta z" in msg
+    assert few["shells"]["max_dz"] > full["shells"]["max_dz"]

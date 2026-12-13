@@ -75,6 +75,7 @@ def read(path: str | Path) -> dict:
                 head = "SageOutputHeader"
                 out["cone"] = _attrs(f.get("LightconeOutputHeader"))
                 out["photometry"] = _attrs(f.get("PhotometryHeader"))
+                out["shells"] = _cone_shells(f)
             sage = {}
             for part in ("Misc", "Runtime", "Simulation"):
                 sage[part] = _attrs(f.get(f"{head}/{part}"))
@@ -92,6 +93,56 @@ def read(path: str | Path) -> dict:
         except (OSError, ValueError):
             pass
     return out
+
+
+def _cone_shells(f) -> dict:
+    """Which snapshots a cone's galaxies came from, against those its run
+    has in the cone's redshift range, and the largest |z - z_snapshot| (a
+    run that wrote only some snapshots fills wider shells).  Read in
+    blocks, so a big cone stays within memory."""
+    names = {k.lower(): k for k in f.keys()}
+    snap_k, z_k = names.get("snapnum"), names.get("redshift_cosmological")
+    zs = f.get("SageOutputHeader/snapshot_redshifts")
+    if snap_k is None or z_k is None or zs is None:
+        return {}
+    zs = np.asarray(zs, float)
+    snap_ds, z_ds = f[snap_k], f[z_k]
+    used: set[int] = set()
+    zlo, zhi, worst = np.inf, -np.inf, 0.0
+    step = 1_000_000
+    for a in range(0, len(snap_ds), step):
+        sn = np.asarray(snap_ds[a : a + step]).astype(int)
+        z = np.asarray(z_ds[a : a + step], float)
+        if not len(z):
+            continue
+        used.update(np.unique(sn).tolist())
+        zlo, zhi = min(zlo, float(z.min())), max(zhi, float(z.max()))
+        ok = (sn >= 0) & (sn < len(zs))
+        if ok.any():
+            worst = max(worst, float(np.max(np.abs(z[ok] - zs[sn[ok]]))))
+    if not used:
+        return {}
+    in_range = int(np.count_nonzero((zs >= zlo) & (zs <= zhi))) + 1
+    return dict(
+        used=len(used),
+        in_range=min(in_range, len(zs)),
+        max_dz=round(worst, 4),
+        z_range=[round(zlo, 4), round(zhi, 4)],
+    )
+
+
+def cone_warnings(prov: dict) -> list[str]:
+    """A cone from a run that wrote only some snapshots: each fills a wider
+    shell, so galaxies sit further from their snapshot's redshift."""
+    sh = prov.get("shells") or {}
+    if not sh or sh["used"] >= sh["in_range"]:
+        return []
+    return [
+        f"Snapshots: the run wrote only some of them, so this cone's "
+        f"galaxies come from {sh['used']} snapshots where its redshift "
+        f"range has {sh['in_range']}; each fills a wider shell (up to "
+        f"Delta z = {sh['max_dz']:g} between a galaxy and its snapshot)."
+    ]
 
 
 def summary(prov: dict) -> list[str]:
