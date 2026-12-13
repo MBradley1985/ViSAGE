@@ -204,6 +204,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --bench: which parts to run (default reads,render,app).",
     )
     p.add_argument(
+        "--validate",
+        action="store_true",
+        help=(
+            "Compare the run (--par) and/or a lightcone (--validate-cone) "
+            "with survey data, check by check, and write a report (PDF, "
+            "with the numbers as JSON beside it), then exit."
+        ),
+    )
+    p.add_argument(
+        "--validate-cone",
+        metavar="FILE",
+        default=None,
+        help="With --validate: the lightcone to check.",
+    )
+    p.add_argument(
+        "--validate-out",
+        metavar="FILE",
+        default=None,
+        help="With --validate: where to write the report (PDF).",
+    )
+    p.add_argument(
         "--no-browser",
         action="store_true",
         help="With --diagnose: skip the test in your browser.",
@@ -281,6 +302,14 @@ def main(argv: list[str] | None = None) -> None:
             if not args.par:
                 parser.error("--index needs --par")
             _build_index(args.par)
+            return
+        if args.validate:
+            if not (args.par or args.validate_cone):
+                parser.error("--validate needs --par and/or --validate-cone")
+            from visage.validate.report import write
+
+            pdf, js = write(args.par, args.validate_cone, args.validate_out)
+            print(f"Validation report: {pdf}\nNumbers: {js}")
             return
         if args.bench:
             if not args.par:
