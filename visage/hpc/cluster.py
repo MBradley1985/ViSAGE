@@ -1,0 +1,197 @@
+"""What the cluster offers: is it Slurm, are we on a login or a compute
+node, which accounts and partitions can we use, and their limits.
+
+Read from Slurm's own commands (sinfo, sacctmgr), so any Slurm cluster
+works; a small site profile adds what the commands can't say (OzSTAR's
+module names, that its GPU nodes have no OpenGL).  Every probe is
+best-effort: a missing command or a slow answer gives "unknown", never an
+error.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+from dataclasses import dataclass, field
+
+TIMEOUT_S = 15.0
+
+
+@dataclass
+class Partition:
+    name: str
+    max_time: str = ""  # Slurm's own form, e.g. "7-00:00:00" or "infinite"
+    cpus: int = 0  # per node
+    memory_mb: int = 0  # per node
+    gpus: str = ""  # GRES, e.g. "gpu:a100:4"
+    default: bool = False
+
+
+@dataclass
+class Site:
+    """What Slurm can't tell: per-site knowledge."""
+
+    name: str = "generic"
+    python_module: str = ""  # module to load for the venv's Python
+    gpu_opengl: bool = True  # GPU nodes can draw with OpenGL (EGL)
+    notes: list = field(default_factory=list)
+
+
+@dataclass
+class Cluster:
+    slurm: bool = False
+    host: str = ""
+    compute_node: bool = False  # inside a Slurm job
+    user: str = ""
+    accounts: list = field(default_factory=list)
+    partitions: list = field(default_factory=list)
+    site: Site = field(default_factory=Site)
+
+    @property
+    def default_partition(self) -> Partition | None:
+        for p in self.partitions:
+            if p.default:
+                return p
+        return self.partitions[0] if self.partitions else None
+
+    def gpu_partitions(self) -> list:
+        return [p for p in self.partitions if "gpu" in p.gpus.lower()]
+
+
+def _run(cmd: list[str]) -> str:
+    """A command's output, or "" if it isn't there or fails."""
+    if shutil.which(cmd[0]) is None:
+        return ""
+    try:
+        p = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return p.stdout if p.returncode == 0 else ""
+
+
+def _partitions() -> list:
+    out = _run(["sinfo", "-h", "-o", "%P|%l|%c|%m|%G"])
+    seen: dict[str, Partition] = {}
+    for line in out.splitlines():
+        parts = line.strip().split("|")
+        if len(parts) < 5 or not parts[0]:
+            continue
+        raw, limit, cpus, mem, gres = parts[:5]
+        default = raw.endswith("*")
+        name = raw.rstrip("*")
+        p = seen.get(name)
+        cpus_i = _int(cpus)
+        mem_i = _int(mem)
+        if p is None:
+            seen[name] = Partition(
+                name,
+                limit,
+                cpus_i,
+                mem_i,
+                "" if gres in ("(null)", "") else gres,
+                default,
+            )
+        else:  # a partition with several node types: the biggest
+            p.cpus = max(p.cpus, cpus_i)
+            p.memory_mb = max(p.memory_mb, mem_i)
+            if gres not in ("(null)", "") and not p.gpus:
+                p.gpus = gres
+    return list(seen.values())
+
+
+def _int(text: str) -> int:
+    digits = "".join(ch for ch in str(text) if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+def _accounts(user: str) -> list:
+    out = _run(
+        [
+            "sacctmgr",
+            "-n",
+            "-P",
+            "show",
+            "assoc",
+            f"user={user}",
+            "format=account",
+        ]
+    )
+    found = []
+    for line in out.splitlines():
+        a = line.strip()
+        if a and a not in found:
+            found.append(a)
+    return found
+
+
+# Sites: matched on the host name.  OzSTAR (Swinburne): its GPU nodes carry
+# the compute-only NVIDIA driver (no OpenGL/EGL), so ViSAGE draws in
+# software there (found 2026-12).
+SITES = (
+    (
+        ("tooarrana", "farnarkle", "dave", "gina"),
+        Site(
+            name="ozstar",
+            python_module="python/3.13.1",
+            gpu_opengl=False,
+            notes=[
+                "GPU nodes have no OpenGL: ViSAGE draws on the CPU there.",
+            ],
+        ),
+    ),
+)
+
+
+def _site(host: str) -> Site:
+    for prefixes, site in SITES:
+        if any(host.startswith(p) for p in prefixes):
+            return site
+    return Site()
+
+
+def detect() -> Cluster:
+    """What this machine's cluster offers (fields empty where unknown)."""
+    host = socket.gethostname().split(".")[0]
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    slurm = shutil.which("sbatch") is not None
+    c = Cluster(
+        slurm=slurm,
+        host=host,
+        compute_node=bool(os.environ.get("SLURM_JOB_ID")),
+        user=user,
+        site=_site(host),
+    )
+    if slurm:
+        c.partitions = _partitions()
+        c.accounts = _accounts(user)
+    return c
+
+
+def describe(c: Cluster) -> list[str]:
+    """Plain lines saying what was found."""
+    if not c.slurm:
+        return [f"{c.host}: no Slurm here (sbatch not found)"]
+    node = "compute node (inside a job)" if c.compute_node else "login node"
+    lines = [f"{c.site.name}, {node} {c.host}"]
+    if c.accounts:
+        lines.append("account(s): " + ", ".join(c.accounts))
+    if c.partitions:
+        bits = []
+        for p in c.partitions:
+            mark = "*" if p.default else ""
+            gpu = f", {p.gpus}" if p.gpus else ""
+            bits.append(
+                f"{p.name}{mark} ({p.cpus} cores, "
+                f"{p.memory_mb // 1024} GB, {p.max_time}{gpu})"
+            )
+        lines.append("partitions: " + "; ".join(bits))
+    lines += c.site.notes
+    return lines

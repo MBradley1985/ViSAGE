@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# visage-hpc.sh — ViSAGE on an HPC cluster: one script for everything.
+#
+#   ./visage-hpc.sh                 set up (the first time), then choose what
+#                                   to do: a SAGE26 box, a lightcone with its
+#                                   photometry and validation report, ViSAGE on
+#                                   a compute node, the halo index, ...  It
+#                                   writes the Slurm scripts and submits them.
+#   ./visage-hpc.sh watch           the jobs it submitted, and how to open
+#                                   ViSAGE running on a compute node
+#   ./visage-hpc.sh install [VENV]  only set up (or update) ViSAGE's Python
+#                                   environment, asking nothing
+#
+# Needs no display.  Setting up: finds Python 3.11+ (loading the site's
+# Python module where it knows it; PYTHON=/path/to/python3 to choose one),
+# makes a venv and installs ViSAGE into it, editable, so `git pull` updates
+# it.  Settings are kept in ~/.config/visage/hpc.json.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/visage/hpc.json"
+
+setting() {  # a value kept in the settings file ("" if none)
+  [ -f "$CONF" ] || { echo ""; return; }
+  sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$CONF" | head -1
+}
+
+load_python() {  # the site's Python module, where we know it
+  command -v module >/dev/null 2>&1 || return 0
+  local mod
+  mod="$(setting python_module)"
+  if [ -z "$mod" ]; then
+    case "$(hostname)" in
+      tooarrana*|farnarkle*|dave*|gina*) mod="python/3.13.1" ;;  # OzSTAR
+    esac
+  fi
+  [ -n "$mod" ] && { module load "$mod" >/dev/null 2>&1 || true; }
+}
+
+install_env() {  # make (or reuse) the venv at $1 and install ViSAGE into it
+  local venv="$1" python="${PYTHON:-python3}"
+  if ! command -v "$python" >/dev/null 2>&1; then
+    echo "No '$python' found.  Load your cluster's Python module (e.g."
+    echo "  module load python/3.12) or set PYTHON=/path/to/python3, then"
+    echo "run this again."
+    exit 1
+  fi
+  if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "ViSAGE needs Python 3.11 or newer; '$python' is" \
+      "$("$python" -c 'import sys; print("%d.%d" % sys.version_info[:2])')."
+    exit 1
+  fi
+  echo "Python $("$python" -c 'import sys; print("%d.%d" % sys.version_info[:2], sys.executable)')"
+  if [ -d "$venv" ]; then
+    echo "Using the environment at $venv"
+  else
+    echo "Making an environment at $venv ..."
+    "$python" -m venv "$venv"
+  fi
+  # shellcheck source=/dev/null
+  source "$venv/bin/activate"
+  pip install --quiet --upgrade pip
+  echo "Installing ViSAGE from $HERE (editable: git pull updates it) ..."
+  pip install --quiet -e "$HERE"
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    echo "(ffmpeg not found: recordings as MOV need it; e.g. module load ffmpeg)"
+  fi
+}
+
+load_python
+VENV="$(setting venv)"
+
+if [ "${1:-}" = "install" ]; then
+  VENV="${2:-${VENV:-$(dirname "$HERE")/visage-env}}"
+  install_env "$VENV"
+  echo "Done.  Run ./visage-hpc.sh to choose what to do."
+  exit 0
+fi
+
+if [ -z "$VENV" ] || [ ! -x "$VENV/bin/python" ]; then
+  echo "ViSAGE on HPC: first-time setup"
+  DEFAULT_VENV="$(dirname "$HERE")/visage-env"
+  read -r -p "Where should ViSAGE's Python environment go? [$DEFAULT_VENV]: " VENV
+  VENV="${VENV:-$DEFAULT_VENV}"
+  install_env "$VENV"
+fi
+
+# shellcheck source=/dev/null
+source "$VENV/bin/activate"
+export VISAGE_HPC_VENV="$VENV"
+exec python -m visage.hpc "$@"

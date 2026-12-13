@@ -125,34 +125,34 @@ GPU      : NVIDIA GeForce RTX 4060 Laptop GPU/PCIe/SSE2 (OpenGL 4.6.0)
 
 ## Remote / HPC installation
 
-A helper script is included for module-system clusters (Slurm, PBS, etc.):
+One script does everything on a Slurm cluster, with no display needed:
 
 ```bash
-# Load a Python module first (name varies by cluster)
-module load python/3.12.0
-
-# Create a venv and install ViSAGE in one step
-./install_hpc.sh
-
-# Optional: place the venv on scratch for faster I/O
-./install_hpc.sh /scratch/$USER/visage-env
+./visage-hpc.sh
 ```
 
-The install is editable (`pip install -e .`) so `git pull` updates the code immediately with no reinstall. `ffmpeg` is checked separately — load it via your module system if you need MOV recording.
-
-In every subsequent session:
+The first time, it finds Python 3.11+ (loading your site's Python module
+where it knows it, or `PYTHON=/path/to/python3`), makes a venv and installs
+ViSAGE into it (editable, so `git pull` updates it), and asks where SAGE26
+and LightSAGE live and which Slurm account and partition to use. Then it
+asks what you want to do: run a SAGE26 box, make a lightcone (cone,
+photometry and validation report), make a validation report, open ViSAGE on
+a compute node, or build the halo index. It writes the Slurm scripts, shows
+them with their resources for you to change, and submits them, chained so
+each stage waits for the one before.
 
 ```bash
-source .venv/bin/activate
-visage --par /path/to/millennium.par --port 8080
+./visage-hpc.sh watch           # the jobs it submitted, and their logs
+./visage-hpc.sh install [VENV]  # only set up or update ViSAGE's environment
 ```
 
-Then use SSH port-forwarding to view in your local browser:
+When ViSAGE itself runs on a compute node, `watch` prints the command to
+run on your own computer to open it there (an SSH tunnel through the login
+node), e.g.
 
 ```bash
-# In a local terminal
-ssh -L 8080:localhost:8080 user@cluster
-# Open http://localhost:8080
+ssh -N -L 8765:localhost:8765 -J you@login-node you@compute-node
+# then open http://localhost:8765
 ```
 
 ## Dependencies

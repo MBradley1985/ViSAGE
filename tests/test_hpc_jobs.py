@@ -1,0 +1,246 @@
+"""ViSAGE on HPC: reading what the cluster offers, and Slurm job chains."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from visage.hpc import cluster, jobs
+
+SINFO = """skylake*|7-00:00:00|32|190000|(null)
+skylake*|7-00:00:00|36|380000|(null)
+gpu|2-00:00:00|16|1030000|gpu:a100:4
+"""
+
+
+def test_partitions_and_accounts(monkeypatch):
+    def fake(cmd):
+        if cmd[0] == "sinfo":
+            return SINFO
+        if cmd[0] == "sacctmgr":
+            return "oz004\noz004\noz100\n"
+        return ""
+
+    monkeypatch.setattr(cluster, "_run", fake)
+    parts = cluster._partitions()
+    sky = next(p for p in parts if p.name == "skylake")
+    assert sky.default and sky.cpus == 36 and sky.memory_mb == 380000
+    gpu = next(p for p in parts if p.name == "gpu")
+    assert gpu.gpus == "gpu:a100:4" and not gpu.default
+    assert cluster._accounts("me") == ["oz004", "oz100"]
+
+
+def test_ozstar_is_recognised():
+    site = cluster._site("tooarrana2")
+    assert site.name == "ozstar" and site.gpu_opengl is False
+    assert cluster._site("mylaptop").name == "generic"
+
+
+def test_describe_says_login_or_compute():
+    c = cluster.Cluster(
+        slurm=True,
+        host="tooarrana2",
+        accounts=["oz004"],
+        partitions=[cluster.Partition("skylake", "7-00:00:00", 36, 380000)],
+        site=cluster._site("tooarrana2"),
+    )
+    text = "\n".join(cluster.describe(c))
+    assert "login node" in text and "oz004" in text and "skylake" in text
+    c.compute_node = True
+    assert "compute node" in cluster.describe(c)[0]
+    assert "no Slurm" in cluster.describe(cluster.Cluster(host="x"))[0]
+
+
+def test_time_limits():
+    assert jobs.Job("a", [], hours=0.5).time_limit() == "00:30:00"
+    assert jobs.Job("a", [], hours=30).time_limit() == "1-06:00:00"
+
+
+def test_chain_writes_scripts_and_submits_in_order(tmp_path):
+    chain = jobs.Chain(
+        "gama miniuchuu",
+        [
+            jobs.Job("kdtree", ["echo kd"], cpus=1, memory_gb=24, hours=6),
+            jobs.Job(
+                "cone",
+                ["echo cone"],
+                cpus=16,
+                memory_gb=48,
+                hours=2,
+                partition="skylake",
+                account="oz004",
+            ),
+        ],
+    )
+    folder = chain.write(tmp_path)
+    s1 = (folder / "1_kdtree.sh").read_text()
+    s2 = (folder / "2_cone.sh").read_text()
+    assert "#SBATCH --cpus-per-task=1" in s1 and "#SBATCH --mem=24G" in s1
+    assert "--partition=skylake" in s2 and "--account=oz004" in s2
+    assert "set -euo pipefail" in s2 and "echo cone" in s2
+
+    calls = []
+
+    def fake_sbatch(args):
+        calls.append(args)
+        return f"{1000 + len(calls)}\n"
+
+    assert chain.submit(fake_sbatch) == ["1001", "1002"]
+    assert not any(a.startswith("--dependency") for a in calls[0])
+    assert "--dependency=afterok:1001" in calls[1]
+    saved = json.loads((folder / "chain.json").read_text())
+    assert saved["ids"] == ["1001", "1002"]
+    assert jobs.chains(tmp_path)[0]["name"] == "gama miniuchuu"
+
+
+def test_a_failed_submission_says_so(tmp_path):
+    chain = jobs.Chain("x", [jobs.Job("a", ["true"])])
+    chain.write(tmp_path)
+    with pytest.raises(RuntimeError, match="no job ID"):
+        chain.submit(lambda args: "sbatch: error: invalid account\n")
+
+
+def _settings(tmp_path):
+    from visage.hpc.tasks import Settings
+
+    return Settings(
+        venv=str(tmp_path / "env"),
+        sage26_dir=str(tmp_path / "SAGE26"),
+        lightsage_dir=str(tmp_path / "LightSAGE"),
+        account="oz004",
+        partition="skylake",
+        python_module="python/3.13.1",
+    )
+
+
+def test_lightcone_chain(tmp_path):
+    from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    plan = ConePlan(
+        par="/runs/miniuchuu.par",
+        output_dir="/runs/out",
+        alist="/runs/a_list",
+        out_dir=str(tmp_path / "cones"),
+        name="gama",
+        cores=16,
+    )
+    chain = lightcone_chain(plan, _settings(tmp_path))
+    names = [j.name for j in chain.jobs]
+    assert names == ["kdtree", "cone", "photometry", "report"]
+    kd, cone, phot, rep = chain.jobs
+    text = "\n".join(kd.commands)
+    assert "--zmax 0.6" in text and "--compress" in text
+    assert "visage.io.sage_files" in text  # stale rank files checked first
+    assert kd.cpus == 1 and cone.cpus == 16
+    ctext = "\n".join(cone.commands)
+    assert "LIGHTCONE_MPIRUN" in ctext and "--ramax 12" in ctext
+    assert "rm -f" in ctext and "bysnap" in ctext  # the KD-tree is removed
+    assert "--workers $SLURM_CPUS_PER_TASK" in phot.commands[0]
+    assert "--validate-cone" in rep.commands[0]
+    assert all(j.account == "oz004" for j in chain.jobs)
+    assert any("module load python/3.13.1" in line for line in phot.setup)
+
+    plan.mpi = plan.compress = plan.photometry = plan.report = False
+    chain = lightcone_chain(plan, _settings(tmp_path))
+    assert [j.name for j in chain.jobs] == ["kdtree", "cone"]
+    assert "unset LIGHTCONE_MPIRUN" in chain.jobs[1].commands[0]
+    assert "--compress" not in "\n".join(chain.jobs[0].commands)
+    assert chain.jobs[1].cpus == 1
+
+
+def test_sage26_and_viewer_jobs(tmp_path):
+    from visage.hpc.tasks import sage26_chain, tunnel_command, viewer_chain
+
+    s = _settings(tmp_path)
+    job = sage26_chain("/runs/miniuchuu.par", s, ranks=32, memory_gb=90).jobs[
+        0
+    ]
+    assert "mpirun -np 32 ./sage" in job.commands[-1] and job.memory_gb == 90
+    v = viewer_chain("/runs/x.par", s, port=8800).jobs[0]
+    assert "--port 8800 --no-browser" in v.commands[-1]
+    cmd = tunnel_command("me", "tooarrana2.hpc.swin.edu.au", "dave64", 8800)
+    assert "-L 8800:localhost:8800" in cmd and "-J me@tooarrana2" in cmd
+    assert "me@dave64" in cmd
+
+
+def test_settings_are_kept(tmp_path, monkeypatch):
+    from visage.hpc.tasks import Settings, settings_path
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    s = _settings(tmp_path)
+    s.save()
+    assert settings_path().is_file()
+    assert Settings.load().account == "oz004"
+
+
+def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
+    """Scripted answers through the menu: a lightcone, reviewed and
+    submitted as a chain of four jobs."""
+    from visage.hpc import terminal as t
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setattr(
+        t.cl,
+        "detect",
+        lambda: cluster.Cluster(
+            slurm=True,
+            host="tooarrana2",
+            user="me",
+            accounts=["oz004"],
+            partitions=[
+                cluster.Partition(
+                    "skylake", "7-00:00:00", 32, 190000, "", True
+                )
+            ],
+            site=cluster._site("tooarrana2"),
+        ),
+    )
+    submitted = []
+    monkeypatch.setattr(
+        t.jb,
+        "_sbatch",
+        lambda a: submitted.append(a) or f"{500 + len(submitted)}",
+    )
+    answers = iter(
+        [
+            str(tmp_path / "SAGE26"),  # SAGE26 folder
+            str(tmp_path / "LightSAGE"),  # LightSAGE folder
+            str(tmp_path / "jobs"),  # jobs folder
+            "",  # account (oz004)
+            "",  # partition (skylake)
+            "2",  # menu: lightcone
+            "1",  # run: type a path (no runs known yet)
+            str(tmp_path / "missing.par"),  # not there: asked again
+            str(mini_par_path),
+            "1",  # GAMA
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",  # RA, Dec, z: keep
+            "",  # bands
+            "8",  # cores
+            "",  # where
+            "",
+            "",
+            "",
+            "",  # MPI, compress, photometry, report: yes
+            "s",  # submit
+            "q",
+        ]
+    )
+    out = []
+    t.main([], t.UI(ask=lambda p: next(answers), say=out.append))
+    text = "\n".join(map(str, out))
+    assert "Submitted: 501 -> 502 -> 503 -> 504" in text
+    assert "--dependency=afterok:501" in submitted[1]
+    chain = jobs.chains(tmp_path / "jobs")[0]
+    assert [j["name"] for j in chain["jobs"]] == [
+        "kdtree",
+        "cone",
+        "photometry",
+        "report",
+    ]
+    assert chain["jobs"][1]["cpus"] == 8

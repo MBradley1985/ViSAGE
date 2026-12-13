@@ -1,0 +1,313 @@
+"""ViSAGE's tasks as Slurm job chains: what each stage runs and the
+resources it asks for.  The terminal (and later the HPC start page) asks
+the questions; this turns the answers into jobs (visage.hpc.jobs).
+
+Resources are first guesses from what was measured (2026-12, miniUchuu and
+Millennium on OzSTAR) and are shown for editing before anything is
+submitted.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from visage.hpc.jobs import Chain, Job
+
+# ── Settings, asked once and kept ────────────────────────────────────────
+
+
+def settings_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config"
+    )
+    return Path(base) / "visage" / "hpc.json"
+
+
+@dataclass
+class Settings:
+    venv: str = ""  # the venv visage-hpc.sh made
+    visage_dir: str = ""  # the ViSAGE clone
+    sage26_dir: str = ""
+    lightsage_dir: str = ""
+    jobs_dir: str = ""  # where chains are written
+    account: str = ""
+    partition: str = ""
+    python_module: str = ""
+    runs: list = field(default_factory=list)  # .par files used before
+
+    @classmethod
+    def load(cls) -> Settings:
+        try:
+            d = json.loads(settings_path().read_text())
+        except (OSError, ValueError):
+            return cls()
+        known = set(cls.__dataclass_fields__)
+        return cls(**{k: v for k, v in d.items() if k in known})
+
+    def save(self) -> None:
+        p = settings_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(asdict(self), indent=1))
+
+
+def setup_lines(s: Settings) -> list[str]:
+    """Shell lines that give a job ViSAGE's Python."""
+    out = []
+    if s.python_module:
+        out.append(f"module load {shlex.quote(s.python_module)}")
+    if s.venv:
+        out.append(
+            f"source {shlex.quote(str(Path(s.venv) / 'bin' / 'activate'))}"
+        )
+    return out
+
+
+def _q(path) -> str:
+    return shlex.quote(str(path))
+
+
+# ── Lightcone: KD-tree -> cone -> photometry -> report ────────────────────
+
+
+@dataclass
+class ConePlan:
+    par: str  # the SAGE26 run's .par
+    output_dir: str  # its output folder (rank files)
+    alist: str
+    out_dir: str  # where the cone goes
+    name: str = "cone"
+    ra: tuple = (0.0, 12.0)
+    dec: tuple = (0.0, 5.0)
+    z: tuple = (0.0, 0.6)
+    bands: str = (
+        "kids_u,kids_g,kids_r,kids_i,sdss_u,sdss_g,sdss_r,sdss_i,sdss_z,galex_fuv,galex_nuv"
+    )
+    mpi: bool = True
+    compress: bool = True
+    photometry: bool = True
+    report: bool = True
+    cores: int = 16
+
+
+def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
+    ls = Path(s.lightsage_dir)
+    out = Path(plan.out_dir)
+    cone = out / f"{plan.name}.h5"
+    kd = out / f"{plan.name}-kdtree.h5"
+    flags = " --compress" if plan.compress else ""
+    jobs = [
+        Job(
+            "kdtree",
+            [
+                f"mkdir -p {_q(out)}",
+                # Stale rank files from an earlier run with more ranks
+                # would be mixed into the KD-tree: ViSAGE checks first.
+                f"python -W ignore -m visage.io.sage_files {_q(plan.output_dir)}",
+                f"{_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
+                f" -p {_q(plan.par)} -a {_q(plan.alist)} -o {_q(kd)}"
+                f" --zmax {plan.z[1]:g}{flags}",
+            ],
+            cpus=1,
+            memory_gb=32,
+            hours=12,
+            setup=setup_lines(s),
+            note="sage2kdtree (one core): only the snapshots the cone reaches",
+        ),
+    ]
+    mpirun = (
+        'export LIGHTCONE_MPIRUN="mpirun --oversubscribe -np $SLURM_CPUS_PER_TASK"'
+        if plan.mpi
+        else "unset LIGHTCONE_MPIRUN"
+    )
+    base = out / plan.name
+    jobs.append(
+        Job(
+            "cone",
+            [
+                mpirun,
+                f"{_q(ls / 'scripts' / 'lightcone.sh')} -d {_q(kd)}"
+                f" --ramin {plan.ra[0]:g} --ramax {plan.ra[1]:g}"
+                f" --decmin {plan.dec[0]:g} --decmax {plan.dec[1]:g}"
+                f" --zmin {plan.z[0]:g} --zmax {plan.z[1]:g}"
+                f" --outdir {_q(out)} -o {_q(cone.name)}{flags}",
+                # The KD-tree and its intermediate files, as big as the run.
+                f"rm -f {_q(kd)} {_q(str(base) + '-bysnap.h5')}"
+                f" {_q(str(base) + '-depthfirstordered.h5')}"
+                f" {_q(out / ('out_' + plan.name + '-depthfirstordered.h5'))}",
+            ],
+            cpus=plan.cores if plan.mpi else 1,
+            memory_gb=64,
+            hours=4,
+            note=(
+                f"the cone over {plan.cores} MPI ranks"
+                if plan.mpi
+                else "the cone (one process)"
+            ),
+        )
+    )
+    if plan.photometry:
+        jobs.append(
+            Job(
+                "photometry",
+                [
+                    f"python -m visage.sed.photometry --input {_q(cone)}"
+                    f" --bands {plan.bands} --frame both"
+                    " --dust-model charlot_fall --dust-emission"
+                    f" --alist {_q(plan.alist)} --workers $SLURM_CPUS_PER_TASK",
+                ],
+                cpus=plan.cores,
+                memory_gb=max(16, int(plan.cores * 1.5) + 4),
+                hours=6,
+                setup=setup_lines(s),
+                note=f"photometry on {plan.cores} cores (FSPS grids cached)",
+            )
+        )
+    if plan.report:
+        jobs.append(
+            Job(
+                "report",
+                [
+                    f"python -m visage --validate --par {_q(plan.par)}"
+                    f" --validate-cone {_q(cone)}"
+                    f" --validate-out {_q(out / (plan.name + '_validation.pdf'))}",
+                ],
+                cpus=4,
+                memory_gb=32,
+                hours=1,
+                setup=setup_lines(s),
+                note="validation report (PDF + numbers)",
+            )
+        )
+    for j in jobs:
+        j.account = j.account or s.account
+        j.partition = j.partition or s.partition
+    return Chain(plan.name, jobs)
+
+
+# ── A SAGE26 box ─────────────────────────────────────────────────────────
+
+
+def sage26_chain(
+    par: str,
+    s: Settings,
+    ranks: int = 16,
+    memory_gb: int = 0,
+    hours: float = 24,
+) -> Chain:
+    """SAGE26 on `ranks` MPI processes (memory from its own estimate when
+    not given)."""
+    if not memory_gb:
+        memory_gb = sage26_memory_gb(par, ranks) or 64
+    job = Job(
+        "sage26",
+        [
+            f"cd {_q(s.sage26_dir)}",
+            f"mpirun -np {ranks} ./sage {_q(par)}",
+        ],
+        cpus=ranks,
+        memory_gb=memory_gb,
+        hours=hours,
+        account=s.account,
+        partition=s.partition,
+        note=f"SAGE26 on {ranks} MPI ranks",
+    )
+    return Chain(Path(par).stem, [job])
+
+
+def sage26_memory_gb(par: str, ranks: int) -> int:
+    """SAGE26's memory for this run (its estimate, with room), or 0."""
+    try:
+        from visage.io.par_reader import parse_par
+        from visage.wizard import sage_memory
+
+        stats = sage_memory.tree_stats(parse_par(par))
+        if not stats:
+            return 0
+        total, _ = sage_memory.estimate(stats, ranks)
+        return max(8, int(total * 1.3) + 2)
+    except Exception:
+        return 0
+
+
+# ── A validation report on its own; the halo index; a bench ─────────────
+
+
+def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
+    cmd = f"python -m visage --validate --validate-out {_q(out)}"
+    if par:
+        cmd += f" --par {_q(par)}"
+    if cone:
+        cmd += f" --validate-cone {_q(cone)}"
+    job = Job(
+        "report",
+        [cmd],
+        cpus=4,
+        memory_gb=32,
+        hours=1,
+        setup=setup_lines(s),
+        account=s.account,
+        partition=s.partition,
+        note="validation report",
+    )
+    return Chain(Path(out).stem, [job])
+
+
+def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
+    job = Job(
+        "index",
+        [f"python -m visage --index --par {_q(par)}"],
+        cpus=cores,
+        memory_gb=32,
+        hours=2,
+        setup=setup_lines(s),
+        account=s.account,
+        partition=s.partition,
+        note="halo index (tree files read in parallel)",
+    )
+    return Chain(Path(par).stem + "_index", [job])
+
+
+# ── ViSAGE itself, on a compute node ─────────────────────────────────────
+
+
+def viewer_chain(
+    par: str,
+    s: Settings,
+    cores: int = 16,
+    memory_gb: int = 64,
+    hours: float = 4,
+    port: int = 8765,
+) -> Chain:
+    """ViSAGE serving its page on a compute node; reach it through an SSH
+    tunnel (tunnel_command, once the job is running)."""
+    job = Job(
+        "viewer",
+        [
+            f'echo "ViSAGE on $(hostname), port {port}"',
+            f"python -m visage --par {_q(par)} --port {port} --no-browser",
+        ],
+        cpus=cores,
+        memory_gb=memory_gb,
+        hours=hours,
+        setup=setup_lines(s),
+        account=s.account,
+        partition=s.partition,
+        note=f"ViSAGE on a compute node (port {port})",
+    )
+    return Chain(Path(par).stem + "_viewer", [job])
+
+
+def tunnel_command(
+    user: str, login_host: str, node: str, port: int = 8765
+) -> str:
+    """The command to run on your own computer to open ViSAGE running on
+    `node`: the page listens only on the node itself, so the tunnel jumps
+    through the login node to it."""
+    return (
+        f"ssh -N -L {port}:localhost:{port} -J {user}@{login_host} {user}@{node}"
+        f"    then open http://localhost:{port}"
+    )
