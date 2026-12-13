@@ -233,6 +233,7 @@ def build_toolbar(server, scene: Scene) -> None:
         _suppress_snap[0] = False  # cancel any in-flight prerender
         _frames["key"] = None
         _frames["data"] = {}
+        _drop_full_frames()
         _preload_started[0] = False
         _preload_done[0] = False
         state.snap_min = _snap_lo[0]
@@ -338,6 +339,29 @@ def build_toolbar(server, scene: Scene) -> None:
         ):
             _rotate_task[0] = asyncio.ensure_future(_rotate_loop())
 
+    def _drop_full_frames() -> None:
+        from visage.scene.dilution import FULL_FRAMES
+
+        FULL_FRAMES.clear()
+
+    def _full_copy(url: str, make) -> None:
+        """With dilution on, the frame just shown was drawn from the
+        sample: render a full-detail copy for recordings and screenshots
+        (visage.scene.dilution.FULL_FRAMES).  `make()` gives the image."""
+        from PIL import Image
+
+        from visage.scene.dilution import DILUTION, FULL_FRAMES, full_detail
+
+        if not DILUTION.active:
+            return
+        with full_detail(scene):
+            img = make()
+        buf = io.BytesIO()
+        Image.fromarray(img).save(buf, format="JPEG", quality=95)
+        FULL_FRAMES[url] = "data:image/jpeg;base64," + base64.b64encode(
+            buf.getvalue()
+        ).decode("ascii")
+
     def _capture_frame() -> np.ndarray:
         """Grab the current render-window image as an (H, W, 3) uint8 array.
         Uses vtkWindowToImageFilter directly because the remote-view plotter
@@ -423,6 +447,7 @@ def build_toolbar(server, scene: Scene) -> None:
                     buf.getvalue()
                 ).decode("ascii")
                 _frames["data"][s] = url
+                _full_copy(url, lambda: _capture_frame()[..., :3])
                 if s == first:
                     # Cover the rest of the render with the starting frame.
                     state.playback_frame = url
@@ -502,6 +527,10 @@ def build_toolbar(server, scene: Scene) -> None:
                     buf.getvalue()
                 ).decode("ascii")
                 _frames["data"][s] = url
+                _full_copy(
+                    url,
+                    lambda s=s, lines=lines: _stamp(_capture_frame(), lines),
+                )
                 if s == order[0]:
                     state.playback_frame = url
                     state.playback_active = True
@@ -630,6 +659,7 @@ def build_toolbar(server, scene: Scene) -> None:
         if _frames["key"] != key:
             _frames["key"] = key
             _frames["data"] = {}
+            _drop_full_frames()
         # Freeze the slider + redshift readout while rendering — the snapshot
         # sweep below shouldn't drag them around.
         _suppress_snap[0] = True
@@ -776,6 +806,7 @@ def build_toolbar(server, scene: Scene) -> None:
         state.snap_max = _snap_hi[0]
         _frames["key"] = None
         _frames["data"] = {}
+        _drop_full_frames()
 
     @ctrl.set("refresh_snap_range")
     def on_refresh_snap_range():
@@ -793,6 +824,7 @@ def build_toolbar(server, scene: Scene) -> None:
         # Invalidate pre-rendered frame cache; reset preload so it reruns
         _frames["key"] = None
         _frames["data"] = {}
+        _drop_full_frames()
         _preload_started[0] = False
         _preload_done[0] = False
         state.flush()

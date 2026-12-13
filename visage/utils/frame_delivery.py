@@ -64,6 +64,7 @@ _ping = {"id": 0, "sent": None}
 # Sends ping `id` to the page (set by the app).
 ping_sender: list = [None]
 last_frame = [0.0]  # monotonic time of the last frame sent
+last_render_s = [0.0]  # how long the last frame sent took to render
 # Counters for `visage --diagnose`: frames sent, drag frames skipped (the
 # browser or the link behind), and how long the page took to catch up to
 # each ping (s).  Reset by whoever reads them.
@@ -292,7 +293,9 @@ def install() -> None:
         if size != list(view.GetSize()[0:2]) and size[0] > 10 and size[1] > 10:
             view.SetSize(size)
         quality = quality_override[0] or options.get("quality", 100)
+        t_render = time.perf_counter()
         image, real_size = render_jpeg(view, quality, grabbers)
+        last_render_s[0] = time.perf_counter() - t_render
         last_frame[0] = time.monotonic()
         stats["sent"] += 1
         _send_ping()

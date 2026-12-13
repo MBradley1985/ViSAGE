@@ -984,21 +984,68 @@ def build_selection(server, scene) -> None:
             )
         )
 
-    def _find_menu() -> None:
-        """Offer only the presets the loaded galaxies can answer; drop a
-        chosen one that no longer applies."""
-        from visage.utils.find import PRESETS, available
+    # Which presets have any match needs every preset's search over the
+    # whole snapshot, so it is worked out off the main thread after a
+    # snapshot change (the menu updates a moment later), without keeping
+    # the columns it reads, and remembered per snapshot.
+    _find_cache: dict = {}
+    _find_job = [0]
 
-        _, galaxies = _snap()
-        box = (
-            None if scene.is_lightcone else float(scene.active_model.box_size)
-        )
-        keys = available(galaxies, box=box)
+    def _set_find_menu(keys) -> None:
+        from visage.utils.find import PRESETS
+
         state.find_items = [{"title": "Galaxy ID", "value": "id"}] + [
             {"title": PRESETS[k], "value": k} for k in keys
         ]
         if state.find_preset not in (None, "id", *keys):
             state.find_preset = None
+
+    def _find_menu() -> None:
+        """Offer only the presets the loaded galaxies can answer; drop a
+        chosen one that no longer applies."""
+        import asyncio
+
+        from visage.utils.find import available
+
+        _, galaxies = _snap()
+        box = (
+            None if scene.is_lightcone else float(scene.active_model.box_size)
+        )
+        key = (id(scene.active_model), id(galaxies))
+        _find_job[0] += 1
+        hit = _find_cache.get(key)
+        if hit is not None:
+            _set_find_menu(hit)
+            return
+
+        def work():
+            with galaxies.transient():
+                return available(galaxies, box=box)
+
+        if not getattr(galaxies, "is_lean", False):
+            keys = available(galaxies, box=box)
+            _find_cache[key] = keys
+            _set_find_menu(keys)
+            return
+        job = _find_job[0]
+
+        async def _fill():
+            keys = await asyncio.to_thread(work)
+            if len(_find_cache) > 512:
+                _find_cache.clear()
+            _find_cache[key] = keys
+            if job == _find_job[0]:
+                _set_find_menu(keys)
+                state.flush()
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no event loop yet (start-up): do it now
+            keys = work()
+            _find_cache[key] = keys
+            _set_find_menu(keys)
+            return
+        loop.create_task(_fill())
 
     @state.change("find_preset")
     def _on_find_preset(find_preset=None, **_):

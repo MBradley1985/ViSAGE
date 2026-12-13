@@ -587,6 +587,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.galaxies_visible = True
     state.dust_glow = False
     state.disc_shapes = False
+    # Point dilution (visage.scene.dilution): off unless asked for.
+    state.dilute = False
+    state.dilute_ok = False  # offered when a snapshot is big
+    state.dilute_note = ""  # "drawing 1.9M of 18M"
+    state.dilute_hint = False  # frames are slow: suggest it
     scene.halo_layer.opacity = _HALO_OPACITY
     scene.galaxy_layer.opacity = 1.0
     state.halo_opacity = scene.halo_layer.opacity
@@ -933,9 +938,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 state.flush()
 
         try:
-            asyncio.ensure_future(_fill())
-        except RuntimeError:
-            pass
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no event loop (start-up): rings stay empty
+            return
+        loop.create_task(_fill())
 
     @state.change("nav_active_tab", "panel_open")
     def _on_panel(**_):
@@ -1120,6 +1126,98 @@ def build_navigation_panel(server, scene: Scene) -> None:
     def on_disc_shapes(disc_shapes, **_):
         scene.galaxy_layer.set_disc_shapes(bool(disc_shapes))
         _push()
+
+    # ── Point dilution (visage.scene.dilution) ─────────────────────────
+    # An option for big boxes: draw a fixed random sample of the galaxies
+    # (every halo is always drawn).  Its size is chosen once, when switched
+    # on; after that
+    # the view never changes by itself.  Screenshots and recordings are
+    # made at full detail (_full_detail) without the view showing it.
+    from visage.scene.dilution import (
+        DILUTION,
+        full_detail,
+        full_frame,
+        redraw_all,
+    )
+    from visage.utils import frame_delivery as _fd
+
+    _DILUTE_OFFER = 500_000  # offer it from this many points in a layer
+    _SLOW_MS = 66.0  # frames slower than this (15 fps): suggest it
+    _slow: list[float] = []
+
+    def _layers():  # (haloes are never sampled)
+        layer = scene.galaxy_layer
+        return [layer] if layer._snapshot is not None and layer.visible else []
+
+    def _drawn() -> int:
+        out = 0
+        for layer in _layers():
+            m = layer._combined_mask()
+            n = (
+                layer._snapshot.count
+                if m is None
+                else int(np.count_nonzero(m))
+            )
+            out = max(out, n)
+        return out
+
+    def _dilute_refresh() -> None:
+        total = max((layer._snapshot.count for layer in _layers()), default=0)
+        state.dilute_ok = total >= _DILUTE_OFFER or bool(state.dilute)
+        if DILUTION.active:
+            state.dilute_note = (
+                f"Drawing {_drawn() / 1e6:.2f}M of {total / 1e6:.2f}M"
+            )
+        else:
+            state.dilute_note = ""
+
+    def _redraw_layers() -> None:
+        redraw_all(scene)
+
+    def _full_detail():
+        return full_detail(scene)
+
+    @state.change("dilute")
+    def on_dilute(dilute, **_):
+        if bool(dilute) == DILUTION.enabled:
+            return
+        if dilute:
+            DILUTION.switch_on(_drawn())
+            # The browser records a Whole window capture as shown, so full
+            # detail needs View only.
+            if state.movie_capture == "window":
+                state.movie_capture = "view"
+        else:
+            DILUTION.switch_off()
+        state.dilute_hint = False
+        _slow.clear()
+        _redraw_layers()
+        _dilute_refresh()
+        _push()
+
+    @state.change("movie_capture")
+    def on_capture_with_dilution(movie_capture, **_):
+        if DILUTION.enabled and movie_capture == "window":
+            state.movie_capture = "view"
+
+    def _on_frame() -> None:
+        ms = _fd.last_render_s[0]
+        DILUTION.note_frame(ms)
+        if DILUTION.enabled or not state.dilute_ok or state.dilute_hint:
+            return
+        _slow.append(ms * 1000.0)
+        del _slow[:-20]
+        if len(_slow) == 20 and float(np.median(_slow)) > _SLOW_MS:
+            state.dilute_hint = True
+
+    _fd.on_frame.append(_on_frame)
+
+    def _dilute_model_change(*_):
+        DILUTION.renew()
+        _dilute_refresh()
+
+    scene.register_snap_change_callback(lambda _n: _dilute_refresh())
+    scene.register_model_change_callback(_dilute_model_change)
 
     @state.change("galaxies_visible")
     def on_galaxy_toggle(galaxies_visible, **_):
@@ -2290,7 +2388,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 ts = datetime.datetime.now().strftime("%H%M%S")
                 path = sess / f"{name}_{ts}.{ext}"
             pb_active = bool(getattr(state, "playback_active", False))
-            pf = str(getattr(state, "playback_frame", "") or "")
+            pf = full_frame(str(getattr(state, "playback_frame", "") or ""))
             if pb_active and pf.startswith("data:image"):
                 import base64
                 import io as _io
@@ -2299,7 +2397,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 raw = base64.b64decode(pf.split(",", 1)[1])
                 pil = _PIL.open(_io.BytesIO(raw)).convert("RGB")
             else:
-                pil = _vtk_to_pil_ssaa(_SCREENSHOT_SUPERSAMPLE)
+                with _full_detail():
+                    pil = _vtk_to_pil_ssaa(_SCREENSHOT_SUPERSAMPLE)
             pil = _composite_console_overlay(pil)
             save_image(pil, path)
             state.last_screenshot = str(path)
@@ -2371,11 +2470,16 @@ def build_navigation_panel(server, scene: Scene) -> None:
             # panels (Whole window records those as they are).
             sc = _record_state["scale"]
             q = _record_state["quality"]
-            raw = (
-                _vtk_to_pil_rendered(scale=sc)
-                if force_render
-                else _vtk_to_pil_passive(scale=sc)
-            )
+            if DILUTION.active:
+                # The frame buffer holds the sample: draw everything.
+                with _full_detail():
+                    raw = _vtk_to_pil_rendered(scale=sc)
+            else:
+                raw = (
+                    _vtk_to_pil_rendered(scale=sc)
+                    if force_render
+                    else _vtk_to_pil_passive(scale=sc)
+                )
             raw = _rec.clear_view(raw, scene.camera.cover_px() * sc)
             if q["scale"] != 1.0:
                 raw = _rec.half_size(raw)
@@ -2447,8 +2551,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         else:
                             # ── Image-playback: read overlay frames ────────
                             current_snap = int(getattr(state, "snap_num", 0))
-                            pb_frame = str(
-                                getattr(state, "playback_frame", "")
+                            # (its full-detail copy, with dilution on)
+                            pb_frame = full_frame(
+                                str(getattr(state, "playback_frame", ""))
                             )
 
                             # Lazy-init end-snap for one-pass detection
@@ -6010,6 +6115,36 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         color="#FFD700",
                         hide_details=True,
                         density="compact",
+                    )
+                with v3.VSheet(
+                    v_show=("dilute_ok",),
+                    color="transparent",
+                    style=_TICK,
+                    title=(
+                        "Big boxes: draw a fixed random sample of the "
+                        "galaxies, as many as keep the view smooth on this "
+                        "machine (every halo is still drawn). Screenshots, "
+                        "recordings, plots and exports always use every "
+                        "galaxy."
+                    ),
+                ):
+                    v3.VCheckbox(
+                        v_model=("dilute",),
+                        label="Draw a sample",
+                        classes="sage-show-hide",
+                        color="#FFD700",
+                        hide_details=True,
+                        density="compact",
+                    )
+                    html.Div(
+                        "{{ dilute_note }}",
+                        v_show=("dilute && dilute_note",),
+                        style="font-size:11px;opacity:0.7;margin-left:32px;",
+                    )
+                    html.Div(
+                        "Frames are slow: try Draw a sample",
+                        v_show=("dilute_hint && !dilute",),
+                        style="font-size:11px;color:#FFD700;margin-left:32px;",
                     )
                 with v3.VSheet(
                     color="transparent", style=_FIELD + "margin-top:10px;"

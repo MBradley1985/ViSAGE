@@ -244,6 +244,7 @@ class GalaxyLayer:
         self._dim_key: tuple | None = None
         self._dim_cached: np.ndarray | None = None
         self._snapshot: GalaxySnapshot | None = None
+        self._thin: dict = {"frac": 1.0}  # dilution's cache
         self._focus_mask: np.ndarray | None = None
         self._filter_mask: np.ndarray | None = None
         self._offset: np.ndarray = np.zeros(3, dtype=np.float32)
@@ -430,7 +431,7 @@ class GalaxyLayer:
         if self._snapshot is not None:
             self._redraw()
 
-    def _combined_mask(self) -> np.ndarray | None:
+    def _shown_mask(self) -> np.ndarray | None:
         # AND together focus + filter + slice (lightcone cut) keep-masks.
         masks = [
             m
@@ -449,6 +450,24 @@ class GalaxyLayer:
         for m in masks[1:]:
             out = out & m
         return out
+
+    def _combined_mask(self) -> np.ndarray | None:
+        """What is drawn: the focus, filter and slice masks, then (with
+        dilution on and too many points) a random sample of those."""
+        from visage.scene.dilution import DILUTION
+
+        base = self._shown_mask()
+        snap = self._snapshot
+        if snap is None or not DILUTION.active:
+            self._thin["frac"] = 1.0
+            return base
+        if base is not None and len(base) != snap.count:
+            return base
+        mask, frac = DILUTION.thin(
+            self._thin, snap, base, getattr(snap, "galaxy_id", None)
+        )
+        self._thin["frac"] = frac
+        return mask
 
     # ------------------------------------------------------------------
     # Internal
@@ -802,10 +821,13 @@ class GalaxyLayer:
             and int(np.count_nonzero(self._filter_mask)) < 0.7 * full.count
         )
         reuse = self._radius_scale == 1.0 and not thinned
+        # Dilution draws a fraction of the galaxies: see below.
+        frac = float(self._thin.get("frac", 1.0))
         key = (
             None if mask is None else hash(np.packbits(mask).tobytes()),
             self._radius_scale,
             reuse,
+            frac,
         )
         if full is self._dim_snap and key == self._dim_key:
             return self._dim_cached
@@ -819,6 +841,10 @@ class GalaxyLayer:
                 )
             n = full.crowding if mask is None else full.crowding[mask]
         dim = np.minimum(1.0, (n / _CROWD_FREE) ** -_CROWD_POWER)
+        if frac < 1.0:
+            # Each galaxy drawn stands for 1/frac of them: as bright as
+            # they were together (colours still clip at full).
+            dim = dim / frac
         self._dim_cached = dim.astype(np.float32)
         self._dim_snap, self._dim_key = full, key
         return self._dim_cached
