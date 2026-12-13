@@ -305,6 +305,10 @@ class SnapshotLoader:
         self._cached_load = _SnapshotCache(
             self._cache_bytes, self._load, on_evict=self._on_evict
         )
+        # The snapshot last handed to the view, and the extra columns it
+        # read there (prefetched into neighbouring snapshots).
+        self._last_served: tuple[int, GalaxySnapshot] | None = None
+        self._hot_columns: tuple[str, ...] = ()
 
     def _load(self, snap_num: int) -> tuple[HaloSnapshot, GalaxySnapshot]:
         halos = self.load_halos(snap_num)
@@ -386,9 +390,26 @@ class SnapshotLoader:
         Blocks only on a cold-cache miss; otherwise returns from memory.
         Triggers background prefetch of neighbouring snapshots as a side-effect.
         """
+        # The columns the view read from the snapshot it was showing are the
+        # ones it will want next: neighbours get them in the background.
+        last = self._last_served
+        if last is not None and last[0] != snap_num:
+            self._hot_columns = tuple(last[1].loaded_columns())
         result = self._cached_load(snap_num)
+        self._last_served = (snap_num, result[1])
         self._prefetch_neighbours(snap_num)
         return result
+
+    def _warm(self, galaxies: GalaxySnapshot) -> None:
+        """Read the view's usual columns into a prefetched snapshot."""
+        for name in self._hot_columns:
+            try:
+                if name.startswith("extra["):
+                    galaxies.extra[name[6:-1]]
+                else:
+                    getattr(galaxies, name)
+            except (AttributeError, KeyError, OSError):
+                pass
 
     def preload_all(self) -> list[Future]:
         """Kick off background loads of every snapshot. Returns the futures
@@ -423,7 +444,11 @@ class SnapshotLoader:
 
     def _background_load(self, snap_num: int):
         _wait_until_quiet()
-        return self._cached_load(snap_num)
+        result = self._cached_load(snap_num)
+        if self._hot_columns:
+            _wait_until_quiet()
+            self._warm(result[1])
+        return result
 
     def _prefetch_neighbours(self, current: int) -> None:
         n = self._snap_table.count
