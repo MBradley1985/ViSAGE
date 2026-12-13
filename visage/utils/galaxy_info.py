@@ -381,6 +381,10 @@ def build_galaxy_info(
     """
     if galaxies.count == 0 or idx < 0 or idx >= galaxies.count:
         return {}
+    # A lean snapshot doesn't hold most of what the card shows: read this
+    # one galaxy's row from disk instead of whole columns.
+    if getattr(galaxies, "is_lean", False):
+        galaxies, idx = galaxies.row(idx), 0
 
     is_central = bool(galaxies.gal_type[idx] == 0)
     gal_type_str = "Central" if is_central else "Satellite"

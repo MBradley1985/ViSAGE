@@ -600,9 +600,20 @@ def _extra(spec: dict, state_key: str, vals) -> dict:
     }
 
 
-def items(halos, galaxies, fields: dict, extra_halo=(), extra_gal=()) -> dict:
+def items(
+    halos, galaxies, fields: dict, extra_halo=(), extra_gal=(), hist=True
+) -> dict:
     """{"halo": [...], "gal": [...]}: each property this model has, with its
-    filter key, title, unit, range and histogram."""
+    filter key, title, unit, range and (with `hist`) histogram.  Columns
+    read for the histograms are not kept (GalaxySnapshot.transient)."""
+    transient = getattr(galaxies, "transient", None)
+    if hist and transient is not None:
+        with transient():
+            return _items(halos, galaxies, fields, extra_halo, extra_gal, hist)
+    return _items(halos, galaxies, fields, extra_halo, extra_gal, hist)
+
+
+def _items(halos, galaxies, fields, extra_halo, extra_gal, hist) -> dict:
     out = {_H: [], _G: []}
     for key, side, name, unit, log, lo, hi, step, field, values in DIALS:
         if field and not fields.get(field, False):
@@ -622,7 +633,9 @@ def items(halos, galaxies, fields: dict, extra_halo=(), extra_gal=()) -> dict:
                 else galaxies.count
             )
             ring = (
-                _hist(values(halos, galaxies), lo, hi, step) if src_ok else {}
+                _hist(values(halos, galaxies), lo, hi, step)
+                if src_ok and hist
+                else {}
             )
         except (AttributeError, ValueError, TypeError):
             ring = {}
@@ -645,9 +658,11 @@ def items(halos, galaxies, fields: dict, extra_halo=(), extra_gal=()) -> dict:
         (_G, extra_gal, "extra_gal_filter"),
     ):
         for i, spec in enumerate(specs or ()):
-            vals = galaxies.extra.get(spec["key"]) if galaxies.count else None
-            if vals is None:
+            if spec["key"] not in galaxies.extra:
                 continue
+            vals = (
+                galaxies.extra[spec["key"]] if galaxies.count and hist else ()
+            )
             out[side].append(_extra(spec, f"{prefix}_{i}", vals))
     for side in out:
         out[side].sort(key=lambda d: d["title"].lower())

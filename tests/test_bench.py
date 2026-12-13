@@ -3,8 +3,6 @@ it times being the ones the viewer runs."""
 
 from __future__ import annotations
 
-import pytest
-
 
 def test_reads_times_every_snapshot(mini_par_path):
     from visage.bench import _reads
@@ -44,7 +42,17 @@ def test_cli_bench_flags():
 
 
 def test_cli_bench_needs_a_par():
-    from visage.cli import main
+    # In a child process: visage.cli.main ends its process a few seconds
+    # after returning (procs.exit_after), which would take a test worker
+    # down with it.
+    import subprocess
+    import sys
 
-    with pytest.raises(SystemExit):
-        main(["--bench"])
+    proc = subprocess.run(
+        [sys.executable, "-m", "visage", "--bench"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 2
+    assert "--bench needs --par" in proc.stderr

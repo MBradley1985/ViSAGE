@@ -45,6 +45,36 @@ def _peak_rss_gb() -> float:
     return r / (1024**3 if sys.platform == "darwin" else 1024**2)
 
 
+class _PeakSampler:
+    """Samples the memory of this process and every process it started
+    (visage.utils.budget.used_bytes) in the background; `peak` is the
+    highest seen."""
+
+    def __init__(self, every: float = 0.2) -> None:
+        import threading
+
+        self.peak = 0
+        self._stop = threading.Event()
+        self._every = every
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        from visage.utils import budget
+
+        while not self._stop.is_set():
+            self.peak = max(self.peak, budget.used_bytes())
+            self._stop.wait(self._every)
+
+    def stop(self) -> float:
+        from visage.utils import budget
+
+        self._stop.set()
+        self._thread.join()
+        self.peak = max(self.peak, budget.used_bytes())
+        return self.peak / 1024**3
+
+
 def _median(values) -> float:
     v = sorted(values)
     return float(v[len(v) // 2]) if v else float("nan")
@@ -428,8 +458,14 @@ def _app(par: str, n_jobs: int | None) -> dict:
 
 
 def _child(part: str, par: str, result: str, n_jobs: int | None) -> None:
+    from visage.utils import budget
+
     fn = dict(reads=_reads, render=_render, app=_app)[part]
+    sampler = _PeakSampler()
     data = fn(par, n_jobs)
+    data["peak_tree_gb"] = sampler.stop()
+    data["memory_cap_gb"] = budget.cap_gb()
+    data["within_cap"] = data["peak_tree_gb"] <= budget.cap_gb()
     Path(result).write_text(json.dumps(data))
 
 
@@ -490,6 +526,14 @@ def run(
         print(f"\n== {part}", flush=True)
         data[part] = _run_part(part, par, n_jobs)
         path.write_text(json.dumps(data, indent=1))
+        got = data[part]
+        if "peak_tree_gb" in got:
+            print(
+                f"   peak memory {got['peak_tree_gb']:.2f} GB of a "
+                f"{got['memory_cap_gb']:g} GB cap: "
+                f"{'within' if got['within_cap'] else 'OVER'}",
+                flush=True,
+            )
     print(f"\nWritten: {path.resolve()}", flush=True)
     return path
 

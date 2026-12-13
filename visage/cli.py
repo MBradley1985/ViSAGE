@@ -105,13 +105,23 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--memory-gb",
+        type=float,
+        default=None,
+        metavar="GB",
+        help=(
+            "The most memory ViSAGE may use in all, in GB, whatever the box "
+            "size (default 4; also settable via VISAGE_MEMORY_GB)"
+        ),
+    )
+    p.add_argument(
         "--cache-gb",
         type=float,
         default=None,
         metavar="GB",
         help=(
-            "Memory budget for cached snapshots in GB "
-            "(default: half of system RAM; also settable via VISAGE_CACHE_GB)"
+            "Memory for cached snapshots in GB, at most the --memory-gb "
+            "budget's share for them (also settable via VISAGE_CACHE_GB)"
         ),
     )
     p.add_argument(
@@ -197,6 +207,7 @@ _SESSION_OPTIONS = (
     "min_stellar_mass",
     "max_halos",
     "cache_gb",
+    "memory_gb",
     "gpu",
 )
 
@@ -225,6 +236,12 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.memory_gb is not None:
+        from visage.utils import budget
+
+        budget.set_cap_gb(args.memory_gb)
+        # Worker processes and relaunches read it from the environment.
+        os.environ["VISAGE_MEMORY_GB"] = str(budget.cap_gb())
     system.SESSION_ARGS[:] = session_args(args, parser)
     tuned = system.tune_for_interactivity()
     if tuned:
@@ -280,13 +297,15 @@ def _print_system(args) -> None:
     """Report the machine and what this session will use of it, and steer
     rendering onto the right GPU before VTK creates its OpenGL context."""
     from visage.parallel.loader import default_cache_bytes
+    from visage.utils import budget
 
     cache = (
-        int(args.cache_gb * 1024**3)
+        min(int(args.cache_gb * 1024**3), budget.cache_bytes())
         if args.cache_gb is not None
         else default_cache_bytes()
     )
     print(f"System   : {system.system_summary(args.n_jobs, cache)}")
+    print(f"Memory   : {budget.describe()}")
     note = system.apply_gpu_preference(args.gpu)
     if note:
         print(f"GPU      : {note}")

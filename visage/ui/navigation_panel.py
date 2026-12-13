@@ -886,17 +886,61 @@ def build_navigation_panel(server, scene: Scene) -> None:
             for d in items.get(side, [])
         }
 
+    # Each dial's histogram needs its property's whole column, and a lean
+    # snapshot reads columns from disk: so the histograms are made only
+    # while the Filters panel is open, off the main thread after a
+    # snapshot change (the dials show at once, their rings fill in), and
+    # kept per snapshot (they're tiny) so going back is instant.
+    _dial_cache: dict = {}
+    _dial_job = [0]
+
+    def _filters_open() -> bool:
+        return bool(state.panel_open) and state.nav_active_tab == "filters"
+
     def _dial_items() -> None:
         """The dials' properties for this model and snapshot."""
-        halos, galaxies = scene.active_model.loader.get(scene.current_snap)
-        state.dial_items = dials.items(
+        model = scene.active_model
+        snap = scene.current_snap
+        key = (id(model), snap)
+        _dial_job[0] += 1
+        hit = _dial_cache.get(key)
+        if hit is not None:
+            state.dial_items = hit
+            _dial_values()
+            return
+        halos, galaxies = model.loader.get(snap)
+        args = (
             halos,
             galaxies,
-            scene.active_model.fields_available,
+            model.fields_available,
             state.extra_halo_filters,
             state.extra_gal_filters,
         )
+        state.dial_items = dials.items(*args, hist=False)
         _dial_values()
+        if not _filters_open():
+            return
+        job = _dial_job[0]
+
+        async def _fill():
+            full = await asyncio.to_thread(dials.items, *args)
+            if len(_dial_cache) > 512:
+                _dial_cache.clear()
+            _dial_cache[key] = full
+            if job == _dial_job[0]:
+                state.dial_items = full
+                _dial_values()
+                state.flush()
+
+        try:
+            asyncio.ensure_future(_fill())
+        except RuntimeError:
+            pass
+
+    @state.change("nav_active_tab", "panel_open")
+    def _on_panel(**_):
+        if _filters_open():
+            _dial_items()
 
     scene.register_snap_change_callback(lambda _n: _dial_items())
     _dial_items()
@@ -1214,7 +1258,12 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # Clear draw widgets whenever the primary model changes (world coords shift).
     scene.register_model_change_callback(_clear_draw_widgets)
     scene.register_model_change_callback(_rebuild_extra_fields)
-    scene.register_model_change_callback(lambda *_: _dial_items())
+
+    def _on_model_change(*_):
+        _dial_cache.clear()  # a reloaded model may reuse an id
+        _dial_items()
+
+    scene.register_model_change_callback(_on_model_change)
     scene.register_model_change_callback(_rebuild_color_mode_lists)
 
     # ------------------------------------------------------------------

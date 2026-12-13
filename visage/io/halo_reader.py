@@ -202,6 +202,14 @@ def _resolve_tree_files(
     ):
         return [exact]
 
+    # A single HDF5 file without its number ("trees.hdf5"), which SAGE
+    # falls back to when the run has one tree file (Gadget4 trees).
+    if first_file == last_file:
+        for suffix in (".hdf5", ".h5"):
+            single = tree_dir / f"{tree_name}{suffix}"
+            if single.is_file() and h5py.is_hdf5(single):
+                return [single]
+
     # Nothing configured is readable — look for a converted binary set.
     if tree_dir.is_dir():
         sets = _discover_tree_sets(tree_dir)

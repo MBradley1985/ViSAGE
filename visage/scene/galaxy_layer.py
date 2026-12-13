@@ -877,30 +877,9 @@ class GalaxyLayer:
 
     @staticmethod
     def _subset(snap: GalaxySnapshot, mask: np.ndarray) -> GalaxySnapshot:
-        """Field-agnostic slice of a GalaxySnapshot by a boolean mask."""
-        from dataclasses import fields as _dc_fields
-
-        from visage.io.galaxy_reader import GalaxySnapshot as _GS
-
-        n = snap.count
-        kwargs = {}
-        for fld in _dc_fields(snap):
-            v = getattr(snap, fld.name)
-            if isinstance(v, np.ndarray) and len(v) == n:
-                v = v[mask]
-            elif isinstance(v, dict):
-                # e.g. sed_mags: dict[str, np.ndarray] — slice every array
-                # inside it too, so it stays aligned with the sliced snapshot.
-                v = {
-                    k: (
-                        arr[mask]
-                        if isinstance(arr, np.ndarray) and len(arr) == n
-                        else arr
-                    )
-                    for k, arr in v.items()
-                }
-            kwargs[fld.name] = v
-        return _GS(**kwargs)
+        """Field-agnostic slice of a GalaxySnapshot by a boolean mask (a
+        lean snapshot's subset reads only the columns it is asked for)."""
+        return snap.subset(mask)
 
     def _render_by_type(self, snap: GalaxySnapshot, radii: np.ndarray) -> None:
         mass_colors = normalize_log(

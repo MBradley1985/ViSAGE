@@ -112,3 +112,45 @@ def test_resolve_tree_files_prefers_bare_then_hdf5(tmp_path):
     (tmp_path / "trees_063.1").write_bytes(b"")
     found = _resolve_tree_files(tmp_path, "trees_063", 0, 2)
     assert [p.name for p in found] == ["trees_063.0.hdf5", "trees_063.1"]
+
+
+def _gadget4_trees(path):
+    """Two Gadget4 trees in one flat TreeHalos group: tree 0 is a central
+    with a satellite at snap 10 and the central's progenitor at snap 9;
+    tree 1 is a lone central at snap 10.  Satellites carry no M200c."""
+    with h5py.File(path, "w") as f:
+        t = f.create_group("TreeHalos")
+        t["SnapNum"] = np.array([10, 10, 9, 10], np.int32)
+        t["TreeIndex"] = np.array([0, 1, 2, 0], np.int32)
+        t["TreeFirstHaloInFOFgroup"] = np.array([0, 0, 2, 0], np.int32)
+        t["Group_M_Crit200"] = np.array([100.0, 0.0, 50.0, 10.0], np.float32)
+        t["SubhaloPos"] = np.array(
+            [[1, 2, 3], [1.1, 2, 3], [4, 5, 6], [7, 8, 9]], np.float32
+        )
+        t["SubhaloVmax"] = np.array([300, 80, 250, 150], np.float32)
+    return path
+
+
+def test_reads_gadget4_trees(tmp_path):
+    """A single trees.hdf5 (no file number) in Gadget4's flat layout: FOF
+    centrals only, mass from Group_M_Crit200, positions in Mpc/h."""
+    _gadget4_trees(tmp_path / "trees.hdf5")
+    snap = _load(tmp_path / "trees.hdf5", tree_name="trees", snap_num=10)
+    assert snap.count == 2
+    order = np.argsort(snap.masses)
+    np.testing.assert_allclose(
+        snap.masses[order], np.array([10.0, 100.0]) * 1.0e10 / 0.678, rtol=1e-6
+    )
+    np.testing.assert_allclose(snap.positions[order], [[7, 8, 9], [1, 2, 3]])
+    np.testing.assert_allclose(snap.vmax[order], [150, 300])
+    assert (
+        _load(tmp_path / "trees.hdf5", tree_name="trees", snap_num=9).count
+        == 1
+    )
+
+
+def test_numbered_file_is_preferred_to_the_bare_one(tmp_path):
+    _gadget4_trees(tmp_path / "trees.0.hdf5")
+    _gadget4_trees(tmp_path / "trees.hdf5")
+    found = _resolve_tree_files(tmp_path, "trees", 0, 0, "gadget4_hdf5")
+    assert [p.name for p in found] == ["trees.0.hdf5"]

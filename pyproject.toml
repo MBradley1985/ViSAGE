@@ -37,6 +37,8 @@ dependencies = [
     "scipy>=1.11",
     # Fast JPEG encoding of the frames streamed to the browser.
     "pillow>=9.0",
+    # Reads the memory ViSAGE and its child processes use (the memory cap).
+    "psutil>=5.9",
     # SAGE plotting/analysis stack — so the Console's interpreter can run the
     # SAGE26 plotting scripts and SAGEswarm without extra installs.
     "matplotlib>=3.7",

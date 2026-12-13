@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
+from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -202,6 +204,75 @@ def open_snapshot(first: str | Path, snap_num: int):
             yield groups[0]
         else:
             yield MergedGroup(groups)
+
+
+# Rank files kept open for reading columns on demand (lean snapshots read
+# many columns, one at a time; reopening the files and re-indexing the
+# snapshot's datasets for each costs ~20 ms).  Keyed by path, modification
+# time and size, so a run written again is reopened.
+_OPEN_FILES: dict[tuple, h5py.File] = {}
+_GROUPS: OrderedDict[tuple, object] = OrderedDict()
+_GROUPS_KEEP = 16
+_CHUNK_CACHE_BYTES = 64 * 1024
+_open_lock = threading.Lock()
+
+
+def _file_key(path: Path) -> tuple:
+    st = path.stat()
+    return (str(path), st.st_mtime_ns, st.st_size)
+
+
+def snapshot_group(first: str | Path, snap_num: int):
+    """Snapshot ``snap_num`` of the run as one group, like open_snapshot,
+    but from files kept open between calls (None if no rank file has it).
+    For reading; don't close what it returns."""
+    files = galaxy_files(first)
+    keys = tuple(_file_key(Path(p)) for p in files)
+    gkey = (keys, snap_num)
+    with _open_lock:
+        hit = _GROUPS.get(gkey)
+        if hit is not None:
+            _GROUPS.move_to_end(gkey)
+            return hit
+        handles = []
+        for k in keys:
+            h = _OPEN_FILES.get(k)
+            if h is None or not h.id.valid:
+                for old in [o for o in _OPEN_FILES if o[0] == k[0]]:
+                    try:
+                        _OPEN_FILES.pop(old).close()
+                    except Exception:
+                        pass
+                # A small chunk cache: every dataset these files open keeps
+                # its own, and many stay open (the default 1 MB each could
+                # add up to gigabytes against the memory cap).
+                h = _OPEN_FILES[k] = h5py.File(
+                    k[0], "r", rdcc_nbytes=_CHUNK_CACHE_BYTES
+                )
+            handles.append(h)
+        name = f"Snap_{snap_num}"
+        groups = [h[name] for h in handles if name in h]
+        grp = (
+            None
+            if not groups
+            else groups[0] if len(groups) == 1 else MergedGroup(groups)
+        )
+        _GROUPS[gkey] = grp
+        while len(_GROUPS) > _GROUPS_KEEP:
+            _GROUPS.popitem(last=False)
+        return grp
+
+
+def close_open_files() -> None:
+    """Close every rank file snapshot_group kept open."""
+    with _open_lock:
+        _GROUPS.clear()
+        for h in _OPEN_FILES.values():
+            try:
+                h.close()
+            except Exception:
+                pass
+        _OPEN_FILES.clear()
 
 
 def probe_snapshot(first: str | Path, preferred: int) -> int | None:

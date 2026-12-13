@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import time
+import weakref
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -14,8 +15,13 @@ import numpy as np
 from scipy.spatial import KDTree
 
 from visage import system
+from visage.utils import budget
 from visage.config import SimConfig
-from visage.io.galaxy_reader import GalaxySnapshot, load_galaxy_snapshot
+from visage.io.galaxy_reader import (
+    GalaxySnapshot,
+    LazyExtra,
+    load_galaxy_snapshot,
+)
 from visage.utils.sizing import galaxy_world_radii_rvir, glow_crowding
 from visage.io.halo_reader import HaloSnapshot, load_halo_snapshot
 from visage.io.snapshot_table import SnapshotTable
@@ -50,40 +56,52 @@ def _wait_until_quiet() -> None:
 
 
 def _array_bytes(value) -> int:
-    """Bytes held by an ndarray, or by a dict of them."""
+    """Bytes held by an ndarray, by a dict of them, or by a lean
+    snapshot's extra fields (only those read so far)."""
     if isinstance(value, np.ndarray):
         return int(value.nbytes)
     if isinstance(value, dict):
         return sum(_array_bytes(v) for v in value.values())
+    if isinstance(value, LazyExtra):
+        return value.nbytes
     return 0
 
 
 def snapshot_bytes(entry: tuple) -> int:
-    """Rough resident size of one cached (haloes, galaxies) pair."""
+    """Resident size of one cached (haloes, galaxies) pair: what each
+    holds now (a lean snapshot's unread columns cost nothing, and reading
+    them is counted as it happens, via _SnapshotCache.grow)."""
     total = 0
     for snap in entry:
+        held = vars(snap)
         for fld in dataclass_fields(snap):
-            total += _array_bytes(getattr(snap, fld.name))
+            total += _array_bytes(held.get(fld.name))
     return total
 
 
 def default_cache_bytes() -> int:
-    """How much memory snapshot caching may use by default.
-
-    Half of physical RAM, floored at 2 GiB — a full run of a large box is
-    tens of gigabytes, and pinning all of it is what makes ViSAGE run a
-    machine out of memory.  `VISAGE_CACHE_GB` overrides it.
-    """
+    """How much memory snapshot caching may use: the memory budget's share
+    for snapshots (visage.utils.budget), for every cache together.
+    `VISAGE_CACHE_GB` may set it lower, never above the budget."""
+    limit = budget.cache_bytes()
     env = os.environ.get("VISAGE_CACHE_GB")
     if env:
         try:
-            return max(int(float(env) * 1024**3), 256 * 1024**2)
+            return min(
+                max(int(float(env) * 1024**3), budget.MIN_CACHE_BYTES), limit
+            )
         except ValueError:
             pass
-    # Physical RAM on every OS (Windows has no os.sysconf), capped by an
-    # HPC job's or container's memory allocation.
-    total = system.total_memory_bytes() or 8 * 1024**3
-    return max(int(total * 0.5), 2 * 1024**3)
+    return limit
+
+
+# Every live snapshot cache: together they stay within the budget's share.
+_CACHES: weakref.WeakSet[_SnapshotCache] = weakref.WeakSet()
+
+
+def held_bytes() -> int:
+    """What every snapshot cache holds now."""
+    return sum(c.nbytes for c in list(_CACHES))
 
 
 class _SnapshotCache:
@@ -111,6 +129,7 @@ class _SnapshotCache:
         self._lock = Lock()
         self._key_locks: dict[int, Lock] = {}
         self.evictions = 0
+        _CACHES.add(self)
 
     @property
     def nbytes(self) -> int:
@@ -152,9 +171,27 @@ class _SnapshotCache:
                     self._on_evict(snap)
             return value
 
+    def grow(self, snap_num: int, nbytes: int) -> None:
+        """A held snapshot read `nbytes` more (a column on first use):
+        count it, and make room by dropping the oldest other snapshots."""
+        with self._lock:
+            if snap_num not in self._items:
+                return
+            self._sizes[snap_num] += nbytes
+            self._bytes += nbytes
+            evicted = self._evict_locked(keep=snap_num) if nbytes > 0 else []
+        for snap in evicted:
+            if self._on_evict is not None:
+                self._on_evict(snap)
+
+    def _over(self) -> bool:
+        return (
+            self._bytes > self._budget or held_bytes() > budget.cache_bytes()
+        )
+
     def _evict_locked(self, keep: int) -> list[int]:
         evicted: list[int] = []
-        while self._bytes > self._budget and len(self._items) > 1:
+        while self._over() and len(self._items) > 1:
             victim = next(iter(self._items))
             if victim == keep:
                 # Never drop what was just asked for — take the next oldest.
@@ -191,8 +228,8 @@ class SnapshotLoader:
     cache_size:      max snapshots kept in memory
     min_halo_mass:   Msun halo mass floor
     min_stellar_mass: Msun stellar mass floor
-    cache_bytes:     memory budget for cached snapshots (None = half of
-                     physical RAM, or $VISAGE_CACHE_GB)
+    cache_bytes:     memory budget for cached snapshots (None = the
+                     memory budget's share for snapshots; never above it)
     max_halos:       optional downsample ceiling (None = every halo)
     max_galaxies:    optional downsample ceiling (None = every galaxy)
     """
@@ -242,7 +279,7 @@ class SnapshotLoader:
         # box fills it and then rolls, instead of holding every snapshot
         # of the run resident until the machine runs out of RAM.
         self._cache_bytes = (
-            int(cache_bytes)
+            min(int(cache_bytes), budget.cache_bytes())
             if cache_bytes is not None
             else default_cache_bytes()
         )
@@ -273,8 +310,9 @@ class SnapshotLoader:
         )
 
     def load_galaxies(self, snap_num: int) -> GalaxySnapshot:
-        """Read one snapshot's galaxies from the SAGE output (no caching)."""
-        return load_galaxy_snapshot(
+        """Read one snapshot's galaxies from the SAGE output (no caching).
+        Columns it reads later are counted against the cache's budget."""
+        galaxies = load_galaxy_snapshot(
             hdf5_path=self._cfg.hdf5_path,
             snap_num=snap_num,
             min_stellar_mass=self._min_stellar_mass,
@@ -286,6 +324,10 @@ class SnapshotLoader:
             min_particles=self._min_particles,
             particle_mass=self._cfg.part_mass,
         )
+        galaxies.set_on_load(
+            lambda nbytes, s=snap_num: self._cached_load.grow(s, nbytes)
+        )
+        return galaxies
 
     def derive(
         self, snap_num: int, halos: HaloSnapshot, galaxies: GalaxySnapshot
