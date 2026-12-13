@@ -177,3 +177,73 @@ def rows(parts: list, offsets, srt: np.ndarray) -> list | None:
                 )
             )
     return [(lo, hi, f.result()) for lo, hi, f in jobs]
+
+
+def _read_file(path: str, group: str, names: tuple, rows) -> dict:
+    """Worker: several columns of one rank file's group, whole or at
+    `rows` (sorted, local), in one visit to the file."""
+    from visage.io.galaxy_reader import read_rows
+
+    out = {}
+    for name in names:
+        ds = _dataset(path, f"{group}/{name}")
+        out[name] = np.asarray(ds) if rows is None else read_rows(ds, rows)
+    return out
+
+
+def _file_jobs(merged, names, srt):
+    """Submit one job per rank file: every column it needs from that file
+    (as SAGE's MPI ranks each work through their own files)."""
+    pool = _pool()
+    groups = merged._groups
+    if pool is None or groups is None or len(groups) < MIN_PARTS:
+        return None
+    offsets = merged.offsets
+    jobs = []
+    for k, g in enumerate(groups):
+        if srt is None:
+            rows, lo, hi = None, 0, 0
+        else:
+            lo = int(np.searchsorted(srt, offsets[k]))
+            hi = int(np.searchsorted(srt, offsets[k + 1]))
+            if hi == lo:
+                continue
+            rows = srt[lo:hi] - int(offsets[k])
+        jobs.append(
+            (
+                k,
+                lo,
+                hi,
+                pool.submit(
+                    _read_file, g.file.filename, g.name, tuple(names), rows
+                ),
+            )
+        )
+    return jobs
+
+
+def whole_columns(merged, names) -> dict | None:
+    """Whole columns of a MergedGroup, read file by file in parallel and
+    joined in rank order; None when off (read column by column)."""
+    jobs = _file_jobs(merged, names, None)
+    if jobs is None:
+        return None
+    got = [f.result() for _, _, _, f in jobs]
+    return {n: np.concatenate([g[n] for g in got]) for n in names}
+
+
+def column_rows(merged, names, srt) -> dict | None:
+    """For sorted global rows `srt`: each column's values there, read file
+    by file in parallel; None when off."""
+    jobs = _file_jobs(merged, names, np.asarray(srt, dtype=np.int64))
+    if jobs is None:
+        return None
+    out = {}
+    for _k, lo, hi, f in jobs:
+        got = f.result()
+        for n in names:
+            v = got[n]
+            if n not in out:
+                out[n] = np.empty((len(srt), *v.shape[1:]), dtype=v.dtype)
+            out[n][lo:hi] = v
+    return out

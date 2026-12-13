@@ -58,3 +58,24 @@ def test_few_rank_files_read_in_turn(tmp_path, monkeypatch):
     first = _run(tmp_path, ranks=2)  # fewer than MIN_PARTS
     with open_snapshot(first, 63) as grp:
         assert rank_reads.whole(grp["Mvir"]._parts) is None
+
+
+def test_several_columns_file_by_file(tmp_path, monkeypatch):
+    """Columns read together, a rank file per worker, equal those read
+    one at a time: whole, and at rows in any order."""
+    first = _run(tmp_path, ranks=6)
+    rows = np.random.default_rng(6).permutation(900)[:400]
+    names = ["Mvir", "Posx", "SFHMassDisk"]
+    got = {}
+    for n in ("0", "3"):
+        monkeypatch.setenv("VISAGE_RANK_READERS", n)
+        with open_snapshot(first, 63) as grp:
+            sel = rows[rows < len(grp["Mvir"])]
+            got[n] = (grp.read(names), grp.read(names, sel), sel)
+    rank_reads.stop()
+    w0, r0, sel = got["0"]
+    w3, r3, _ = got["3"]
+    for name in names:
+        np.testing.assert_array_equal(w0[name], w3[name])
+        np.testing.assert_array_equal(r0[name], r3[name])
+        np.testing.assert_array_equal(r3[name], w0[name][sel])

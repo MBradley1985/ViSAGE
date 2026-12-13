@@ -683,6 +683,16 @@ def read_rows(ds, rows: np.ndarray) -> np.ndarray:
     return out
 
 
+def _read_columns(grp, names, rows=None) -> dict:
+    """Columns of a snapshot group, whole or at `rows`: rank files read
+    together (MergedGroup.read), or one at a time from a single file."""
+    if hasattr(grp, "read"):
+        return grp.read(names, rows)
+    if rows is None:
+        return {n: np.asarray(grp[n]) for n in names}
+    return {n: read_rows(grp[n], rows) for n in names}
+
+
 class _ColumnSource:
     """Where a lean snapshot's other columns come from, and how each is
     converted."""
@@ -983,22 +993,28 @@ def load_galaxy_snapshot(
         # The columns the selection needs, whole: what decides which
         # galaxies are kept.
         try:
-            mvir_raw = np.asarray(grp["Mvir"])
-            gal_type = np.asarray(grp["Type"]).astype(np.int32)
-            for name in ("Posx", "Posy", "Posz"):
+            for name in ("Mvir", "Type", "Posx", "Posy", "Posz"):
                 grp[name]
         except KeyError as e:
             raise KeyError(
                 f"Missing field {e} in {hdf5_path}:{group_key}"
             ) from e
+        # Read together: one visit to each rank file for all of them.
+        whole = ["Mvir", "Type"] + (
+            ["StellarMass"] if "StellarMass" in grp else []
+        )
+        cols = _read_columns(grp, whole)
+        mvir_raw = cols["Mvir"]
+        gal_type = cols["Type"].astype(np.int32)
         n_all = len(mvir_raw)
         # A model without galaxy physics (MIMIC's halos-only, HOD) writes
         # no masses or rates; Model.fields_available says which it has.
         stellar_mass = (
-            np.asarray(grp["StellarMass"]).astype(np.float32) * f
-            if "StellarMass" in grp
+            cols["StellarMass"].astype(np.float32) * f
+            if "StellarMass" in cols
             else np.zeros(n_all, dtype=np.float32)
         )
+        del cols
         sfr_split = "SfrDisk" in grp or "StarFormationRate" not in grp
         sfh_disk_name, sfh_bulge_name = find_sfh_datasets(grp)
         has_sfh = sfh_disk_name is not None and sfh_bulge_name is not None
@@ -1040,13 +1056,30 @@ def load_galaxy_snapshot(
 
         if VERBOSE:
             print(f"  Galaxies: {len(indices):,} loaded")
+        # The kept galaxies' other columns, read together.
+        picked = _read_columns(
+            grp,
+            [
+                n
+                for n in (
+                    "Posx",
+                    "Posy",
+                    "Posz",
+                    "Rvir",
+                    "GalaxyIndex",
+                    "CentralGalaxyIndex",
+                )
+                if n in grp
+            ],
+            indices,
+        )
         positions = np.column_stack(
-            [read_rows(grp[n], indices) for n in ("Posx", "Posy", "Posz")]
+            [picked[n] for n in ("Posx", "Posy", "Posz")]
         ).astype(np.float32)
 
         def _rows(name, dtype):
-            if name in grp:
-                return read_rows(grp[name], indices).astype(dtype)
+            if name in picked:
+                return picked[name].astype(dtype)
             return np.zeros(len(indices), dtype=dtype)
 
         rvir = _rows("Rvir", np.float32)  # Mpc/h, no unit conversion

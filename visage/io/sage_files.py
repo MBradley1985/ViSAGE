@@ -192,6 +192,8 @@ class MergedGroup:
         # galaxy).  A column whose first rank differs from that (not one
         # row per galaxy) is opened in every rank now, as before.
         self._cols: dict[str, MergedDataset] = {}
+        self._groups = groups
+        self.offsets = None
         first = {
             name: ds
             for name, ds in groups[0].items()
@@ -204,6 +206,8 @@ class MergedGroup:
         for g in groups:
             d = g.get(ref)
             rows.append(d.shape[0] if isinstance(d, h5py.Dataset) else -1)
+        if min(rows) >= 0:
+            self.offsets = np.cumsum([0] + rows)
         for name, ds in first.items():
             if ds.shape[0] == rows[0] and min(rows) >= 0:
                 self._cols[name] = MergedDataset(
@@ -218,6 +222,44 @@ class MergedGroup:
                 for p in parts
             ):
                 self._cols[name] = MergedDataset(parts)
+
+    def read(self, names, rows=None) -> dict:
+        """Several one-row-per-galaxy columns at once, whole or at `rows`
+        (any order): read rank file by rank file in parallel when there
+        are many (one visit to each file for all of them), else column by
+        column.  The same values either way."""
+        from visage.io import rank_reads
+        from visage.io.galaxy_reader import read_rows
+
+        names = list(names)
+        if self.offsets is not None and all(
+            self._cols[n]._offsets.shape == self.offsets.shape
+            and (self._cols[n]._offsets == self.offsets).all()
+            for n in names
+        ):
+            if rows is None:
+                got = rank_reads.whole_columns(self, names)
+            else:
+                rows = np.asarray(rows, dtype=np.int64)
+                order = np.argsort(rows, kind="stable")
+                got = rank_reads.column_rows(self, names, rows[order])
+                if got is not None:
+                    for n, v in got.items():
+                        back = np.empty_like(v)
+                        back[order] = v
+                        got[n] = back
+            if got is not None:
+                for n, v in got.items():
+                    ds = self._cols[n]
+                    if v.dtype != ds.dtype or v.shape[1:] != ds.shape[1:]:
+                        raise ValueError(
+                            f"a rank file has a different {n!r} from the "
+                            "first (a run written by another SAGE?)"
+                        )
+                return got
+        if rows is None:
+            return {n: np.asarray(self._cols[n]) for n in names}
+        return {n: read_rows(self._cols[n], rows) for n in names}
 
     def __contains__(self, name) -> bool:
         return name in self._cols
