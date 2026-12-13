@@ -1806,10 +1806,28 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     stem if len(snaps) == 1 else f"{stem}_snap{snap_num:03d}"
                 )
                 out_path = out_dir / f"{name}{exts.get(fmt, '.csv')}"
-                last = await asyncio.get_event_loop().run_in_executor(
+                loop = asyncio.get_event_loop()
+                head = (
+                    f"Snapshot {snap_num} ({k + 1}/{len(snaps)}): "
+                    if len(snaps) > 1
+                    else ""
+                )
+
+                def _progress(done, n, head=head, loop=loop):
+                    # (from the export's thread: hand it to the server's)
+                    def show():
+                        state.export_status = (
+                            f"{head}Exporting {done:,} of {n:,} galaxies…"
+                        )
+                        state.flush()
+
+                    loop.call_soon_threadsafe(show)
+
+                last = await loop.run_in_executor(
                     None,
                     functools.partial(
                         write_catalogue,
+                        progress=_progress,
                         hdf5_path=hdf5_path,
                         snap_num=snap_num,
                         snap_label=snap_lbl,
