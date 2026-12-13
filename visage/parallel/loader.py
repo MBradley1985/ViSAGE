@@ -7,7 +7,7 @@ from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import fields as dataclass_fields
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from collections.abc import Callable
 from typing import Optional
 
@@ -97,6 +97,7 @@ def default_cache_bytes() -> int:
 
 # Every live snapshot cache: together they stay within the budget's share.
 _CACHES: weakref.WeakSet[_SnapshotCache] = weakref.WeakSet()
+_LOADERS: weakref.WeakSet = weakref.WeakSet()
 
 
 def held_bytes() -> int:
@@ -106,7 +107,12 @@ def held_bytes() -> int:
 
 def trim_caches() -> None:
     """Drop snapshots until every cache is within the budget again (each
-    keeps the one it served last)."""
+    keeps the one it served last).  While HD is open the loaders' reader
+    processes stop too, so HD gets their memory (they start again at the
+    next background load after it closes)."""
+    if budget.hd_open():
+        for loader in list(_LOADERS):
+            loader._stop_pool()
     for cache in list(_CACHES):
         cache.trim()
 
@@ -149,7 +155,7 @@ class _SnapshotCache:
         with self._lock:
             return self._items.get(snap_num)
 
-    def get(self, snap_num: int) -> tuple:
+    def get(self, snap_num: int, load: Callable | None = None) -> tuple:
         with self._lock:
             hit = self._items.get(snap_num)
             if hit is not None:
@@ -165,7 +171,7 @@ class _SnapshotCache:
                 if hit is not None:
                     self._items.move_to_end(snap_num)
                     return hit
-            value = self._load(snap_num)
+            value = (load or self._load)(snap_num)
             size = snapshot_bytes(value)
             with self._lock:
                 self._items[snap_num] = value
@@ -231,6 +237,62 @@ class _SnapshotCache:
             self._bytes = 0
 
 
+# ── Background reads in processes ─────────────────────────────────────
+#
+# h5py holds one lock for every HDF5 call in a process, so background
+# threads read one at a time however many cores there are.  Background
+# loads (preload, prefetch) therefore run in a few worker processes, each
+# returning a finished snapshot (with its crowding, KD-tree and the columns
+# the view is using); the snapshot on screen is still read in-process.
+
+# A worker's own cost (the interpreter and its imports, measured ~80 MB).
+READER_BASE_BYTES = 128 * 1024**2
+# Most readers, and the share of the snapshot cache they may take.
+MAX_READERS = 8
+READER_SHARE = 1 / 3
+
+_reader_loaders: dict = {}
+
+
+def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
+    """Worker process: one snapshot, as SnapshotLoader._load reads it."""
+    from visage.io import galaxy_reader as gr, halo_reader as hr
+
+    gr.VERBOSE = hr.VERBOSE = False
+    key = repr(spec)
+    loader = _reader_loaders.get(key)
+    if loader is None:
+        cfg, table, kw = spec
+        _reader_loaders.clear()
+        loader = _reader_loaders[key] = SnapshotLoader(
+            cfg, table, n_jobs=1, processes=0, **kw
+        )
+    halos, galaxies = loader._load(snap_num)
+    loader._hot_columns = columns
+    loader._warm(galaxies)
+    return halos, galaxies, loader._tree_cache.pop(snap_num, None)
+
+
+def reader_count(snapshot_bytes_: int) -> int:
+    """Readers for snapshots of about this size: one per core (less one for
+    the view), up to MAX_READERS (no limit on HPC), as many as fit in READER_SHARE of the
+    snapshot cache's share (each holds about two copies of a snapshot in
+    flight, its own and the one being handed over)."""
+    per = READER_BASE_BYTES + 2 * max(0, int(snapshot_bytes_))
+    room = int(READER_SHARE * budget.cache_bytes()) // max(per, 1)
+    # On HPC every core the job was given (it asked for them).
+    most = system.cpu_count() - 1 if budget.hpc_mode() else MAX_READERS
+    return max(0, min(system.cpu_count() - 1, most, room))
+
+
+def _end_pool(pool, owner: int) -> None:
+    """Stop a loader's reader processes and release their memory."""
+    from visage import procs
+
+    procs.stop_pool(pool)
+    budget.set_reader_reserve(owner, 0)
+
+
 class SnapshotLoader:
     """Prefetch and cache haloes + galaxies around the current snapshot.
 
@@ -266,8 +328,27 @@ class SnapshotLoader:
         max_galaxies: int | None = None,
         cache_bytes: int | None = None,
         min_particles: int | None = None,
+        processes: int | None = None,
     ) -> None:
         self._cfg = config
+        # Background reader processes: None = as many as suit the cores and
+        # the memory cap (chosen at the first background load), 0 = none
+        # (background loads on threads, as in a worker itself).
+        self._processes = processes
+        self._pool = None
+        self._pool_lock = Lock()
+        self._spec = (
+            config,
+            snap_table,
+            dict(
+                min_halo_mass=min_halo_mass,
+                min_stellar_mass=min_stellar_mass,
+                max_halos=max_halos,
+                max_galaxies=max_galaxies,
+                min_particles=min_particles,
+                cache_bytes=budget.MIN_CACHE_BYTES,
+            ),
+        )
         self._snap_table = snap_table
         self._n_jobs = (
             n_jobs if n_jobs is not None else system.default_workers()
@@ -287,8 +368,17 @@ class SnapshotLoader:
             )
 
         self._executor = ThreadPoolExecutor(
-            max_workers=max(2, prefetch_radius * 2)
+            max_workers=max(
+                2, prefetch_radius * 2, MAX_READERS, system.cpu_count()
+            )
         )
+        # Background loads at once: on threads as before; with reader
+        # processes, one per reader (set when the pool starts).
+        self._thread_slots = BoundedSemaphore(max(2, prefetch_radius * 2))
+        self._bg_slots = None
+        self._pool_sized = False
+        self._stopper = None
+        _LOADERS.add(self)
         self._futures: dict[int, Future] = {}
         self._lock = Lock()
         self._tree_cache: dict[int, KDTree] = {}
@@ -447,11 +537,86 @@ class SnapshotLoader:
 
     def _background_load(self, snap_num: int):
         _wait_until_quiet()
-        result = self._cached_load(snap_num)
-        if self._hot_columns:
-            _wait_until_quiet()
-            self._warm(result[1])
-        return result
+        pool = self._reader_pool()
+        if pool is None:
+            with self._thread_slots:
+                result = self._cached_load(snap_num)
+                if self._hot_columns:
+                    _wait_until_quiet()
+                    self._warm(result[1])
+            return result
+        with self._bg_slots:
+            return self._cached_load.get(
+                snap_num, load=lambda s: self._load_in_reader(pool, s)
+            )
+
+    def _load_in_reader(self, pool, snap_num: int) -> tuple:
+        """Read a snapshot in a reader process (in-process if it fails)."""
+        try:
+            halos, galaxies, tree = pool.submit(
+                _read_in_worker, self._spec, snap_num, self._hot_columns
+            ).result()
+        except Exception:
+            return self._load(snap_num)
+        if tree is not None:
+            self._tree_cache[snap_num] = tree
+        galaxies.set_on_load(
+            lambda nbytes, s=snap_num: self._cached_load.grow(s, nbytes)
+        )
+        return halos, galaxies
+
+    def _reader_pool(self):
+        """The reader processes, started at the first background load
+        (sized from the snapshots read so far); None for none."""
+        if self._processes == 0 or budget.hd_open():
+            return None
+        with self._pool_lock:
+            if self._pool_sized:
+                return self._pool
+            self._pool_sized = True
+            import multiprocessing as mp
+            from concurrent.futures import ProcessPoolExecutor
+
+            from visage import procs
+
+            sizes = self._cached_load._sizes.values()
+            snap = max(sizes, default=0)
+            n = self._processes
+            if n is None and os.environ.get("VISAGE_READERS"):
+                try:
+                    n = max(0, int(os.environ["VISAGE_READERS"]))
+                except ValueError:
+                    n = None
+            n = reader_count(snap) if n is None else n
+            if n < 1:
+                return None
+            self._bg_slots = BoundedSemaphore(n)
+            self._pool = pool = ProcessPoolExecutor(
+                max_workers=n,
+                mp_context=mp.get_context("spawn"),
+                initializer=procs.watch_parent,
+                initargs=(os.getpid(),),
+            )
+            # Released however the loader ends: shutdown, ViSAGE closing,
+            # or the loader simply dropped.
+            owner = id(self)
+            budget.set_reader_reserve(
+                owner, n * (READER_BASE_BYTES + 2 * snap)
+            )
+            self._stopper = weakref.finalize(self, _end_pool, pool, owner)
+            procs.add_cleanup(self._stopper)
+            return self._pool
+
+    def _stop_pool(self) -> None:
+        from visage import procs
+
+        with self._pool_lock:
+            stopper, self._stopper = getattr(self, "_stopper", None), None
+            self._pool = None
+            self._pool_sized = False  # sized afresh if they start again
+        if stopper is not None:
+            stopper()  # once only (a finalizer)
+            procs.remove_cleanup(stopper)
 
     def _prefetch_neighbours(self, current: int) -> None:
         n = self._snap_table.count
@@ -463,3 +628,4 @@ class SnapshotLoader:
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._stop_pool()

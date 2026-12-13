@@ -1,8 +1,10 @@
 """ViSAGE's memory budget: one cap on everything it holds.
 
 ViSAGE, its workers and the runs it starts must stay within one memory cap
-(4 GB unless changed by --memory-gb or VISAGE_MEMORY_GB; 20 GB in HPC
-mode, within the job's allocation), whatever the size of the box.  The fixed cost of the program
+(4 GB unless changed by --memory-gb or VISAGE_MEMORY_GB; in a Slurm job,
+85% of the job's allocation, so what is asked for is used; 20 GB with
+--hpc elsewhere), whatever the size of the box.  The fixed cost of the
+program
 (Python, VTK, the web server) comes off the top; a reserve is kept for
 drawing; the snapshot cache gets the rest.  Galaxy snapshots hold only
 the columns the view needs and read the others when used
@@ -16,8 +18,10 @@ import os
 
 GB = 1024**3
 DEFAULT_GB = 4.0
-# HPC mode (a Slurm job, or --hpc): a bigger budget, never more than this
-# share of the job's memory allocation.
+# HPC mode.  In a Slurm job the cap is this share of the job's memory
+# allocation (the rest is margin for the libraries' own buffers): HPC
+# centres expect what a job asks for to be used.  With --hpc outside Slurm
+# (no allocation to go by) it is HPC_GB, within that share of the RAM.
 HPC_GB = 20.0
 HPC_JOB_SHARE = 0.85
 # Python, VTK, trame and the libraries before any data is loaded: measured
@@ -43,6 +47,10 @@ def hpc_mode() -> bool:
     return bool(os.environ.get("SLURM_JOB_ID") or os.environ.get("VISAGE_HPC"))
 
 
+def in_slurm_job() -> bool:
+    return bool(os.environ.get("SLURM_JOB_ID"))
+
+
 def _job_memory_bytes() -> int | None:
     """The memory this job may use: its Slurm request or its cgroup limit
     (the smaller), or None if neither is known."""
@@ -65,9 +73,9 @@ def _job_memory_bytes() -> int | None:
 
 
 def cap_gb() -> float:
-    """The cap in GB: as set (--memory-gb), else VISAGE_MEMORY_GB, else
-    HPC_GB in HPC mode (within HPC_JOB_SHARE of the job's memory), else
-    DEFAULT_GB."""
+    """The cap in GB: as set (--memory-gb), else VISAGE_MEMORY_GB, else in
+    a Slurm job HPC_JOB_SHARE of its allocation, else with --hpc HPC_GB
+    (within that share of the RAM), else DEFAULT_GB."""
     if _cap_gb[0] is not None:
         return _cap_gb[0]
     env = os.environ.get("VISAGE_MEMORY_GB")
@@ -78,8 +86,11 @@ def cap_gb() -> float:
             pass
     if hpc_mode():
         job = _job_memory_bytes()
-        gb = HPC_GB if job is None else min(HPC_GB, HPC_JOB_SHARE * job / GB)
-        return max(DEFAULT_GB if job is None else 0.5, round(gb, 1))
+        if job is None:
+            return HPC_GB
+        share = HPC_JOB_SHARE * job / GB
+        gb = share if in_slurm_job() else min(HPC_GB, share)
+        return max(0.5, round(gb, 1))
     return DEFAULT_GB
 
 
@@ -101,14 +112,32 @@ def hd_open() -> bool:
     return _hd_open[0]
 
 
+# Memory set aside for the background reader processes (the snapshot
+# loader's pool): what they and the snapshots in flight can take.
+_readers: dict[int, int] = {}  # owner id -> bytes
+
+
+def set_reader_reserve(owner: int, nbytes: int) -> None:
+    """Set aside `nbytes` for `owner`'s readers (0 releases it)."""
+    if nbytes > 0:
+        _readers[owner] = int(nbytes)
+    else:
+        _readers.pop(owner, None)
+
+
+def reader_reserve() -> int:
+    return sum(_readers.values())
+
+
 def cache_bytes() -> int:
     """What every snapshot cache together may hold: the cap less the fixed
-    cost and the drawing reserve (only the snapshot in use while HD is
-    open)."""
+    cost, the drawing reserve and the background readers (only the
+    snapshot in use while HD is open)."""
     if _hd_open[0]:
         return MIN_CACHE_BYTES
     return max(
-        MIN_CACHE_BYTES, cap_bytes() - OVERHEAD_BYTES - DRAW_RESERVE_BYTES
+        MIN_CACHE_BYTES,
+        cap_bytes() - OVERHEAD_BYTES - DRAW_RESERVE_BYTES - reader_reserve(),
     )
 
 
@@ -117,7 +146,13 @@ def hd_mb() -> int:
     drawing reserve and the snapshots held now."""
     from visage.parallel.loader import held_bytes
 
-    free = cap_bytes() - OVERHEAD_BYTES - DRAW_RESERVE_BYTES - held_bytes()
+    free = (
+        cap_bytes()
+        - OVERHEAD_BYTES
+        - DRAW_RESERVE_BYTES
+        - reader_reserve()
+        - held_bytes()
+    )
     return max(0, int(free // 1024**2))
 
 

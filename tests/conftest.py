@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -10,6 +11,10 @@ import numpy as np
 import pytest
 
 from visage.io.halo_reader import HALO_DTYPE
+
+# Background snapshot loads on threads in tests (each loader would start its
+# own reader processes otherwise); the reader-process tests turn them on.
+os.environ.setdefault("VISAGE_READERS", "0")
 
 FIXTURE_DIR = Path(__file__).parent / "data"
 

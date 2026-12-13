@@ -366,7 +366,12 @@ def pool():
 
         from visage import procs
 
-        n = max(2, min(8, (os.cpu_count() or 4) - 1))
+        from visage import system
+        from visage.utils import budget
+
+        # Every core but the view's, up to 8 (on HPC, all the job's).
+        cores = system.cpu_count()
+        n = max(2, cores - 1 if budget.hpc_mode() else min(8, cores - 1))
         # Workers end with ViSAGE: stopped when it closes, and exiting
         # themselves if it's killed outright.
         _POOL["pool"] = ProcessPoolExecutor(

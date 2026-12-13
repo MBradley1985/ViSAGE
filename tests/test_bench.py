@@ -4,20 +4,42 @@ it times being the ones the viewer runs."""
 from __future__ import annotations
 
 
-def test_reads_times_every_snapshot(mini_par_path):
-    from visage.bench import _reads
+def test_reads_times_sampled_snapshots(mini_par_path):
+    """A few snapshots spread through the run are timed (a big box takes
+    minutes, not hours); the totals are interpolated between them."""
+    import numpy as np
+
+    from visage.bench import SAMPLED_SNAPSHOTS, _reads, _sampled
 
     out = _reads(str(mini_par_path), n_jobs=1)
     snaps = out["snapshots"]
-    assert len(snaps) >= 1
-    assert snaps[0]["snap"] == max(s["snap"] for s in snaps)  # z = 0 first
+    count = out["snapshot_count"]
+    assert len(snaps) == min(SAMPLED_SNAPSHOTS, count)
+    assert [s["snap"] for s in snaps] == _sampled(count)
+    assert snaps[0]["snap"] == count - 1  # z = 0 first, as the preload
+    assert snaps[-1]["snap"] == 0
     for s in snaps:
         for key in ("galaxies_s", "halos_s", "derive_s"):
             assert s[key] >= 0.0
     assert out["galaxies_z0"] == snaps[0]["galaxies"]
-    assert out["galaxies_all"] == sum(s["galaxies"] for s in snaps)
+    order = sorted(snaps, key=lambda s: s["snap"])
+    want = np.interp(
+        np.arange(count),
+        [s["snap"] for s in order],
+        [s["galaxies"] for s in order],
+    ).sum()
+    assert out["galaxies_all"] == int(round(want))
     assert out["compression"] == "none"
     assert out["galaxy_bytes"] > 0 and out["peak_rss_gb"] > 0
+
+
+def test_sampled_snapshots_cover_the_run():
+    from visage.bench import _sampled
+
+    assert _sampled(5) == [4, 3, 2, 1, 0]
+    picks = _sampled(100)
+    assert len(picks) == 8 and picks[0] == 99 and picks[-1] == 0
+    assert picks == sorted(set(picks), reverse=True)
 
 
 def test_loader_steps_make_what_get_returns(mini_par_path):

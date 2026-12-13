@@ -30,6 +30,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import numpy as np
+
 PARTS = ("reads", "render", "app")
 QUALITY = 95  # the live view's JPEG quality
 WINDOW = (1600, 900)
@@ -141,6 +143,19 @@ def _files(cfg) -> dict:
     )
 
 
+# Snapshots the reads part times, spread through the run: enough for the
+# trends, few enough that a big box takes minutes, not hours.
+SAMPLED_SNAPSHOTS = 8
+
+
+def _sampled(count: int) -> list[int]:
+    """SAMPLED_SNAPSHOTS snapshots spread evenly, the last first."""
+    if count <= SAMPLED_SNAPSHOTS:
+        return list(range(count - 1, -1, -1))
+    picks = np.linspace(count - 1, 0, SAMPLED_SNAPSHOTS).round().astype(int)
+    return sorted({int(p) for p in picks}, reverse=True)
+
+
 def _reads(par: str, n_jobs: int | None) -> dict:
     from visage.io import galaxy_reader, halo_reader
     from visage.parallel.loader import snapshot_bytes
@@ -157,7 +172,7 @@ def _reads(par: str, n_jobs: int | None) -> dict:
     snaps = []
     last = table.count - 1
     z0 = None
-    for snap in range(last, -1, -1):  # the preload's first snapshot first
+    for snap in _sampled(table.count):  # the preload's first snapshot first
         t0 = time.perf_counter()
         gals = loader.load_galaxies(snap)
         t1 = time.perf_counter()
@@ -188,13 +203,24 @@ def _reads(par: str, n_jobs: int | None) -> dict:
             z0 = gals
         del gals, halos
     out["snapshots"] = snaps
+    # The totals over every snapshot, interpolated between the sampled ones
+    # (both change smoothly from snapshot to snapshot).
+    order = sorted(snaps, key=lambda s: s["snap"])
+    at = [s["snap"] for s in order]
+    every = np.arange(table.count)
+    out["sampled_snapshots"] = len(snaps)
+    out["snapshot_count"] = table.count
 
     t = time.perf_counter()
     Environment(z0)
     out["environment_s"] = time.perf_counter() - t
     out["galaxies_z0"] = int(z0.count)
-    out["galaxies_all"] = sum(s["galaxies"] for s in snaps)
-    out["held_bytes_all"] = sum(s["held_bytes"] for s in snaps)
+    out["galaxies_all"] = int(
+        round(np.interp(every, at, [s["galaxies"] for s in order]).sum())
+    )
+    out["held_bytes_all"] = int(
+        round(np.interp(every, at, [s["held_bytes"] for s in order]).sum())
+    )
     out["peak_rss_gb"] = _peak_rss_gb()
     loader.shutdown()
     return out

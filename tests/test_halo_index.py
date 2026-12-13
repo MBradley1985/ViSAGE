@@ -208,7 +208,11 @@ def test_workers_fit_the_memory_cap(monkeypatch):
     from visage import system
     from visage.utils import budget
 
+    from visage.parallel import loader
+
     monkeypatch.setattr(system, "cpu_count", lambda: 64)
+    monkeypatch.setattr(loader, "held_bytes", lambda: 0)  # nothing held
+    monkeypatch.setattr(budget, "reader_reserve", lambda: 0)
     budget.set_cap_gb(4)
     try:
         # 4 GB less the fixed 1 GB leaves room for five 0.6 GB readers.

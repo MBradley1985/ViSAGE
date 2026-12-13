@@ -275,12 +275,17 @@ def test_hpc_mode_budget(monkeypatch):
     monkeypatch.setattr(system, "total_memory_bytes", lambda: 512 * 1024**3)
     assert not budget.hpc_mode() and budget.cap_gb() == 4.0
     monkeypatch.setenv("SLURM_JOB_ID", "123")  # inside a Slurm job
-    assert budget.hpc_mode() and budget.cap_gb() == 20.0
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", str(64 * 1024))  # --mem=64G
+    # What the job asked for is used (less a margin), past the old 20 GB.
+    assert budget.hpc_mode() and budget.cap_gb() == round(0.85 * 64, 1)
     monkeypatch.setenv("SLURM_MEM_PER_NODE", str(8 * 1024))  # --mem=8G
     assert budget.cap_gb() == round(0.85 * 8, 1)
     monkeypatch.setenv("VISAGE_MEMORY_GB", "12")  # asked for: wins
     assert budget.cap_gb() == 12.0
     monkeypatch.delenv("SLURM_JOB_ID")
+    monkeypatch.delenv("SLURM_MEM_PER_NODE")
     monkeypatch.delenv("VISAGE_MEMORY_GB")
-    monkeypatch.setenv("VISAGE_HPC", "1")  # --hpc anywhere
-    assert budget.hpc_mode() and budget.cap_gb() == round(0.85 * 8, 1)
+    monkeypatch.setenv("VISAGE_HPC", "1")  # --hpc outside Slurm: 20 GB
+    assert budget.hpc_mode() and budget.cap_gb() == 20.0
+    monkeypatch.setattr(system, "total_memory_bytes", lambda: 16 * 1024**3)
+    assert budget.cap_gb() == round(0.85 * 16, 1)  # within the RAM
