@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import os
 import sys
 from pathlib import Path
 from collections.abc import Callable
@@ -348,6 +349,26 @@ def compute_photometry(
             raise KeyError(f"{path} has no redshift field")
         if z_obs is None:
             z_obs = z_cos
+        # Each shell's redshift range over the whole file (its galaxies
+        # with stars): the K-correction grid spans it, so a subset of rows
+        # (a chunk of a parallel run) gets exactly the whole run's values.
+        if rows is None:
+            all_snap, all_z, all_m = snapnum, z_obs, stellar_mass_raw
+        else:
+            zname = (
+                "redshift_observed"
+                if "redshift_observed" in f
+                else "redshift_cosmological"
+            )
+            all_snap = np.asarray(f["SnapNum"])
+            all_z = np.asarray(f[zname])
+            all_m = np.asarray(f["StellarMass"])
+        shell_z = {}
+        lit = all_m > 0
+        for s_ in np.unique(all_snap[lit]):
+            zs = all_z[lit & (all_snap == s_)]
+            shell_z[int(s_)] = (float(zs.min()), float(zs.max()))
+        del all_snap, all_z, all_m, lit
         sfr_parts = {}
         for name in ("SfrDisk", "SfrBulge"):
             v = get(name)
@@ -748,8 +769,8 @@ def compute_photometry(
             zi: _bin_spectra(g, age_lo, age_hi, dt_y, width, bc_age)
             for zi, g in grids.items()
         }
-        z_shell = z_obs[idx]
-        kz = np.linspace(z_shell.min(), z_shell.max(), N_KZ)
+        z_lo, z_hi = shell_z[int(snap)]
+        kz = np.linspace(z_lo, z_hi, N_KZ)
         if kz[-1] - kz[0] < 1e-6:
             kz = kz[:1]
         has_last = 0 <= last < n_bins and width > 0
@@ -1081,6 +1102,145 @@ _DUST_FIELDS = {
 }
 
 
+# ── In parallel ──────────────────────────────────────────────────────
+# Each galaxy's magnitudes depend on that galaxy alone, so the cone is split
+# into chunks of rows (one snapshot shell each, big shells split again) and
+# worked by a pool of processes; every worker builds the FSPS grids it needs
+# once and keeps them for its later chunks.  The results are the serial
+# ones, row for row.
+
+# Memory a worker may use: FSPS and its SSP grids (a few hundred MB) and a
+# chunk's spectra; kept generous.
+WORKER_BYTES = int(1.5 * 1024**3)
+CHUNK_MIN, CHUNK_MAX = 2_000, 40_000
+
+
+def photometry_workers() -> int:
+    """Processes for photometry: every core but one (every core the job
+    was given on HPC), as many as fit in the memory cap."""
+    from visage import system
+    from visage.utils import budget
+
+    cores = system.cpu_count()
+    most = cores if budget.hpc_mode() else max(1, cores - 1)
+    fit = max(1, (budget.cap_bytes() - budget.OVERHEAD_BYTES) // WORKER_BYTES)
+    return int(max(1, min(most, fit)))
+
+
+def _chunks(snaps: np.ndarray, workers: int) -> list[np.ndarray]:
+    """Sorted row indices, one snapshot shell per chunk, big shells split
+    so the pool stays busy."""
+    n = len(snaps)
+    size = int(np.clip(n // max(1, 4 * workers), CHUNK_MIN, CHUNK_MAX))
+    out = []
+    for s in np.unique(snaps):
+        rows = np.flatnonzero(snaps == s)
+        out += [rows[k : k + size] for k in range(0, len(rows), size)]
+    # Biggest first, so no long chunk is left running alone at the end.
+    return sorted(out, key=len, reverse=True)
+
+
+def _grid_settings(kw: dict) -> list[tuple]:
+    """The SSP grids compute_photometry will ask for, as _ssp_grid's
+    arguments (a wrong guess only costs a grid built twice)."""
+    model = kw.get("dust_model") or ("calzetti" if kw.get("dust") else "none")
+    # Charlot & Fall applies each galaxy's dust itself: the SSPs stay bare.
+    dust = model == "calzetti"
+    nodes = (
+        METALLICITY_NODES
+        if kw.get("use_metallicity", True)
+        else np.array([0.0])
+    )
+    return [
+        (
+            float(z),
+            bool(dust),
+            float(kw.get("dust2", 0.3)),
+            bool(kw.get("dust_emission", False)),
+            int(kw.get("imf_type", IMF_CHABRIER)),
+            bool(kw.get("lines", False)),
+        )
+        for z in nodes
+    ]
+
+
+def _warm_grid(args: tuple) -> float:
+    """Worker: build (or find on disk) one SSP grid."""
+    return _ssp_grid(*args).logzsol
+
+
+def _chunk_photometry(path: str, rows: np.ndarray, kw: dict) -> tuple:
+    """Worker: one chunk's photometry."""
+    return rows, compute_photometry(path, rows=rows, **kw)
+
+
+def compute_photometry_parallel(
+    path: str | Path,
+    workers: int | None = None,
+    progress_cb: ProgressCB | None = None,
+    **kw,
+) -> dict[str, np.ndarray]:
+    """compute_photometry over the whole cone, in `workers` processes (by
+    default photometry_workers()); the same results, in the file's row
+    order.  One worker, or a small cone, runs serially."""
+    path = Path(path)
+    workers = photometry_workers() if workers is None else max(1, workers)
+    with h5py.File(path, "r", locking=False) as f:
+        snaps = np.asarray(f["SnapNum"]) if "SnapNum" in f else None
+    if snaps is None or workers <= 1 or len(snaps) < 2 * CHUNK_MIN:
+        return compute_photometry(path, progress_cb=progress_cb, **kw)
+
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+
+    from visage import procs
+
+    chunks = _chunks(snaps, workers)
+    n = len(snaps)
+    out: dict[str, np.ndarray] = {}
+    settings = None
+    pool = ProcessPoolExecutor(
+        max_workers=min(workers, len(chunks)),
+        mp_context=mp.get_context("spawn"),
+        initializer=procs.watch_parent,
+        initargs=(os.getpid(),),
+    )
+    stop = lambda: procs.stop_pool(pool)  # noqa: E731
+    procs.add_cleanup(stop)
+    try:
+        # The SSP grids first, one per worker at a time, onto the disk cache
+        # (visage/sed/ssp_grid.py): every chunk then reads them instead of
+        # each worker building all of them.
+        for fut in [pool.submit(_warm_grid, a) for a in _grid_settings(kw)]:
+            fut.result()
+        futures = [
+            pool.submit(_chunk_photometry, str(path), rows, kw)
+            for rows in chunks
+        ]
+        for done, fut in enumerate(as_completed(futures), 1):
+            rows, part = fut.result()
+            for name, values in part.items():
+                if name == "_settings":
+                    settings = values
+                    continue
+                arr = np.asarray(values)
+                if name not in out:
+                    out[name] = np.full(
+                        (n, *arr.shape[1:]),
+                        np.nan if arr.dtype.kind == "f" else 0,
+                        dtype=arr.dtype,
+                    )
+                out[name][rows] = arr
+            if progress_cb is not None:
+                progress_cb(done, len(chunks), int(snaps[rows[0]]), -1)
+    finally:
+        procs.stop_pool(pool)
+        procs.remove_cleanup(stop)
+    if settings is not None:
+        out["_settings"] = settings
+    return out
+
+
 def _keep_spectra(store, wave, rows, spectra, intrinsic, n):
     """Keep the rest-frame spectra of `rows` in `store` (see
     compute_photometry)."""
@@ -1093,6 +1253,21 @@ def _keep_spectra(store, wave, rows, spectra, intrinsic, n):
     arr[rows] = intrinsic
 
 
+def cone_filters(f: h5py.File) -> dict:
+    """create_dataset keywords that store new columns as the cone stores its
+    own: gzip + shuffle when LightSAGE wrote it with --compress (as SAGE26's
+    CompressOutputOn), so a compressed cone doesn't grow back uncompressed."""
+    ref = f.get("ra")
+    if isinstance(ref, h5py.Dataset) and ref.compression == "gzip":
+        return dict(
+            compression="gzip",
+            compression_opts=ref.compression_opts or 4,
+            shuffle=bool(ref.shuffle),
+            chunks=True,
+        )
+    return {}
+
+
 def write_photometry(path: str | Path, results: dict[str, np.ndarray]) -> None:
     """Append/overwrite the computed magnitude datasets in the lightcone file."""
     settings = results.get("_settings", {})
@@ -1102,13 +1277,14 @@ def write_photometry(path: str | Path, results: dict[str, np.ndarray]) -> None:
             del hdr.attrs[k]
         for k, v in settings.items():
             hdr.attrs[k] = v
+        filters = cone_filters(f)
         for name, values in results.items():
             if name.startswith("_"):
                 continue
             if name in f:
                 del f[name]
             # Each output keeps its own dtype (line luminosities are float64).
-            ds = f.create_dataset(name, data=values)
+            ds = f.create_dataset(name, data=values, **filters)
             if name.startswith(
                 ("LineLum_", "LineLumIntr_", "LineLumAGN_", "LineFlux_")
             ):
@@ -1242,6 +1418,14 @@ def main(argv: list[str] | None = None) -> None:
         "(flux_obs_* / fluxerr_obs_*, µJy; see visage/sed/noise.py).",
     )
     p.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Processes to work in (default: every core but one, as many as "
+        "the memory cap allows; on HPC every allocated core).",
+    )
+    p.add_argument(
         "--alist",
         default=None,
         metavar="FILE",
@@ -1286,8 +1470,11 @@ def main(argv: list[str] | None = None) -> None:
         f"  bands: {', '.join(bands)}  frame: {args.frame}  "
         f"metallicity: {_zdesc}  dust: {_ddesc}"
     )
-    results = compute_photometry(
+    workers = args.workers or photometry_workers()
+    print(f"  workers: {workers} process(es)")
+    results = compute_photometry_parallel(
         args.input,
+        workers=workers,
         bands=bands,
         frame=args.frame,
         use_metallicity=args.metallicity,

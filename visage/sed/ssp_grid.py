@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 # Empirically measured on this stack (python-fsps 0.4.7): the FIRST
@@ -13,6 +15,79 @@ import numpy as np
 # SAGE26 is calibrated assuming a Chabrier IMF, as SAGE is (Croton et al.
 # 2016, ApJS 222, 22), so the light must use it too.
 IMF_CHABRIER = 1
+
+
+# ── The disk cache ───────────────────────────────────────────────────
+# A grid is FSPS's whole age grid for one set of settings (~5 MB): built
+# once, then read by every later photometry run and every worker process
+# (the build is FSPS's ~15-20 s per metallicity, ~3 minutes for the ten
+# nodes).  Keyed by every FSPS parameter that shapes it, FSPS's version, its
+# data folder and its stellar libraries; the arrays are kept exactly.
+
+CACHE_VERSION = 1
+
+
+def cache_dir() -> Path:
+    import os
+
+    base = os.environ.get("VISAGE_CACHE") or os.path.join(
+        os.path.expanduser("~"), ".cache", "visage"
+    )
+    return Path(base) / "ssp"
+
+
+def _cache_key(settings: dict, libraries) -> str:
+    import hashlib
+    import json
+    import os
+
+    import fsps
+
+    blob = json.dumps(
+        dict(
+            v=CACHE_VERSION,
+            params=settings,
+            fsps=getattr(fsps, "__version__", "?"),
+            sps_home=os.environ.get("SPS_HOME", ""),
+            libraries=list(libraries),
+        ),
+        sort_keys=True,
+    )
+    return hashlib.sha256(blob.encode()).hexdigest()[:24]
+
+
+def _load(key: str):
+    path = cache_dir() / f"{key}.npz"
+    try:
+        with np.load(path) as d:
+            return d["wave"], d["ages"], d["cum"]
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def _save(key: str, wave, ages, cum) -> None:
+    import os
+
+    folder = cache_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / f".{key}.{os.getpid()}.npz"
+        np.savez(tmp, wave=wave, ages=ages, cum=cum)
+        os.replace(tmp, folder / f"{key}.npz")  # whole, or not at all
+    except OSError:
+        pass  # no cache: the next run builds it again
+
+
+def _save_array(path: Path, arr) -> None:
+    import os
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.npy")
+        np.save(tmp, arr)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 class SSPGrid:
@@ -44,7 +119,7 @@ class SSPGrid:
         # dust_emission: re-emit the absorbed energy in the IR (Draine & Li
         # 2007), energy-balanced per SSP. Only meaningful WITH attenuation,
         # so it's forced off unless dust is on.
-        self._sp = fsps.StellarPopulation(
+        settings = dict(
             zcontinuous=1,
             sfh=0,  # SSP mode: single-age burst, 1 Msun formed
             imf_type=int(imf_type),
@@ -62,6 +137,7 @@ class SSPGrid:
                 kashino_inoue_logu(0.0142 * 10 ** float(logzsol), 1e-10, 1e10)
             ),
         )
+        self._sp = fsps.StellarPopulation(**settings)
         self.nebular = bool(nebular)
         self.logzsol = float(logzsol)
         self.imf_type = int(imf_type)
@@ -70,7 +146,14 @@ class SSPGrid:
             for s in self._sp.libraries
         )
         self._cache: dict[float, np.ndarray] = {}
-        # The whole age grid at once (pays the one-time cost).
+        # The whole age grid (FSPS's one-time ~15-20 s), or the same arrays
+        # from the disk cache when an earlier run built them.
+        key = _cache_key(settings, self.libraries)
+        self._key = key
+        hit = _load(key)
+        if hit is not None:
+            self.wave, self._ages, self._cum = hit
+            return
         wave, spec = self._sp.get_spectrum(tage=0.0)
         self.wave = np.asarray(wave, dtype=np.float64)  # Angstrom
         ages = 10.0 ** np.asarray(self._sp.log_age, dtype=np.float64) / 1e9
@@ -84,6 +167,7 @@ class SSPGrid:
         self._cum = np.vstack(
             [np.zeros((1, spec.shape[1])), np.cumsum(steps, 0)]
         )
+        _save(key, self.wave, self._ages, self._cum)
 
     def _cum_at(self, age: float) -> np.ndarray:
         a = float(np.clip(age, 0.0, self._ages[-1]))
@@ -117,8 +201,16 @@ class SSPGrid:
         key = round(max(float(age_gyr), self._MIN_AGE_GYR), 6)
         cached = self._cache.get(key)
         if cached is None:
-            _, spec = self._sp.get_spectrum(tage=key)
-            cached = np.asarray(spec, dtype=np.float64)
+            # FSPS's own spectrum at this age, kept on disk too: after the
+            # grid came from the cache FSPS hasn't built it, and its first
+            # call rebuilds it (~9 s) in every process.
+            path = cache_dir() / f"{self._key}.age{key:.6f}.npy"
+            try:
+                cached = np.load(path)
+            except (OSError, ValueError):
+                _, spec = self._sp.get_spectrum(tage=key)
+                cached = np.asarray(spec, dtype=np.float64)
+                _save_array(path, cached)
             self._cache[key] = cached
         return cached
 
