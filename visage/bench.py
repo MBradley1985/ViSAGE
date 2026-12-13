@@ -373,6 +373,33 @@ def _render(par: str, n_jobs: int | None) -> dict:
 # ── Part 3: the whole app ────────────────────────────────────────────
 
 
+def _too_big(par: str, n_jobs: int | None) -> dict | None:
+    """What ViSAGE says when the model is too big for the cap (it refuses
+    to open it, saying what it needs), as a result; None if it fits."""
+    from visage.io.par_reader import parse_par
+    from visage.io.snapshot_table import SnapshotTable
+    from visage.parallel.loader import SnapshotLoader, biggest_snapshot_points
+    from visage.utils import budget
+
+    cfg = parse_par(par)
+    loader = SnapshotLoader(
+        cfg, SnapshotTable(cfg.snap_list_path), processes=0, **_cuts()
+    )
+    try:
+        points = biggest_snapshot_points(loader)
+    finally:
+        loader.shutdown()
+    need = budget.need_bytes(points)
+    if need <= budget.cap_bytes():
+        return None
+    return dict(
+        refused=True,
+        need_gb=need / budget.GB,
+        biggest_snapshot_points=points,
+        message=str(budget.TooBig(Path(par).stem, need, points)),
+    )
+
+
 def _app(par: str, n_jobs: int | None) -> dict:
     import asyncio
 
@@ -384,6 +411,10 @@ def _app(par: str, n_jobs: int | None) -> dict:
     galaxy_reader.VERBOSE = False
     halo_reader.VERBOSE = False
     out: dict = {}
+    refused = _too_big(par, n_jobs)
+    if refused:
+        print(f"   not opened: {refused['message']}", flush=True)
+        return refused
     t = time.perf_counter()
     server, scene = create_app(
         par_path=par, n_jobs=n_jobs if n_jobs else -1, **_cuts()
