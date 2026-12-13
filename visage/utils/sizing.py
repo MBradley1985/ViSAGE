@@ -203,6 +203,26 @@ def _slab_task(folder, targets, sources, bands, reach_of, density, threads):
     )
 
 
+def _scratch_folder(need: int) -> str | None:
+    """A new temporary folder with room for `need` bytes (twice over): the
+    job's node-local disk ($JOBFS) when it has the room (a job that asked
+    for none has very little), else the system's temporary folder; None
+    when neither has room."""
+    import shutil
+    import tempfile
+
+    for where in (os.environ.get("JOBFS"), tempfile.gettempdir()):
+        if not where or not os.path.isdir(where):
+            continue
+        try:
+            if shutil.disk_usage(where).free < 2 * need:
+                continue
+            return tempfile.mkdtemp(prefix="visage_crowd_", dir=where)
+        except OSError:
+            continue
+    return None
+
+
 def _crowd_parallel() -> int:
     """How many slabs at once: the cores (all but the view's on a desktop),
     as many as the memory still free under the cap holds."""
@@ -269,8 +289,7 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
 
     from visage.io import rank_reads
 
-    pool = rank_reads.pool() if parallel > 1 else None
-    if pool is None:  # in this process, slab by slab
+    def here():  # in this process, slab by slab
         for s_ in range(k):
             targets, sources = _slab_bounds(coord, cuts, s_, margin)
             out[targets] = _slab_sums(
@@ -286,18 +305,26 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
             )
         return out
 
-    # Slabs in worker processes, reading one memory-mapped copy (on the
-    # job's node-local disk when it has one).
+    pool = rank_reads.pool() if parallel > 1 else None
+    need = pos.nbytes + sig_in.nbytes + band.nbytes
+    folder = _scratch_folder(need) if pool is not None else None
+    if folder is None:
+        return here()
+
+    # Slabs in worker processes, reading one memory-mapped copy.  Any
+    # trouble writing it (a disk filling up): worked through here instead.
     import shutil
-    import tempfile
     from itertools import islice
 
-    scratch = os.environ.get("JOBFS") or None
-    folder = tempfile.mkdtemp(prefix="visage_crowd_", dir=scratch)
     try:
-        np.save(f"{folder}/pos.npy", pos)
-        np.save(f"{folder}/sig.npy", sig_in)
-        np.save(f"{folder}/band.npy", band)
+        try:
+            np.save(f"{folder}/pos.npy", pos)
+            np.save(f"{folder}/sig.npy", sig_in)
+            np.save(f"{folder}/band.npy", band)
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder = None
+            return here()
         at_once = min(parallel, rank_reads.pool_size())
         threads = max(1, parallel // max(1, min(k, at_once)))
 
@@ -323,7 +350,8 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
                 running.append(submit(nxt))
             out[targets] = sums
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
     return out
 
 
