@@ -322,10 +322,17 @@ def biggest_snapshot_points(loader) -> int:
     from visage.io.sage_files import open_snapshot
     from visage.utils.resolution import resolved_stellar_mass
 
+    from visage.io.sage_files import written_snapshots
+
     cfg, table = loader._cfg, loader._snap_table
-    n = table.count
+    # Of the snapshots the run wrote (a run can write only some).
+    pool = written_snapshots(cfg.hdf5_path) or list(range(table.count))
+    k = len(pool)
     best = 0
-    for snap in sorted({n - 1, (3 * n) // 4, n // 2}, reverse=True):
+    for snap in sorted(
+        {pool[k - 1], pool[(3 * k) // 4 if k > 1 else 0], pool[k // 2]},
+        reverse=True,
+    ):
         gals = 0
         with open_snapshot(cfg.hdf5_path, snap) as grp:
             if grp is not None and "Mvir" in grp:

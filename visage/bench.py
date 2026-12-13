@@ -148,12 +148,14 @@ def _files(cfg) -> dict:
 SAMPLED_SNAPSHOTS = 8
 
 
-def _sampled(count: int) -> list[int]:
-    """SAMPLED_SNAPSHOTS snapshots spread evenly, the last first."""
-    if count <= SAMPLED_SNAPSHOTS:
-        return list(range(count - 1, -1, -1))
-    picks = np.linspace(count - 1, 0, SAMPLED_SNAPSHOTS).round().astype(int)
-    return sorted({int(p) for p in picks}, reverse=True)
+def _sampled(count: int, written: list[int] | None = None) -> list[int]:
+    """SAMPLED_SNAPSHOTS snapshots spread evenly, the last first: of those
+    the run wrote (`written`), or of all `count`."""
+    pool = sorted(written) if written else list(range(count))
+    if len(pool) <= SAMPLED_SNAPSHOTS:
+        return pool[::-1]
+    picks = np.linspace(len(pool) - 1, 0, SAMPLED_SNAPSHOTS).round()
+    return sorted({pool[int(p)] for p in picks}, reverse=True)
 
 
 def _reads(par: str, n_jobs: int | None) -> dict:
@@ -172,7 +174,10 @@ def _reads(par: str, n_jobs: int | None) -> dict:
     snaps = []
     last = table.count - 1
     z0 = None
-    for snap in _sampled(table.count):  # the preload's first snapshot first
+    from visage.io.sage_files import written_snapshots
+
+    written = written_snapshots(cfg.hdf5_path)
+    for snap in _sampled(table.count, written):  # the last snapshot first
         t0 = time.perf_counter()
         gals = loader.load_galaxies(snap)
         t1 = time.perf_counter()
@@ -207,9 +212,11 @@ def _reads(par: str, n_jobs: int | None) -> dict:
     # (both change smoothly from snapshot to snapshot).
     order = sorted(snaps, key=lambda s: s["snap"])
     at = [s["snap"] for s in order]
-    every = np.arange(table.count)
+    # Every snapshot the run wrote (only those hold galaxies).
+    every = np.array(written) if written else np.arange(table.count)
     out["sampled_snapshots"] = len(snaps)
     out["snapshot_count"] = table.count
+    out["written_snapshots"] = len(written) if written else table.count
 
     t = time.perf_counter()
     Environment(z0)

@@ -350,6 +350,24 @@ def close_open_files() -> None:
         _OPEN_FILES.clear()
 
 
+def written_snapshots(first: str | Path) -> list[int]:
+    """The snapshots the run wrote (any rank file has them), in order.  A
+    SAGE26 run can write only some (NumOutputs with a list); the rest of the
+    snapshot table has no galaxies."""
+    found: set[int] = set()
+    for name in galaxy_files(first):
+        try:
+            with h5py.File(name, "r") as f:
+                found.update(
+                    int(k[5:])
+                    for k in f.keys()
+                    if k.startswith("Snap_") and k[5:].isdigit()
+                )
+        except OSError:
+            continue
+    return sorted(found)
+
+
 def probe_snapshot(first: str | Path, preferred: int) -> int | None:
     """``preferred`` if the run has that snapshot, else the first one it
     has (for detecting which fields a model offers)."""

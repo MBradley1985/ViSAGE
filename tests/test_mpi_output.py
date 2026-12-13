@@ -151,3 +151,18 @@ def test_stale_rank_files_stop_a_lightcone_build(tmp_path):
     ]
     with pytest.raises(SystemExit, match="model_2.hdf5"):
         main([str(tmp_path)])
+
+
+def test_written_snapshots(tmp_path):
+    """The snapshots any rank file holds, in order (a run may write only
+    some of its snapshot table)."""
+    import h5py
+
+    from visage.io.sage_files import written_snapshots
+
+    for rank, snaps in ((0, (63, 37)), (1, (37, 16))):
+        with h5py.File(tmp_path / f"model_{rank}.hdf5", "w") as f:
+            for s in snaps:
+                f.create_group(f"Snap_{s}")
+            f.create_group("Header")
+    assert written_snapshots(tmp_path / "model_0.hdf5") == [16, 37, 63]

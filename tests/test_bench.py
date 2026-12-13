@@ -11,20 +11,25 @@ def test_reads_times_sampled_snapshots(mini_par_path):
 
     from visage.bench import SAMPLED_SNAPSHOTS, _reads, _sampled
 
+    from visage.io.par_reader import parse_par
+    from visage.io.sage_files import written_snapshots
+
     out = _reads(str(mini_par_path), n_jobs=1)
     snaps = out["snapshots"]
     count = out["snapshot_count"]
-    assert len(snaps) == min(SAMPLED_SNAPSHOTS, count)
-    assert [s["snap"] for s in snaps] == _sampled(count)
-    assert snaps[0]["snap"] == count - 1  # z = 0 first, as the preload
-    assert snaps[-1]["snap"] == 0
+    written = written_snapshots(parse_par(mini_par_path).hdf5_path)
+    assert out["written_snapshots"] == len(written)
+    assert len(snaps) == min(SAMPLED_SNAPSHOTS, len(written))
+    assert [s["snap"] for s in snaps] == _sampled(count, written)
+    assert snaps[0]["snap"] == written[-1]  # the last first, as the preload
+    assert snaps[-1]["snap"] == written[0]
     for s in snaps:
         for key in ("galaxies_s", "halos_s", "derive_s"):
             assert s[key] >= 0.0
     assert out["galaxies_z0"] == snaps[0]["galaxies"]
     order = sorted(snaps, key=lambda s: s["snap"])
     want = np.interp(
-        np.arange(count),
+        np.array(written),
         [s["snap"] for s in order],
         [s["galaxies"] for s in order],
     ).sum()
@@ -78,3 +83,13 @@ def test_cli_bench_needs_a_par():
     )
     assert proc.returncode == 2
     assert "--bench needs --par" in proc.stderr
+
+
+def test_samples_only_the_snapshots_the_run_wrote():
+    from visage.bench import _sampled
+
+    written = [16, 18, 20, 23, 27, 32, 37, 63]  # NumOutputs 8 of 64
+    assert _sampled(64, written) == written[::-1]
+    many = list(range(0, 64, 2))
+    picks = _sampled(64, many)
+    assert len(picks) == 8 and set(picks) <= set(many) and picks[0] == 62
