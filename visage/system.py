@@ -120,7 +120,14 @@ def total_memory_bytes() -> int | None:
 
 def cpu_count() -> int:
     """CPUs this process may run on — the job's allocation on a cluster
-    (CPU affinity), not every core in the node."""
+    (CPU affinity), not every core in the node; in a reader process, its
+    share of them (VISAGE_CPUS, set when it starts)."""
+    share = os.environ.get("VISAGE_CPUS")
+    if share:
+        try:
+            return max(1, int(share))
+        except ValueError:
+            pass
     n = None
     fn = getattr(os, "process_cpu_count", None)  # Python 3.13+
     if fn is not None:

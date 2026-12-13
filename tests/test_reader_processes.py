@@ -4,6 +4,8 @@ running once the loader is shut down."""
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import psutil
 import pytest
@@ -44,7 +46,9 @@ def test_readers_give_the_same_snapshots(run):
             f.result(timeout=120)
         assert here == [table.count - 1]  # every other one read by a reader
         assert procs._pool is not None
-        assert budget.reader_reserve() > 0
+        # Nothing in flight: no memory held back from the cache.
+        assert budget.reader_reserve() == 0 and procs._in_flight == 0
+        assert procs._reader_need > 0  # measured from the readers
         for s in range(table.count):
             h0, g0 = plain._load(s)
             h1, g1 = procs._cached_load(s)
@@ -63,20 +67,62 @@ def test_readers_give_the_same_snapshots(run):
 
 
 def test_reader_count_fits_the_cap(monkeypatch):
+    """At most one reader per core (less the view's), and no more than the
+    memory beside drawing and loading the snapshot on screen could run."""
     from visage import system
 
     monkeypatch.setattr(system, "cpu_count", lambda: 16)
     budget.set_cap_gb(4)
     try:
-        # 2.5 GB for snapshots; a third of it for readers of ~1 GB
-        # snapshots (each peaks at 3.5 snapshots and hands one over) fits
-        # none, of 50 MB ones 2.
-        assert ld.reader_count(1024**3) == 0
-        assert ld.reader_count(50 * 1024**2) == 2
+        assert ld.reader_count(1024**3) == 0  # 1 GB snapshots: none fit
+        small = ld.reader_count(50 * 1024**2)
+        room = (
+            budget.cap_bytes()
+            - budget.OVERHEAD_BYTES
+            - budget.draw_reserve()
+            - budget.load_reserve()
+        ) // ld.reader_need(50 * 1024**2)
+        assert small == min(15, room) and small > 2  # not a third any more
     finally:
         budget.set_cap_gb(None)
     monkeypatch.setattr(system, "cpu_count", lambda: 2)
     assert ld.reader_count(0) == 1  # every core but the view's
+
+
+def test_loads_start_only_with_memory_for_them(run, monkeypatch):
+    """Background loads run side by side while the memory in use leaves
+    room; when it doesn't, one at a time."""
+    import threading
+
+    cfg, table = run
+    loader = ld.SnapshotLoader(cfg, table, processes=0, min_stellar_mass=0)
+    loader._reader_need = 1024**3
+    most = [0]
+    gate = threading.Event()
+
+    def busy():
+        with loader._admit():
+            most[0] = max(most[0], loader._in_flight)
+            gate.wait(2)
+
+    try:
+        for used, want in ((0.1, 3), (budget.cap_gb() - 0.5, 1)):
+            monkeypatch.setattr(
+                budget, "used_bytes", lambda u=used: int(u * 1024**3)
+            )
+            most[0] = 0
+            gate.clear()
+            ts = [threading.Thread(target=busy) for _ in range(3)]
+            for t in ts:
+                t.start()
+            time.sleep(0.6)
+            gate.set()
+            for t in ts:
+                t.join()
+            assert most[0] == want
+        assert loader._in_flight == 0 and budget.reader_reserve() == 0
+    finally:
+        loader.shutdown()
 
 
 def test_hd_opening_stops_the_readers(run):
@@ -86,7 +132,7 @@ def test_hd_opening_stops_the_readers(run):
         procs.get(table.count - 1)
         for f in procs.preload_all():
             f.result(timeout=120)
-        assert procs._pool is not None and budget.reader_reserve() > 0
+        assert procs._pool is not None
         budget.set_hd_open(True)
         try:
             ld.trim_caches()
