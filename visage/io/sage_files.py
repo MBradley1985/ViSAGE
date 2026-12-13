@@ -30,6 +30,26 @@ LIGHTCONE_UNSUPPORTED = ("DarkSAGE", "DustySAGE")
 
 
 def galaxy_files(first: str | Path) -> list[Path]:
+    """Every rank file of the run whose first file is ``first`` (cached per
+    file: see _galaxy_files)."""
+    first = Path(first)
+    try:
+        st = first.stat()
+        key = (str(first), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return _galaxy_files(first)
+    hit = _RANK_FILES.get(key)
+    if hit is None:
+        hit = _RANK_FILES[key] = tuple(_galaxy_files(first))
+    return list(hit)
+
+
+# galaxy_files reads the first file's header; lean snapshots ask on every
+# column they read.
+_RANK_FILES: dict[tuple, tuple] = {}
+
+
+def _galaxy_files(first: str | Path) -> list[Path]:
     """Every rank file of the run whose first file is ``first``.
 
     The rank count comes from ``Header/Misc/num_cores`` in the first file,

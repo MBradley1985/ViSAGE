@@ -397,6 +397,9 @@ class SnapshotLoader:
             self._hot_columns = tuple(last[1].loaded_columns())
         result = self._cached_load(snap_num)
         self._last_served = (snap_num, result[1])
+        # Background reads wait until the view has drawn this snapshot, so
+        # they don't compete with it.
+        hold_background(0.75)
         self._prefetch_neighbours(snap_num)
         return result
 
