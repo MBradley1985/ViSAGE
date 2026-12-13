@@ -26,8 +26,8 @@ class _LightconeLoader:
     def get(self, snap_num: int):
         return self._halos, self._galaxies
 
-    def get_tree(self, snap_num: int):
-        return None
+    def is_loaded(self, snap_num: int) -> bool:
+        return True
 
     def preload_all(self):
         return []

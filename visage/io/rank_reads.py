@@ -84,8 +84,28 @@ def stop() -> None:
 
     with _LOCK:
         pool, _POOL["pool"] = _POOL["pool"], None
-    if pool is not None:
-        procs.stop_pool(pool)
+    if pool is None:
+        return
+    # Gently first: idle workers exit on their own (ended abruptly, they
+    # leave their queue's locks behind); one still reading after the
+    # grace period is stopped.
+    import time
+
+    workers = list(getattr(pool, "_processes", {}).values())
+    pool.shutdown(wait=False, cancel_futures=True)
+    t_end = time.monotonic() + procs.GRACE_S
+    for w in workers:
+        w.join(max(0.0, t_end - time.monotonic()))
+    late = [w for w in workers if w.is_alive()]
+    for w in late:  # still reading: stopped
+        w.terminate()
+    for w in late:
+        w.join(1)
+        if w.is_alive():
+            w.kill()
+            w.join(1)
+    if not late:
+        pool.shutdown(wait=True)  # its own thread finishes too
 
 
 def _dataset(path: str, name: str):

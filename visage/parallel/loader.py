@@ -13,7 +13,6 @@ from typing import Optional
 
 import h5py
 import numpy as np
-from scipy.spatial import KDTree
 
 from visage import system
 from visage.utils import budget
@@ -66,15 +65,6 @@ def _array_bytes(value) -> int:
     if isinstance(value, LazyExtra):
         return value.nbytes
     return 0
-
-
-def tree_bytes(tree) -> int:
-    """Memory a scipy KD-tree holds: its float64 copy of the points, its
-    index array and its nodes (measured at 32 bytes a point)."""
-    return 0 if tree is None else KD_TREE_BYTES_PER_POINT * int(tree.n)
-
-
-KD_TREE_BYTES_PER_POINT = 32
 
 
 def snapshot_bytes(entry: tuple) -> int:
@@ -147,7 +137,7 @@ class _SnapshotCache:
         self._budget = max(int(budget_bytes), 1)
         self._load = load_fn
         self._on_evict = on_evict
-        # What else a held snapshot keeps alive (its halo KD-tree).
+        # What else a held snapshot keeps alive, if anything.
         self._extra = extra_bytes
         self._items: OrderedDict[int, tuple] = OrderedDict()
         self._sizes: dict[int, int] = {}
@@ -257,8 +247,8 @@ class _SnapshotCache:
 # h5py holds one lock for every HDF5 call in a process, so background
 # threads read one at a time however many cores there are.  Background
 # loads (preload, prefetch) therefore run in a few worker processes, each
-# returning a finished snapshot (with its crowding, KD-tree and the columns
-# the view is using); the snapshot on screen is still read in-process.
+# returning a finished snapshot (with its crowding and the columns the
+# view is using); the snapshot on screen is still read in-process.
 
 # A worker's own cost (the interpreter and its imports, measured ~80 MB).
 READER_BASE_BYTES = 128 * 1024**2
@@ -284,7 +274,7 @@ def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
     halos, galaxies = loader._load(snap_num)
     loader._hot_columns = columns
     loader._warm(galaxies)
-    return halos, galaxies, loader._tree_cache.pop(snap_num, None)
+    return halos, galaxies
 
 
 def reader_count(snapshot_bytes_: int) -> int:
@@ -302,11 +292,9 @@ def reader_count(snapshot_bytes_: int) -> int:
 
 
 def _note(halos, galaxies) -> None:
-    """Tell the budget how big a loaded snapshot is (its halo KD-tree
-    included)."""
+    """Tell the budget how big a loaded snapshot is."""
     budget.note_snapshot(
-        snapshot_bytes((halos, galaxies))
-        + KD_TREE_BYTES_PER_POINT * int(halos.count),
+        snapshot_bytes((halos, galaxies)),
         int(halos.count) + int(galaxies.count),
     )
 
@@ -479,7 +467,6 @@ class SnapshotLoader:
         _LOADERS.add(self)
         self._futures: dict[int, Future] = {}
         self._lock = Lock()
-        self._tree_cache: dict[int, KDTree] = {}
 
         # Repeated requests for a snapshot skip disk entirely.  The cache
         # is bounded by memory rather than by a snapshot count, so a big
@@ -494,7 +481,6 @@ class SnapshotLoader:
             self._cache_bytes,
             self._load,
             on_evict=self._on_evict,
-            extra_bytes=lambda s: tree_bytes(self._tree_cache.get(s)),
         )
         # The snapshot last handed to the view, and the extra columns it
         # read there (prefetched into neighbouring snapshots).
@@ -550,31 +536,25 @@ class SnapshotLoader:
     def derive(
         self, snap_num: int, halos: HaloSnapshot, galaxies: GalaxySnapshot
     ) -> None:
-        """What the view needs beyond the files: the halo KDTree and the
-        galaxies' glow crowding."""
-        # Build the spatial index while still on the background thread so
-        # snap navigation never blocks on KDTree construction (~50 ms / snap).
-        if len(halos.positions) > 0:
-            self._tree_cache[snap_num] = KDTree(halos.positions)
-        # Likewise the glow crowding the galaxy layer dims by (~150 ms for
-        # 100k galaxies).
+        """What the view needs beyond the files: the galaxies' glow
+        crowding.  (A halo KD-tree is built only when something asks for
+        the nearest halo: NearestHaloIndex.)"""
         galaxies.crowding = glow_crowding(
             galaxies.positions,
             galaxy_world_radii_rvir(galaxies.rvir, galaxies.mvir),
         )
 
     def _on_evict(self, snap_num: int) -> None:
-        """Drop everything else tied to an evicted snapshot."""
-        self._tree_cache.pop(snap_num, None)
+        """Hook for anything tied to an evicted snapshot (nothing now)."""
+
+    def is_loaded(self, snap_num: int) -> bool:
+        """Whether snap_num is held in memory now."""
+        return self._cached_load.peek(snap_num) is not None
 
     @property
     def cache_nbytes(self) -> int:
         """Bytes currently held by cached snapshots."""
         return self._cached_load.nbytes
-
-    def get_tree(self, snap_num: int) -> KDTree | None:
-        """Return the pre-built KDTree for snap_num, or None if not ready."""
-        return self._tree_cache.get(snap_num)
 
     def get(self, snap_num: int) -> tuple[HaloSnapshot, GalaxySnapshot]:
         """Return (HaloSnapshot, GalaxySnapshot) for snap_num.
@@ -663,13 +643,11 @@ class SnapshotLoader:
     def _load_in_reader(self, pool, snap_num: int) -> tuple:
         """Read a snapshot in a reader process (in-process if it fails)."""
         try:
-            halos, galaxies, tree = pool.submit(
+            halos, galaxies = pool.submit(
                 _read_in_worker, self._spec, snap_num, self._hot_columns
             ).result()
         except Exception:
             return self._load(snap_num)
-        if tree is not None:
-            self._tree_cache[snap_num] = tree
         _note(halos, galaxies)
         galaxies.set_on_load(
             lambda nbytes, s=snap_num: self._cached_load.grow(s, nbytes)

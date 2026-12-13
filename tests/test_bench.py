@@ -54,8 +54,7 @@ def test_loader_steps_make_what_get_returns(mini_par_path):
     snap = table.count - 1
     halos, gals = loader.get(snap)
     assert gals.crowding is not None
-    if halos.count:
-        assert loader.get_tree(snap) is not None
+    assert loader.is_loaded(snap)
     loader.shutdown()
 
 

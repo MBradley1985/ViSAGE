@@ -6,7 +6,7 @@ an HPC batch job.  Three parts, each in its own Python process so each
 part's peak memory is its own:
 
 ``reads``   reads every snapshot as the preload does, timing the galaxies,
-            the haloes and the derived data (KD-tree, glow crowding)
+            the haloes and the derived data (glow crowding)
             separately, then the environments at the last snapshot.
 ``render``  times off-screen frames (render, read back, JPEG encode at the
             live view's quality) of the model's last-snapshot galaxies,
@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-PARTS = ("reads", "render", "app")
+PARTS = ("reads", "preload", "render", "app")
 QUALITY = 95  # the live view's JPEG quality
 WINDOW = (1600, 900)
 SYNTHETIC_N = (100_000, 1_000_000, 10_000_000, 100_000_000)
@@ -48,14 +48,17 @@ def _peak_rss_gb() -> float:
 
 
 class _PeakSampler:
-    """Samples the memory of this process and every process it started
-    (visage.utils.budget.used_bytes) in the background; `peak` is the
-    highest seen."""
+    """Samples this process and every process it started, in the
+    background: memory (visage.utils.budget.used_bytes; `peak` is the
+    highest seen) every `every` seconds, and once a second how many cores
+    were busy and how fast files were read, kept as a series (`usage`)."""
 
     def __init__(self, every: float = 0.2) -> None:
         import threading
 
         self.peak = 0
+        self.child_peak = 0  # the most any one worker process held
+        self.series: list = []  # [t, cores busy, memory GB, read MB/s]
         self._stop = threading.Event()
         self._every = every
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -64,9 +67,71 @@ class _PeakSampler:
     def _run(self) -> None:
         from visage.utils import budget
 
+        t0 = last = time.perf_counter()
+        seen: dict = {}  # pid -> (cpu seconds, bytes read) at last look
         while not self._stop.is_set():
-            self.peak = max(self.peak, budget.used_bytes())
+            mem = budget.used_bytes()
+            self.peak = max(self.peak, mem)
+            self.child_peak = max(self.child_peak, self._largest_child())
+            now = time.perf_counter()
+            if now - last >= 1.0:
+                cpu, read = self._tree_deltas(seen)
+                dt = now - last
+                self.series.append(
+                    [
+                        round(now - t0, 1),
+                        round(cpu / dt, 2),
+                        round(mem / 1024**3, 2),
+                        round(read / dt / 1024**2, 1),
+                    ]
+                )
+                last = now
             self._stop.wait(self._every)
+
+    @staticmethod
+    def _largest_child() -> int:
+        try:
+            import psutil
+
+            return max(
+                (c.memory_info().rss for c in psutil.Process().children()),
+                default=0,
+            )
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _tree_deltas(seen: dict) -> tuple[float, int]:
+        """CPU seconds and bytes read by the process tree since the last
+        call (processes that ended in between lose their last second)."""
+        try:
+            import psutil
+        except ImportError:
+            return 0.0, 0
+        cpu = 0.0
+        read = 0
+        me = psutil.Process()
+        alive = {}
+        first = not seen  # the first look only sets the starting point
+        for proc in [me, *me.children(recursive=True)]:
+            try:
+                with proc.oneshot():
+                    t = proc.cpu_times()
+                    c = t.user + t.system
+                    try:
+                        r = proc.io_counters().read_chars  # Linux
+                    except (AttributeError, psutil.Error, NotImplementedError):
+                        r = 0
+            except (psutil.Error, OSError):
+                continue
+            # A process started since the last look counts from zero.
+            c0, r0 = (c, r) if first else seen.get(proc.pid, (0.0, 0))
+            cpu += max(0.0, c - c0)
+            read += max(0, r - r0)
+            alive[proc.pid] = (c, r)
+        seen.clear()
+        seen.update(alive)
+        return cpu, read
 
     def stop(self) -> float:
         from visage.utils import budget
@@ -75,6 +140,23 @@ class _PeakSampler:
         self._thread.join()
         self.peak = max(self.peak, budget.used_bytes())
         return self.peak / 1024**3
+
+    def usage(self) -> dict:
+        """Averages over the part, and the series."""
+        from visage import system
+
+        s = self.series
+        cores = system.cpu_count()
+        busy = [x[1] for x in s]
+        reads = [x[3] for x in s]
+        return dict(
+            worker_peak_gb=round(self.child_peak / 1024**3, 2),
+            cores=cores,
+            cores_busy_mean=round(sum(busy) / len(busy), 2) if s else 0.0,
+            cores_busy_median=round(_median(busy), 2) if s else 0.0,
+            read_mb_s_mean=round(sum(reads) / len(reads), 1) if s else 0.0,
+            series=s,
+        )
 
 
 def _median(values) -> float:
@@ -158,6 +240,38 @@ def _sampled(count: int, written: list[int] | None = None) -> list[int]:
     return sorted({pool[int(p)] for p in picks}, reverse=True)
 
 
+def _preload(par: str, n_jobs: int | None) -> dict:
+    """Throughput: every written snapshot loaded the way a viewer preloads
+    them (the last one in-process, then the rest by the reader processes,
+    as many at once as cores and memory allow), timed as a whole."""
+    from visage.io import galaxy_reader, halo_reader
+    from visage.parallel import loader as ld
+
+    galaxy_reader.VERBOSE = False
+    halo_reader.VERBOSE = False
+    cfg, table, loader = _loader(par, n_jobs)
+    try:
+        t0 = time.perf_counter()
+        loader.get(table.count - 1)  # what the view shows first
+        t1 = time.perf_counter()
+        futures = loader.preload_all()
+        with ld.background_needed():  # nothing on screen to wait for
+            for f in futures:
+                f.result()
+        t2 = time.perf_counter()
+        pool = loader._pool
+        return dict(
+            snapshots=len(futures),
+            first_s=t1 - t0,
+            rest_s=t2 - t1,
+            readers=int(getattr(pool, "_max_workers", 0) or 0),
+            held=len(loader._cached_load._items),
+            evictions=loader._cached_load.evictions,
+        )
+    finally:
+        loader.shutdown()
+
+
 def _reads(par: str, n_jobs: int | None) -> dict:
     from visage.io import galaxy_reader, halo_reader
     from visage.parallel.loader import snapshot_bytes
@@ -185,7 +299,6 @@ def _reads(par: str, n_jobs: int | None) -> dict:
         t2 = time.perf_counter()
         loader.derive(snap, halos, gals)
         t3 = time.perf_counter()
-        loader._tree_cache.pop(snap, None)
         snaps.append(
             dict(
                 snap=snap,
@@ -565,10 +678,11 @@ def _app(par: str, n_jobs: int | None) -> dict:
 def _child(part: str, par: str, result: str, n_jobs: int | None) -> None:
     from visage.utils import budget
 
-    fn = dict(reads=_reads, render=_render, app=_app)[part]
+    fn = dict(reads=_reads, preload=_preload, render=_render, app=_app)[part]
     sampler = _PeakSampler()
     data = fn(par, n_jobs)
     data["peak_tree_gb"] = sampler.stop()
+    data["usage"] = sampler.usage()
     data["memory_cap_gb"] = budget.cap_gb()
     data["within_cap"] = data["peak_tree_gb"] <= budget.cap_gb()
     Path(result).write_text(json.dumps(data))
@@ -641,6 +755,25 @@ def run(
                 f"{'within' if got['within_cap'] else 'OVER'}",
                 flush=True,
             )
+        if part == "preload" and "snapshots" in got:
+            print(
+                f"   {got['snapshots']} snapshots: the first in "
+                f"{got['first_s']:.1f} s, the other "
+                f"{got['snapshots'] - 1} in {got['rest_s']:.1f} s by "
+                f"{got['readers']} reader processes; {got['held']} held, "
+                f"{got['evictions']} evicted",
+                flush=True,
+            )
+        use = got.get("usage")
+        if use and use["series"]:
+            print(
+                f"   used: {use['cores_busy_mean']:.1f} of {use['cores']} cores "
+                f"on average ({100 * use['cores_busy_mean'] / use['cores']:.0f}%, "
+                f"median {use['cores_busy_median']:.1f}), reads "
+                f"{use['read_mb_s_mean']:.0f} MB/s on average; one worker "
+                f"held at most {use['worker_peak_gb']:.2f} GB",
+                flush=True,
+            )
     print(f"\nWritten: {path.resolve()}", flush=True)
     return path
 
@@ -655,6 +788,10 @@ if __name__ == "__main__":  # one part, run by _run_part
     except Exception:
         traceback.print_exc()
         _code = 1
+    # Every worker process it started (readers, rank readers) ended first.
+    from visage import procs
+
+    procs.cleanup()
     sys.stdout.flush()
     sys.stderr.flush()
     # The loaders' thread pools would otherwise hold the exit.

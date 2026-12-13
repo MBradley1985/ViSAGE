@@ -195,6 +195,10 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
             reach = reach_of[int(b)]
             per = 1.0 + density * (4.0 / 3.0) * np.pi * reach**3
             size = max(64, int(_CROWD_PAIRS / per))
+            # Enough chunks for every thread: the mean density understates
+            # clustered galaxies' pairs, and one band holding most of them
+            # as a single chunk left one thread doing nearly all the work.
+            size = min(size, max(2048, -(-len(src) // (4 * workers))))
             jobs += [
                 (src[i0 : i0 + size], reach) for i0 in range(0, len(src), size)
             ]

@@ -199,9 +199,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--bench-parts",
-        default="reads,render,app",
+        default="reads,preload,render,app",
         metavar="LIST",
-        help="With --bench: which parts to run (default reads,render,app).",
+        help="With --bench: which parts to run (default reads,preload,render,app).",
     )
     p.add_argument(
         "--validate",
