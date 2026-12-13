@@ -633,6 +633,7 @@ class SnapshotLoader:
             ] or list(range(n))
         except Exception:
             snaps = list(range(n))
+        snaps = self._what_fits(snaps)
         futures: list[Future] = []
         with self._lock:
             for snap in snaps:
@@ -640,6 +641,23 @@ class SnapshotLoader:
                     self._futures[snap] = self._submit(snap)
                 futures.append(self._futures[snap])
         return futures
+
+    def _what_fits(self, snaps: list[int]) -> list[int]:
+        """The snapshots to preload: all of them when the cache can hold
+        them, else as many as it can, nearest the one on screen first
+        (later ones first on a tie).  Loading more would only evict what
+        was just loaded: work for nothing.  Moving through time then
+        loads around where you are (_prefetch_neighbours)."""
+        cache = self._cached_load
+        biggest = max(cache._sizes.values(), default=0)
+        if biggest <= 0:
+            return snaps  # nothing read yet to size them by
+        fit = max(1, int(cache._budget // biggest))
+        if fit >= len(snaps):
+            return snaps
+        last = self._last_served
+        centre = last[0] if last is not None else max(snaps)
+        return sorted(snaps, key=lambda s: (abs(s - centre), -s))[:fit]
 
     def _submit(self, snap_num: int) -> Future:
         """Background load whose Future is released once it completes.

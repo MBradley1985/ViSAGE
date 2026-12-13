@@ -161,3 +161,23 @@ def test_no_halo_tree_per_snapshot(run):
         assert not hasattr(loader, "_tree_cache")
     finally:
         loader.shutdown()
+
+
+def test_preload_stops_at_what_the_cache_holds(run):
+    """A box too big for memory preloads only what fits, nearest the
+    snapshot on screen; one that fits preloads everything."""
+    cfg, table = run
+    loader = ld.SnapshotLoader(cfg, table, processes=0, min_stellar_mass=0)
+    try:
+        last = table.count - 1
+        loader.get(last)
+        size = loader._cached_load._sizes[last]
+        snaps = list(range(table.count))
+        assert loader._what_fits(snaps) == snaps  # all fit
+        loader._cached_load._budget = int(2.5 * size)
+        picked = loader._what_fits(snaps)
+        assert picked == [last, last - 1]
+        loader._last_served = (2, None)
+        assert loader._what_fits(snaps) == [2, 3]  # nearest; later on a tie
+    finally:
+        loader.shutdown()
