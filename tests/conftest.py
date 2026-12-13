@@ -207,9 +207,18 @@ def _free_vtk_on_main_thread():
 
 @pytest.fixture(autouse=True)
 def _fresh_budget():
-    """Each test starts with no snapshot sizes remembered by the budget."""
+    """Each test starts with no snapshot sizes remembered by the budget, and
+    leaves no loader still loading in the background (its loads would
+    reach into the next test's budget)."""
+    from visage.parallel import loader as ld
     from visage.utils import budget
 
     budget.forget_snapshots()
     yield
+    for left in list(ld._LOADERS):
+        try:
+            left._executor.shutdown(wait=True, cancel_futures=True)
+            left._stop_pool()
+        except Exception:
+            pass
     budget.forget_snapshots()
