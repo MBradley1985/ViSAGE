@@ -336,6 +336,8 @@ def viewer_chain(
         cpus=cores,
         memory_gb=memory_gb,
         hours=hours,
+        # Node-local disk for its scratch copies (glow crowding).
+        tmp_gb=4 if s.jobfs else 0,
         setup=setup_lines(s),
         account=s.account,
         partition=s.partition,

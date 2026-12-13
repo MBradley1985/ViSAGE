@@ -307,3 +307,12 @@ def test_index_scratch_on_jobfs(tmp_path, monkeypatch, mini_par_path):
     with h5py.File(a) as fa, h5py.File(b) as fb:
         for k in fa:
             np.testing.assert_array_equal(fa[k][()], fb[k][()])
+
+
+def test_viewer_job_asks_for_local_disk(tmp_path):
+    from visage.hpc.tasks import viewer_chain
+
+    s = _settings(tmp_path)
+    assert viewer_chain("/r.par", s).jobs[0].tmp_gb == 0
+    s.jobfs = "JOBFS"
+    assert viewer_chain("/r.par", s).jobs[0].tmp_gb == 4
