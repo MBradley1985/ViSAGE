@@ -17,6 +17,22 @@ from visage.validate.compare import quantify
 
 CHECKS: dict = {}
 
+# A box smaller than this misses the rarest, most massive haloes, so the
+# massive end of the mass function and the bright end of a cone (e.g. GAMA's
+# n(z) beyond z ~ 0.2) come out short: SAGE26 is calibrated on 400-500 Mpc/h
+# boxes (Paper I).  The report says so; it doesn't judge.
+BIG_BOX_MPCH = 300.0
+
+
+def box_note(run) -> list[str]:
+    if 0 < run.box_size < BIG_BOX_MPCH:
+        return [
+            f"This box is {run.box_size:g} Mpc/h: too small for the rarest, "
+            "most massive galaxies, so the massive / bright end here falls "
+            "short of a 400-500 Mpc/h box (SAGE26 Paper I)."
+        ]
+    return []
+
 
 def check(key: str, title: str, needs: str, group: str):
     """Register a check. `needs`: "cone" or "box"; `group`: the report's
@@ -43,6 +59,7 @@ class Run:
 
     cone: object = None  # a column reader, or None
     cone_area_deg2: float = 0.0
+    box_size: float = 0.0  # Mpc/h (from the files' headers; 0 unknown)
     h: float = 0.7  # the run's cosmology (from the files' headers)
     omega_m: float = 0.3
     omega_l: float = 0.7
@@ -144,7 +161,7 @@ def gama_nz(run: Run):
         notes.append(
             f"The cone reaches z = {zmax:.2f}; bins beyond it left out."
         )
-    return Result(fig, numbers, notes)
+    return Result(fig, numbers, notes + box_note(run))
 
 
 # Driver et al. (2016) number counts: our band -> (instrument, band) in
@@ -238,7 +255,7 @@ def counts(run: Run):
         "Thin lines: magnitudes where the cone's redshift limit cuts the "
         "counts (left out of the numbers).",
     ]
-    return Result(fig, numbers, notes)
+    return Result(fig, numbers, notes + box_note(run))
 
 
 # Driver et al. (2012) GAMA z < 0.1 luminosity functions (h = 1 units).
@@ -309,7 +326,7 @@ def lf_z0(run: Run):
         f"Model: cone galaxies at z < {DRIVER12_ZMAX} in "
         f"{volume:.3g} Mpc^3; its faint end is set by the box's resolution.",
     ]
-    return Result(fig, numbers, notes)
+    return Result(fig, numbers, notes + box_note(run))
 
 
 # ── Box across redshift: SAGE26's standard plots, as the Plotting tab
@@ -344,7 +361,7 @@ def _plot_check(key: str, model_label: str | None = None):
         return Result(
             fig,
             figure_numbers(fig, model_label),
-            ["As the Plotting tab draws it."],
+            ["As the Plotting tab draws it."] + box_note(run),
         )
 
     return run_plot

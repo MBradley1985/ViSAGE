@@ -86,3 +86,11 @@ def test_numbers_read_back_from_a_plot():
     got = figure_numbers(fig, model_label="Stellar disk")
     assert got["Data B"]["median_ratio"] == pytest.approx(2.0 / 3.0)
     assert got["Data B"]["model"] == "Stellar disk"
+
+
+def test_small_boxes_are_flagged(tmp_path):
+    run = report.cone_run(_cone(tmp_path / "cone.h5"))
+    run.box_size = 62.5
+    assert "62.5 Mpc/h" in checks.gama_nz(run).notes[-1]
+    run.box_size = 500.0
+    assert not checks.box_note(run)

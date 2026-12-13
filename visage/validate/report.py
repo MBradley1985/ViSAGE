@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from visage.validate.checks import CHECKS, Run
+from visage.validate.checks import CHECKS, Run, box_note
 
 
 def cone_run(path: str | Path) -> Run:
@@ -24,6 +24,7 @@ def cone_run(path: str | Path) -> Run:
         from visage.utils import provenance as pv
 
         sim = pv.read(path).get("sage", {}).get("Simulation", {})
+        run.box_size = float(sim.get("box_size", 0.0) or 0.0)
         run.h = float(sim.get("hubble_h", run.h))
         run.omega_m = float(sim.get("omega_matter", run.omega_m))
         run.omega_l = float(sim.get("omega_lambda", run.omega_l))
@@ -47,6 +48,7 @@ def box_run(par: str | Path, run: Run | None = None) -> Run:
     table = SnapshotTable(cfg.snap_list_path)
     run = run or Run()
     run.h, run.omega_m, run.omega_l = cfg.hubble_h, cfg.omega, cfg.omega_lambda
+    run.box_size = float(cfg.box_size or run.box_size)
     volume = cat.box_volume(cfg.hdf5_path, cfg.box_size, cfg.hubble_h)
     for snap in range(table.count):
         gal = load_galaxy_snapshot(
@@ -91,12 +93,14 @@ def _provenance_lines(par, cone) -> list[str]:
     return lines
 
 
-def _title_page(pdf, lines: list[str], numbers: dict, skipped: dict) -> None:
+def _title_page(
+    pdf, lines: list[str], numbers: dict, skipped: dict, box: list[str]
+) -> None:
     from matplotlib.figure import Figure
 
     fig = Figure(figsize=(8.27, 11.69))
     text = ["ViSAGE validation report", time.strftime("%Y-%m-%d %H:%M"), ""]
-    text += lines + ["", "Checks:"]
+    text += lines + ([""] + box if box else []) + ["", "Checks:"]
 
     def line(n: dict) -> str:
         bits = []
@@ -170,7 +174,7 @@ def write(
     }
     lines = _provenance_lines(par, cone)
     with PdfPages(out) as pdf:
-        _title_page(pdf, lines, summary, run.skipped)
+        _title_page(pdf, lines, summary, run.skipped, box_note(run))
         for r in results.values():
             pdf.savefig(r.fig)
     js = out.with_suffix(".json")
@@ -181,6 +185,8 @@ def write(
                 par=str(par) if par else None,
                 cone=str(cone) if cone else None,
                 provenance=lines,
+                box_size_mpch=run.box_size or None,
+                box_note=box_note(run),
                 checks=summary,
                 skipped=run.skipped,
             ),
