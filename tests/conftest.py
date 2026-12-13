@@ -213,7 +213,15 @@ def _fresh_budget():
     from visage.parallel import loader as ld
     from visage.utils import budget
 
-    budget.forget_snapshots()
+    def reset():
+        # All of the budget's session state: snapshot sizes, HD open,
+        # reader reserves and any cap a test set.
+        budget.forget_snapshots()
+        budget.set_hd_open(False)
+        budget._readers.clear()
+        budget.set_cap_gb(None)
+
+    reset()
     yield
     for left in list(ld._LOADERS):
         try:
@@ -221,4 +229,4 @@ def _fresh_budget():
             left._stop_pool()
         except Exception:
             pass
-    budget.forget_snapshots()
+    reset()
