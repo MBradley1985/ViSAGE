@@ -101,3 +101,40 @@ def test_full_frames_fall_back_to_the_shown_frame():
     dl.FULL_FRAMES["shown"] = "full"
     assert dl.full_frame("shown") == "full"
     dl.FULL_FRAMES.clear()
+
+
+def test_the_app_wiring_runs(mini_par_path, monkeypatch):
+    """The panel's dilution callbacks run in the real app (a numpy name
+    clash once made every frame callback raise)."""
+    monkeypatch.setenv("VISAGE_NO_RECENT", "1")
+    monkeypatch.setenv("VISAGE_DILUTE_TARGET", "5")
+    from visage.app import create_app
+    from visage.utils import frame_delivery as fd
+
+    n_before = len(fd.on_frame)
+    server, scene = create_app(
+        par_path=str(mini_par_path), min_particles=20, min_stellar_mass=0.0
+    )
+    try:
+        callbacks = fd.on_frame[n_before:]
+        assert callbacks
+        state = server.state
+        state.ready()  # (as when served: changes reach their handlers)
+        for fn in callbacks:
+            fn()
+        state.dilute_ok = True
+        state.dilute = True
+        state.flush()
+        assert dl.DILUTION.enabled and dl.DILUTION.target == 5
+        for fn in callbacks:
+            fn()
+        state.snap_num = scene.active_model.current_snap - 1
+        state.flush()
+        state.dilute = False
+        state.flush()
+        assert not dl.DILUTION.enabled
+    finally:
+        del fd.on_frame[n_before:]
+        dl.DILUTION.switch_off()
+        for m in scene._models.values():
+            m.loader.shutdown()

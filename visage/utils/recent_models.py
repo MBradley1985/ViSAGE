@@ -8,6 +8,7 @@ Stored in ~/.visage/session_models.json, most-recent first, capped.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 _REGISTRY = Path.home() / ".visage" / "session_models.json"
@@ -42,6 +43,9 @@ def record(name: str, kind: str, path: str) -> list[dict]:
 
     kind is 'box' or 'lightcone'.  Entries are de-duplicated by (kind, path).
     """
+    if os.environ.get("VISAGE_NO_RECENT"):
+        # A benchmark or test run: leave the user's list alone.
+        return _prune(_load_raw())
     p = str(Path(path).expanduser())
     entries = [
         e

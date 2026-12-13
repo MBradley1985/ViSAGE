@@ -1133,6 +1133,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # on; after that
     # the view never changes by itself.  Screenshots and recordings are
     # made at full detail (_full_detail) without the view showing it.
+    import numpy as _np
+
     from visage.scene.dilution import (
         DILUTION,
         full_detail,
@@ -1156,7 +1158,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
             n = (
                 layer._snapshot.count
                 if m is None
-                else int(np.count_nonzero(m))
+                else int(_np.count_nonzero(m))
             )
             out = max(out, n)
         return out
@@ -1207,7 +1209,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
             return
         _slow.append(ms * 1000.0)
         del _slow[:-20]
-        if len(_slow) == 20 and float(np.median(_slow)) > _SLOW_MS:
+        if len(_slow) == 20 and float(_np.median(_slow)) > _SLOW_MS:
             state.dilute_hint = True
 
     _fd.on_frame.append(_on_frame)

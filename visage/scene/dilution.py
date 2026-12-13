@@ -19,12 +19,16 @@ keeps its size and colour, brightened (up to where its colours saturate)
 toward the light of the galaxies it stands for
 (GalaxyLayer._crowd_dimming).
 
+VISAGE_DILUTE_TARGET (a number of galaxies) fixes the sample's size
+instead of measuring it.
+
 Screenshots and recordings are rendered at full detail (full_detail()),
 without the live view ever showing it.
 """
 
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager
 
 import numpy as np
@@ -68,7 +72,11 @@ class Dilution:
         `drawn` galaxies drawn (the haloes' share of the frame time is
         counted against the galaxies, so this errs towards fewer)."""
         ms = float(np.median(self._recent_ms)) if self._recent_ms else 0.0
-        if ms > 0 and drawn > 0:
+        fixed = os.environ.get("VISAGE_DILUTE_TARGET", "")
+        if fixed.isdigit() and int(fixed) > 0:
+            # A set number of galaxies (tests, or a known machine).
+            self.target = int(fixed)
+        elif ms > 0 and drawn > 0:
             self.target = int(max(MIN_TARGET, drawn * TARGET_MS / ms))
         else:
             self.target = START_TARGET

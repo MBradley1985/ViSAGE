@@ -485,8 +485,10 @@ def _run_part(part: str, par: str, n_jobs: int | None) -> dict:
             str(n_jobs or 0),
         ]
         t = time.perf_counter()
+        # Benchmark runs stay out of the user's recent-models list.
+        env = {**os.environ, "VISAGE_NO_RECENT": "1"}
         with subprocess.Popen(
-            cmd, start_new_session=not procs.IS_WINDOWS
+            cmd, start_new_session=not procs.IS_WINDOWS, env=env
         ) as proc:
             procs.track(proc)
             proc.wait()
