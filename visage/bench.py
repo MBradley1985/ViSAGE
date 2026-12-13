@@ -347,11 +347,15 @@ def _render(par: str, n_jobs: int | None) -> dict:
     )
     del gals, radii, colours
 
-    ram = system.total_memory_bytes() or 8 * 1024**3
+    from visage.utils import budget
+
+    # What the cap leaves after the program's own cost (not the machine's
+    # RAM: a big node would otherwise run sizes the cap can't hold).
+    room = budget.cap_bytes() - budget.OVERHEAD_BYTES
     box = float(cfg.box_size)
     out["synthetic"] = []
     for n in SYNTHETIC_N:
-        if n * _BYTES_PER_POINT > 0.5 * ram:
+        if n * _BYTES_PER_POINT > room:
             print(f"   {n:,} random points: skipped (memory)", flush=True)
             out["synthetic"].append(dict(points=n, skipped="memory"))
             continue
