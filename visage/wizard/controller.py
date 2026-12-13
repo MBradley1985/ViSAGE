@@ -559,7 +559,13 @@ lc_compress=""
 if [ "$LIGHTCONE_COMPRESS_ENABLED" = "1" ]; then lc_compress="--compress"; fi
 
 echo "==> Stage 1/2: sage2kdtree"
-"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress \\
+# Only the snapshots this cone reaches (z <= ZMAX and the next above),
+# when this LightSAGE has --zmax (visage-3 on); otherwise every snapshot.
+lc_zmax=""
+if grep -q "zmax" "$LIGHTCONE_DIR/src/apps/sage2kdtree.cc" 2>/dev/null; then
+  lc_zmax="--zmax $ZMAX"
+fi
+"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress $lc_zmax \\
   -s "$SAGE_OUTPUT_DIR" \\
   -p "$PARAM_FILE" \\
   -a "$ALIST_FILE" \\

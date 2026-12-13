@@ -777,3 +777,12 @@ def test_kdtree_intermediates_are_removed():
     )
     for part in ("$kdtree_out", "-bysnap.h5", "-depthfirstordered.h5"):
         assert part in trap
+
+
+def test_kdtree_converts_only_the_cones_snapshots():
+    from visage.wizard import controller as c
+
+    run = c._LC_RUN_SCRIPT_TEMPLATE
+    stage1 = run[run.index("Stage 1/2: sage2kdtree") :]
+    assert 'lc_zmax="--zmax $ZMAX"' in stage1
+    assert "$lc_zmax" in stage1.split("Stage 2/2")[0]
