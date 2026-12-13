@@ -1,0 +1,31 @@
+{
+ "box_galaxies_z0": 2299,
+ "box_halos_z0": 2016,
+ "box_smf_z0": [
+  183,
+  353,
+  517,
+  371,
+  234,
+  217,
+  153,
+  71,
+  15,
+  1,
+  0
+ ],
+ "box_total_stellar_mass_log": 13.04646,
+ "cone_galaxies": 1889,
+ "cone_nz": [
+  17,
+  52,
+  335,
+  608,
+  617,
+  260
+ ],
+ "rest_sdss_g_median": -16.7258,
+ "obs_sdss_g_median": 20.7073,
+ "rest_sdss_r_median": -17.084,
+ "obs_sdss_r_median": 20.2446
+}

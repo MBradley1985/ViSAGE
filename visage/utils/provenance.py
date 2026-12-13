@@ -100,11 +100,16 @@ def summary(prov: dict) -> list[str]:
     sage = prov.get("sage", {})
     misc, sim = sage.get("Misc", {}), sage.get("Simulation", {})
     if misc:
+        # sage26_version (from SAGE26's CITATION.cff) since 2026-12; older
+        # runs only have the output format's version.
+        version = misc.get("sage26_version") or misc.get("sage_version", "?")
         sha = str(misc.get("git_SHA_reference", "")).strip()
+        dirty = sha.endswith("-dirty")
+        sha = sha.removesuffix("-dirty")
         lines.append(
-            f"SAGE26 {misc.get('sage_version', '?')} "
-            f"(commit {sha[:10] or '?'}), {misc.get('num_cores', '?')} "
-            "MPI ranks"
+            f"SAGE26 {version} (commit {sha[:10] or '?'}"
+            + (", with uncommitted changes" if dirty else "")
+            + f"), {misc.get('num_cores', '?')} MPI ranks"
         )
     if sim:
         lines.append(

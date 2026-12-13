@@ -15,8 +15,10 @@ which any quasar has, so absorbed light isn't re-emitted on top of it.
 Intracluster stars. SAGE26 gives their mass and metals on each central, and
 when they were deposited, not when they formed. They're one population of
 SAGE26's metallicity, at the mass-weighted age of the central's own stars, or
-the age of the deposit if that's older: they can't be younger than that. The
-stars formed M / (1 - R) of mass, as in the photometry.
+the age of the deposit if that's older: they can't be younger than that.
+Deposit times need SaveFullICS; a run without it gets the central's age alone,
+noted in the header. The stars formed M / (1 - R) of mass, as in the
+photometry.
 
 Written as agn_mag_obs_<band> and ics_mag_obs_<band>, with AGNObscured. The
 galaxy's mag_obs_<band> stay as they are.
@@ -184,11 +186,20 @@ def add_components(path: str | Path, alist: str | Path | None = None) -> None:
         scales = np.loadtxt(al)
         t_snap = age_at_scale_factor(scales, hub, om, ol)
         ics_rows = np.flatnonzero(ics > 0)
-        m_t = f["ICS_sum_mt"][:][ics_rows].astype(float)
-        dep = (f["ICS_disrupt"][:] + f["ICS_accrete"][:])[ics_rows]
-        # Mass-weighted lookback (SAGE26's time) of the deposits to z = 0.
-        look = m_t / np.maximum(dep, 1e-30) * unit_gyr / hub
-        deposited = look - (t_snap[-1] - t_snap[snap[ics_rows]])
+        # The deposits' timing is only saved with SaveFullICS; without it
+        # the ICS age is the central's alone (no "no younger than the
+        # deposit" bound), and the header says so.
+        timed = all(
+            k in f for k in ("ICS_sum_mt", "ICS_disrupt", "ICS_accrete")
+        )
+        if timed:
+            m_t = f["ICS_sum_mt"][:][ics_rows].astype(float)
+            dep = (f["ICS_disrupt"][:] + f["ICS_accrete"][:])[ics_rows]
+            # Mass-weighted lookback (SAGE26's time) of the deposits to z = 0.
+            look = m_t / np.maximum(dep, 1e-30) * unit_gyr / hub
+            deposited = look - (t_snap[-1] - t_snap[snap[ics_rows]])
+        else:
+            deposited = np.zeros(ics_rows.size)
         offset = (
             sfh_step_offset(f["SFHMassDisk"][ics_rows], snap[ics_rows])
             if ics_rows.size
@@ -244,7 +255,12 @@ def add_components(path: str | Path, alist: str | Path | None = None) -> None:
         f["AGNObscured"] = obscured
         hdr = f["PhotometryHeader"].attrs
         hdr["AGNContinuum"] = "Shen+20 mean SED, Ueda+14 columns, above 1% Edd"
-        hdr["IntraclusterStars"] = "SAGE26 mass, Z; age of central or deposit"
+        hdr["IntraclusterStars"] = (
+            "SAGE26 mass, Z; age of central or deposit"
+            if timed
+            else "SAGE26 mass, Z; age of central's stars only (run had no "
+            "SaveFullICS, so no deposit times)"
+        )
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -179,3 +179,13 @@ def test_units_halo_masses_in_msun(mini_tree_path):
     np.testing.assert_allclose(
         np.sort(snap.masses), np.sort(mv * 1.0e10 / H), rtol=1e-6
     )
+
+
+def test_sage26_version_and_dirty_build_are_shown(tmp_path):
+    path = _run(tmp_path / "model_0.hdf5", sha="abc1234def-dirty")
+    with h5py.File(path, "a") as f:
+        f["Header/Misc"].attrs["sage26_version"] = "1.1.2"
+    (line,) = [x for x in pv.summary(pv.read(path)) if x.startswith("SAGE26")]
+    assert line.startswith(
+        "SAGE26 1.1.2 (commit abc1234def, with uncommitted changes)"
+    )
