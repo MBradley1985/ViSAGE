@@ -22,6 +22,12 @@ SURVEYS = (
         True,
     ),
     (
+        "KIDS",
+        "KiDS (VST OmegaCAM ugri)",
+        ("kids_u", "kids_g", "kids_r", "kids_i"),
+        False,
+    ),
+    (
         "DECAM",
         "DES / DESI Legacy (DECam grizY)",
         ("des_g", "des_r", "des_i", "des_z", "des_y"),
@@ -128,14 +134,30 @@ def survey_bands(keys) -> tuple[str, ...]:
     return tuple(f for k, _, fs, _ in SURVEYS if k in want for f in fs)
 
 
+# Filters FSPS doesn't have, shipped with ViSAGE (visage/sed/data/filters,
+# each file's header gives its source): band name -> file.
+BUNDLED_FILTERS = {
+    f"kids_{b}": f"kids_{b}.dat" for b in "ugri"  # VST OmegaCAM, from SVO
+}
+
+
 def available_bands() -> list[str]:
     import fsps
 
-    return list(fsps.list_filters())
+    return list(fsps.list_filters()) + list(BUNDLED_FILTERS)
 
 
 def filter_transmission(name: str) -> tuple[np.ndarray, np.ndarray]:
-    """(wavelength [Angstrom], transmission) for a named FSPS filter."""
+    """(wavelength [Angstrom], transmission) for a named FSPS filter, or one
+    of BUNDLED_FILTERS."""
+    if name in BUNDLED_FILTERS:
+        from pathlib import Path
+
+        path = (
+            Path(__file__).parent / "data" / "filters" / BUNDLED_FILTERS[name]
+        )
+        wave, trans = np.loadtxt(path, unpack=True)
+        return np.asarray(wave, np.float64), np.asarray(trans, np.float64)
     import fsps
 
     filt = fsps.filters.get_filter(name)
@@ -158,6 +180,10 @@ EFFECTIVE_WAVELENGTH_A = {
     "sdss_u": 3561.8,
     "sdss_g": 4718.9,
     "sdss_r": 6185.2,
+    "kids_u": 3573.7,
+    "kids_g": 4728.1,
+    "kids_r": 6299.3,
+    "kids_i": 7569.5,
     "sdss_i": 7499.7,
     "sdss_z": 8961.5,
     "2mass_j": 12407.2,
@@ -232,6 +258,7 @@ EFFECTIVE_WAVELENGTH_A = {
 _INSTRUMENT = (
     ("galex_", "GALEX"),
     ("sdss_", "SDSS"),
+    ("kids_", "KiDS"),
     ("2mass_", "2MASS"),
     ("wise_", "WISE"),
     ("des_", "DECam"),
@@ -307,6 +334,11 @@ BAND_COLOUR = {
     "sdss_r": (0.95, 0.20, 0.15),  # r → red
     "sdss_i": (0.80, 0.10, 0.08),  # i → deep red (near-IR)
     "sdss_z": (0.60, 0.06, 0.06),  # z → dark red (IR)
+    # ── KiDS optical (as SDSS) ──
+    "kids_u": (0.50, 0.10, 0.90),
+    "kids_g": (0.10, 0.85, 0.25),
+    "kids_r": (0.95, 0.20, 0.15),
+    "kids_i": (0.80, 0.10, 0.08),
     # ── Johnson–Cousins optical/NIR ──
     "u": (0.50, 0.10, 0.90),
     "b": (0.10, 0.35, 1.00),  # B → blue
