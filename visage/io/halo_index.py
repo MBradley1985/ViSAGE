@@ -154,6 +154,85 @@ def _hdf5_centrals(path: Path, box_size: float) -> dict:
     return out
 
 
+# ── Reading the trees, in parallel ───────────────────────────────────
+
+# Memory one reading process may use: the interpreter and its imports, one
+# ~64 MB block being read, and one file's centrals (measured ~0.4 GB on
+# miniUchuu's 54 MB files; kept generous).
+WORKER_BYTES = int(0.6 * 1024**3)
+
+
+def _centrals(path: str, box_size: float) -> dict:
+    """One tree file's centrals (run in a worker process)."""
+    tf = Path(path)
+    return (
+        _hdf5_centrals(tf, box_size)
+        if h5py.is_hdf5(tf)
+        else _lhalo_binary_centrals(tf)
+    )
+
+
+def build_workers(n_files: int) -> int:
+    """Processes to read the tree files with: one per core (the job's
+    allocation on HPC), no more than the files, and as many as fit in what
+    the memory cap leaves free (the snapshots ViSAGE holds now count)."""
+    from visage import system
+    from visage.utils import budget
+
+    try:
+        from visage.parallel.loader import held_bytes
+
+        held = held_bytes()
+    except Exception:
+        held = 0
+    free = budget.cap_bytes() - budget.OVERHEAD_BYTES - held
+    fit = max(1, int(free // WORKER_BYTES))
+    return max(1, min(system.cpu_count(), n_files, fit))
+
+
+def _read_all(tree_files: list[Path], box_size: float, workers):
+    """Each tree file's centrals, in file order (so the index doesn't depend
+    on how many read it).  At most 2 per worker are read ahead, which keeps
+    memory bounded when writing is the slower side."""
+    n = len(tree_files)
+    workers = build_workers(n) if workers is None else max(1, int(workers))
+    if workers <= 1 or n <= 1:
+        for tf in tree_files:
+            yield _centrals(str(tf), box_size)
+        return
+
+    import multiprocessing as mp
+    from collections import deque
+    from concurrent.futures import ProcessPoolExecutor
+
+    from visage import procs
+
+    pool = ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=mp.get_context("spawn"),
+        initializer=procs.watch_parent,
+        initargs=(os.getpid(),),
+    )
+    stop = lambda: procs.stop_pool(pool)  # noqa: E731
+    procs.add_cleanup(stop)
+    try:
+        pending = deque()
+        files = iter(tree_files)
+        for tf in files:
+            pending.append(pool.submit(_centrals, str(tf), box_size))
+            if len(pending) >= 2 * workers:
+                break
+        while pending:
+            per = pending.popleft().result()
+            nxt = next(files, None)
+            if nxt is not None:
+                pending.append(pool.submit(_centrals, str(nxt), box_size))
+            yield per
+    finally:
+        procs.stop_pool(pool)
+        procs.remove_cleanup(stop)
+
+
 # ── Building ─────────────────────────────────────────────────────────
 
 
@@ -163,10 +242,13 @@ def build(
     tree_type: str = "",
     box_size: float = 0.0,
     progress=None,
+    workers: int | None = None,
 ) -> Path:
     """Write the index for `tree_files` to `path` (atomically).  Each tree
-    file is read once; memory is bounded by one file's centrals.
-    `progress(done, total)` is called after each file.
+    file is read once, by `workers` processes at a time (default: as many
+    as the cores and the memory cap allow, see build_workers); memory is
+    bounded by a few files' centrals.  `progress(done, total)` is called
+    after each file.  The index is the same however many workers read it.
 
     Each file's centrals go to a scratch file in the order read; then each
     snapshot's haloes are copied from there into place in the index, which
@@ -195,27 +277,26 @@ def build(
                     "vmax", (0,), np.float32, maxshape=(None,), chunks=True
                 ),
             }
-            for i, tf in enumerate(tree_files):
-                per = (
-                    _hdf5_centrals(tf, box_size)
-                    if h5py.is_hdf5(tf)
-                    else _lhalo_binary_centrals(tf)
-                )
+            for i, per in enumerate(_read_all(tree_files, box_size, workers)):
+                # One write per column per file: the snapshots in order,
+                # back to back (on a parallel filesystem each small write
+                # costs far more than its bytes).
                 spans = {}
+                at = total
                 for snap in sorted(per):
-                    pos, mass, vmax, k = per[snap]
-                    n = len(mass)
-                    for name, arr in (
-                        ("pos", pos),
-                        ("mass", mass),
-                        ("vmax", vmax),
-                    ):
+                    n = len(per[snap][1])
+                    spans[snap] = (at, n)
+                    fields.setdefault(snap, per[snap][3])
+                    at += n
+                if at > total:
+                    order = sorted(per)
+                    for name, j in (("pos", 0), ("mass", 1), ("vmax", 2)):
                         ds = cols[name]
-                        ds.resize(total + n, axis=0)
-                        ds[total : total + n] = arr
-                    spans[snap] = (total, n)
-                    fields.setdefault(snap, k)
-                    total += n
+                        ds.resize(at, axis=0)
+                        ds[total:at] = np.concatenate(
+                            [per[q][j] for q in order]
+                        )
+                    total = at
                 runs.append(spans)
                 del per
                 if progress is not None:
@@ -234,12 +315,13 @@ def build(
                 "mass": dst.create_dataset("mass", (total,), np.float32),
                 "vmax": dst.create_dataset("vmax", (total,), np.float32),
             }
+            srcs = {name: src[name] for name in out}
             cursor = offsets[:-1].copy()
             for spans in runs:
                 for s, (start, n) in sorted(spans.items()):
                     at = int(cursor[s])
                     for name in out:
-                        out[name][at : at + n] = src[name][start : start + n]
+                        out[name][at : at + n] = srcs[name][start : start + n]
                     cursor[s] += n
             dst.create_dataset("offsets", data=offsets)
             field = np.full(last + 1, -1, np.int8)

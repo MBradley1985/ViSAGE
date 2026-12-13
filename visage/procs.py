@@ -128,6 +128,15 @@ def add_cleanup(fn) -> None:
         _cleanups.append(fn)
 
 
+def remove_cleanup(fn) -> None:
+    """Forget a cleanup added with add_cleanup (its work already ended)."""
+    with _lock:
+        try:
+            _cleanups.remove(fn)
+        except ValueError:
+            pass
+
+
 # ── Stopping ─────────────────────────────────────────────────────────
 
 

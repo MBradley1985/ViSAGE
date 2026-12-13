@@ -176,3 +176,43 @@ def test_a_stale_lock_is_taken_over(mini_tree_path, tmp_path):
     assert halo_index.build_once(path, files) is True
     assert not lock.exists()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["haloes.hdf5"]
+
+
+def test_parallel_build_gives_the_same_index(mini_tree_path, tmp_path):
+    """Tree files read by several processes give the index one process
+    does, byte for byte, and leave no processes behind."""
+    import h5py
+    import psutil
+
+    files = _files(mini_tree_path) * 4  # the same file four times
+    one = halo_index.build(tmp_path / "one.hdf5", files, workers=1)
+    many = halo_index.build(tmp_path / "many.hdf5", files, workers=3)
+    with h5py.File(one) as a, h5py.File(many) as b:
+        for k in ("pos", "mass", "vmax", "offsets", "mass_field"):
+            np.testing.assert_array_equal(a[k][:], b[k][:])
+        assert a.attrs["sources"] == b.attrs["sources"]
+    left = [
+        c.cmdline()
+        for c in psutil.Process().children(recursive=True)
+        # The session's own watchers (they end with it): ViSAGE's reaper
+        # and multiprocessing's resource tracker.
+        if not any(
+            w in " ".join(c.cmdline())
+            for w in ("visage._reaper", "resource_tracker")
+        )
+    ]
+    assert not left
+
+
+def test_workers_fit_the_memory_cap(monkeypatch):
+    from visage import system
+    from visage.utils import budget
+
+    monkeypatch.setattr(system, "cpu_count", lambda: 64)
+    budget.set_cap_gb(4)
+    try:
+        # 4 GB less the fixed 1 GB leaves room for five 0.6 GB readers.
+        assert halo_index.build_workers(512) == 5
+        assert halo_index.build_workers(2) == 2
+    finally:
+        budget.set_cap_gb(None)
