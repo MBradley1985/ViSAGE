@@ -500,6 +500,53 @@ class SetupRunMixin:
             info["why"] = "only one CPU core"
         return info
 
+    def _sage26_memory(self, vals: dict):
+        """A function giving, for a number of processes, (label, note) on
+        how much memory the SAGE26 run will need (wizard.sage_memory); note
+        is set when that is more than this machine has.  None when the
+        trees can't be read.  Only advice: a run is never stopped."""
+        from visage import system
+        from visage.wizard import sage_memory
+
+        if self._par_path is None:
+            return None
+        try:
+            from visage.io.par_reader import parse_par
+
+            stats = sage_memory.tree_stats(parse_par(self._par_path))
+        except Exception:
+            return None
+        if stats is None:
+            return None
+        histories = any(
+            (_num(vals.get(k, {}).get("value")) or 0) != 0
+            for k in ("SaveFullSFH", "SaveFullMH", "SaveFullICS")
+        )
+        ram = (system.total_memory_bytes() or 0) / 1024**3
+
+        def mem(n: int):
+            total, busiest = sage_memory.estimate(stats, n, histories)
+            label = sage_memory.describe_gb(total)
+            short = ""
+            if ram and total > 0.85 * ram:
+                short = (
+                    f"This run needs {label} of memory on {n} "
+                    f"process{'es' if n > 1 else ''}; this machine has "
+                    f"{ram:.0f} GB. Fewer processes use less (each adds "
+                    "its own working memory); it will still run, more "
+                    "slowly if the machine has to swap."
+                )
+                if busiest > 0.85 * ram:
+                    short = (
+                        f"One process alone needs {sage_memory.describe_gb(busiest)} "
+                        f"for this box's largest forest ({stats[1]:,} haloes); "
+                        f"this machine has {ram:.0f} GB, so it may swap or "
+                        "be stopped by the system. It will still be started."
+                    )
+            return label, short
+
+        return mem
+
     def _sage26_command(self, sage_bin, par) -> list:
         """The command that runs SAGE26: under mpirun with the chosen
         number of processes, or on its own."""
@@ -619,6 +666,7 @@ class SetupRunMixin:
                 {"title": "Physics", "kind": "toggles", "items": tiles}
             )
             mpi = getattr(self, "_mpi", None) or {}
+            mem = self._sage26_memory(vals)
             if mpi.get("ok"):
                 top = mpi["max"]
                 counts = sorted(
@@ -627,7 +675,8 @@ class SetupRunMixin:
                 procs = [
                     {
                         "label": (
-                            "1 process" if n == 1 else f"{n} processes (MPI)"
+                            ("1 process" if n == 1 else f"{n} processes (MPI)")
+                            + (f" · {mem(n)[0]}" if mem else "")
                         ),
                         "value": f"su:np:{n}",
                         "on": n == getattr(self, "_mpi_np", 1),
@@ -653,6 +702,15 @@ class SetupRunMixin:
                     }
                 )
             groups.append(_resolution_group("box"))
+            if mem:
+                n_run = (
+                    int(getattr(self, "_mpi_np", 1) or 1)
+                    if mpi.get("ok")
+                    else 1
+                )
+                _, short = mem(n_run)
+                if short:
+                    note = short
             if not self._status.get("sage26", {}).get("ready"):
                 note = "SAGE26 isn't compiled yet: use Install first."
             run_label = "Run SAGE26"
