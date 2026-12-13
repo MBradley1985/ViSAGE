@@ -16,11 +16,14 @@ from visage.wizard.screens import SetupRunMixin
 
 _SAGE26_REPO = "https://github.com/MBradley1985/SAGE26.git"
 _SAGESWARM_REPO = "https://github.com/MBradley1985/SAGEswarm.git"
-# LightSAGE (upstream repo: sage-home/sage-lightcone) is a third-party
-# package (not ours) — we only clone, build, and run it; we never modify
-# anything inside the checkout.  "LightSAGE" is ViSAGE's display name for
-# it; the clone URL below is the real, unrenameable upstream repo.
-_LIGHTSAGE_REPO = "https://github.com/sage-home/sage-lightcone"
+# LightSAGE is sage-home/sage-lightcone as ViSAGE uses it: a fork that is
+# upstream plus ViSAGE's fixes, each its own commit, with the releases
+# ViSAGE relies on tagged visage-N.  ViSAGE clones, builds and runs it and
+# never modifies the checkout.  A checkout of upstream itself is moved to
+# the fork when it is next updated (_lc_follow_fork); the patches in
+# patches/lightsage/ still apply to one that hasn't been.
+_LIGHTSAGE_REPO = "https://github.com/MBradley1985/LightSAGE"
+_LIGHTSAGE_UPSTREAM = "https://github.com/sage-home/sage-lightcone"
 
 import html as _html_mod
 import re as _re
@@ -1381,6 +1384,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             )
             return
         self._emit(f"Updating {name} at {repo} ...", "info")
+        await self._lc_follow_fork(repo)
         rc = await self._run_cmd(
             ["git", "pull", "--ff-only", "--recurse-submodules"], cwd=repo
         )
@@ -1922,10 +1926,42 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             **self._family_dirs,
         }[mode]
 
+    async def _lc_follow_fork(self, repo: Path | None) -> None:
+        """Point a LightSAGE checkout of upstream at ViSAGE's fork (upstream
+        stays as the remote 'upstream'), so updates bring the fork's fixes.
+        The fork is upstream plus commits, so a clean checkout of upstream
+        fast-forwards onto it."""
+        if repo is None or Path(repo) != Path(self._lc_dir or ""):
+            return
+        rc, url = await self._git_capture(
+            ["remote", "get-url", "origin"], repo
+        )
+        if rc != 0:
+            return
+        url = url.strip().removesuffix(".git").rstrip("/")
+        if url.lower() != _LIGHTSAGE_UPSTREAM.lower():
+            return
+        await self._git_capture(
+            ["remote", "set-url", "origin", _LIGHTSAGE_REPO], repo
+        )
+        rc, _ = await self._git_capture(
+            ["remote", "get-url", "upstream"], repo
+        )
+        if rc != 0:
+            await self._git_capture(
+                ["remote", "add", "upstream", _LIGHTSAGE_UPSTREAM], repo
+            )
+        self._emit(
+            "LightSAGE now updates from ViSAGE's fork "
+            f"({_LIGHTSAGE_REPO}); upstream is kept as 'upstream'.",
+            "info",
+        )
+
     async def _check_update_inline(self, mode: str) -> None:
         """Check for update on the button itself: it spins while checking
         GitHub, then says what it found (and becomes Update if behind)."""
         self._set_action(mode, "update", busy=True, sub="Checking GitHub ...")
+        await self._lc_follow_fork(self._repo_of(mode))
         st = await self._git_status(self._repo_of(mode))
         where = f"{st['branch']} @ {st['short']}" if st["short"] else ""
         if not st["repo"]:
@@ -1979,6 +2015,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._set_action(
             mode, "pull", busy=True, sub="Updating from GitHub ..."
         )
+        await self._lc_follow_fork(repo)
         rc, _ = await self._git_capture(
             ["pull", "--ff-only", "--recurse-submodules"], repo
         )

@@ -40,3 +40,55 @@ def test_build_script_is_valid_bash(tmp_path):
         c._LC_BUILD_SCRIPT_TEMPLATE.format(lc_dir="/x", patch_dir="/y")
     )
     assert subprocess.run(["bash", "-n", str(path)]).returncode == 0
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_an_upstream_checkout_moves_to_the_fork(tmp_path):
+    """ViSAGE clones its LightSAGE fork; a checkout of upstream itself is
+    pointed at the fork when it is next updated, upstream kept as a remote,
+    and nothing else is touched."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from visage.wizard import controller as c
+
+    assert c._LIGHTSAGE_REPO.endswith("/MBradley1985/LightSAGE")
+
+    def git(*a, cwd):
+        return subprocess.run(
+            ["git", *a], cwd=cwd, capture_output=True, text=True
+        ).stdout.strip()
+
+    lc = tmp_path / "LightSAGE"
+    lc.mkdir()
+    git("init", "-q", cwd=lc)
+    git("remote", "add", "origin", c._LIGHTSAGE_UPSTREAM + ".git", cwd=lc)
+    other = tmp_path / "SAGE26"
+    other.mkdir()
+    git("init", "-q", cwd=other)
+    git("remote", "add", "origin", c._LIGHTSAGE_UPSTREAM, cwd=other)
+
+    async def capture(args, cwd):
+        p = subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True
+        )
+        return p.returncode, p.stdout
+
+    said = []
+    wiz = SimpleNamespace(
+        _lc_dir=lc, _git_capture=capture, _emit=lambda m, k: said.append(m)
+    )
+    follow = c.WizardController._lc_follow_fork
+    asyncio.run(follow(wiz, other))  # not the LightSAGE checkout
+    assert (
+        git("remote", "get-url", "origin", cwd=other) == c._LIGHTSAGE_UPSTREAM
+    )
+    asyncio.run(follow(wiz, lc))
+    assert git("remote", "get-url", "origin", cwd=lc) == c._LIGHTSAGE_REPO
+    assert (
+        git("remote", "get-url", "upstream", cwd=lc) == c._LIGHTSAGE_UPSTREAM
+    )
+    assert said and "fork" in said[0]
+    said.clear()
+    asyncio.run(follow(wiz, lc))  # already the fork: nothing more
+    assert not said
