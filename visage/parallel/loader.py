@@ -104,6 +104,13 @@ def held_bytes() -> int:
     return sum(c.nbytes for c in list(_CACHES))
 
 
+def trim_caches() -> None:
+    """Drop snapshots until every cache is within the budget again (each
+    keeps the one it served last)."""
+    for cache in list(_CACHES):
+        cache.trim()
+
+
 class _SnapshotCache:
     """LRU snapshot cache bounded by memory, not by entry count.
 
@@ -180,6 +187,18 @@ class _SnapshotCache:
             self._sizes[snap_num] += nbytes
             self._bytes += nbytes
             evicted = self._evict_locked(keep=snap_num) if nbytes > 0 else []
+        for snap in evicted:
+            if self._on_evict is not None:
+                self._on_evict(snap)
+
+    def trim(self) -> None:
+        """Drop the oldest snapshots while over budget (keeping the one
+        used last)."""
+        with self._lock:
+            if not self._items:
+                return
+            keep = next(reversed(self._items))
+            evicted = self._evict_locked(keep=keep)
         for snap in evicted:
             if self._on_evict is not None:
                 self._on_evict(snap)

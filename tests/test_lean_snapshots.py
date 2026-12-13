@@ -215,3 +215,72 @@ def test_memory_cap_setting(monkeypatch):
     finally:
         budget.set_cap_gb(None)
     assert budget.used_bytes() > 0
+
+
+def test_hd_gets_what_the_cap_leaves(monkeypatch):
+    from visage.hd import settings
+    from visage.parallel import loader as ld
+    from visage.utils import budget
+
+    s = dict(settings.PRESETS["crazy"])
+    monkeypatch.setattr(ld, "held_bytes", lambda: 0)
+    budget.set_cap_gb(8)
+    try:
+        assert settings.effective_mb(s) == s["memory_mb"]  # room: as set
+        budget.set_cap_gb(4)
+        room = (
+            budget.cap_bytes()
+            - budget.OVERHEAD_BYTES
+            - budget.DRAW_RESERVE_BYTES
+        ) // 1024**2
+        assert settings.effective_mb(s) == min(s["memory_mb"], room)
+        monkeypatch.setattr(ld, "held_bytes", lambda: 1024**3)
+        assert settings.effective_mb(s) == min(s["memory_mb"], room - 1024)
+        models, cache = settings.split(s)
+        assert models + cache == settings.effective_mb(s) - settings.SETUP_MB
+    finally:
+        budget.set_cap_gb(None)
+
+
+def test_hd_open_shrinks_the_snapshot_caches(monkeypatch):
+    from visage.parallel import loader as ld
+    from visage.utils import budget
+
+    class Snap:
+        def __init__(self, n):
+            self.a = np.zeros(n, np.uint8)
+
+    monkeypatch.setattr(ld, "snapshot_bytes", lambda e: e[0].a.nbytes)
+    cache = ld._SnapshotCache(10**10, lambda s: (Snap(200 * 1024**2),))
+    for s in range(3):
+        cache.get(s)
+    assert len(cache._items) == 3
+    budget.set_hd_open(True)
+    try:
+        ld.trim_caches()
+        assert list(cache._items) == [2]  # only the snapshot in use
+    finally:
+        budget.set_hd_open(False)
+
+
+def test_hpc_mode_budget(monkeypatch):
+    from visage import system
+    from visage.utils import budget
+
+    budget.set_cap_gb(None)
+    for k in ("VISAGE_MEMORY_GB", "VISAGE_HPC", "SLURM_JOB_ID"):
+        monkeypatch.delenv(k, raising=False)
+    for k in ("SLURM_MEM_PER_NODE", "SLURM_MEM_PER_CPU", "SLURM_CPUS_ON_NODE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(system, "total_memory_bytes", lambda: 512 * 1024**3)
+    assert not budget.hpc_mode() and budget.cap_gb() == 4.0
+    monkeypatch.setenv("SLURM_JOB_ID", "123")  # inside a Slurm job
+    assert budget.hpc_mode() and budget.cap_gb() == 20.0
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", str(8 * 1024))  # --mem=8G
+    assert budget.cap_gb() == round(0.85 * 8, 1)
+    monkeypatch.setenv("VISAGE_MEMORY_GB", "12")  # asked for: wins
+    assert budget.cap_gb() == 12.0
+    monkeypatch.delenv("SLURM_JOB_ID")
+    monkeypatch.delenv("VISAGE_MEMORY_GB")
+    monkeypatch.setenv("VISAGE_HPC", "1")  # --hpc anywhere
+    assert budget.hpc_mode() and budget.cap_gb() == round(0.85 * 8, 1)

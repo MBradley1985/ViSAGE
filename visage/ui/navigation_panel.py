@@ -4695,6 +4695,43 @@ def build_navigation_panel(server, scene: Scene) -> None:
         "nb_tok": None,  # the neighbouring-snapshot builds in progress
     }
 
+    # HD shares the memory cap (visage.utils.budget): while it is open the
+    # snapshot caches keep only the snapshot in use, and HD's limit is what
+    # the cap leaves (hd.settings.effective_mb).  The other snapshots come
+    # back from disk, in the background, once HD closes.
+    def _hd_memory(on: bool) -> None:
+        from visage.parallel.loader import trim_caches
+        from visage.utils import budget as _budget
+
+        if bool(on) == _budget.hd_open():
+            return
+        _budget.set_hd_open(on)
+        if on:
+            trim_caches()
+            if _hd["cache"] is not None:
+                from visage.hd.group import default_cache_budget
+
+                _hd["cache"].set_budget(default_cache_budget())
+            # If HD never opens (no selection, cancelled), give the
+            # snapshots their room back.
+            loop = _running_loop()
+            if loop is not None:
+                loop.call_later(
+                    5.0,
+                    lambda: _hd_memory(
+                        bool(state.hd_building) or bool(state.hd_active)
+                    ),
+                )
+        else:
+            try:
+                scene.active_model.loader.preload_all()
+            except Exception:
+                pass
+
+    @state.change("hd_building", "hd_active")
+    def _hd_memory_follows(**_):
+        _hd_memory(bool(state.hd_building) or bool(state.hd_active))
+
     def _hd_cache():
         if _hd["cache"] is None:
             from visage.hd.group import BuildCache, default_cache_budget
@@ -4913,6 +4950,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
             state.notice_color = "warning"
             state.notice_show = True
             return
+        # Make HD's room in the memory cap before anything is planned.
+        _hd_memory(True)
         # (HD isolates; turning it off goes back to Isolate only if it was.)
         _hd["was_isolated"] = bool(state.isolate_active)
 

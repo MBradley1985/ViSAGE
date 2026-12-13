@@ -446,6 +446,43 @@ def _app(par: str, n_jobs: int | None) -> dict:
         await _action("colour_by_ssfr", _set(galaxy_color_mode="ssfr"))
         if m.snap_count > 1:
             await _action("change_snapshot", _set(snap_num=m.current_snap - 1))
+
+        # HD of the most massive galaxy (its group), within the memory cap.
+        if state.has("hd_available") and state.hd_available:
+            import numpy as np
+
+            from visage.hd import settings as hd_settings
+            from visage.utils import budget
+
+            _, gal = m.loader.get(m.current_snap)
+            state.nav_gal_idx = int(np.argmax(gal.stellar_mass))
+            state.flush()
+            await asyncio.sleep(1.0)
+            t0 = time.perf_counter()
+            server.controller.toggle_hd()
+            state.flush()
+            await asyncio.sleep(0.2)
+            while state.hd_building and time.perf_counter() - t0 < 300:
+                await asyncio.sleep(0.2)
+            out["hd"] = dict(
+                build_s=time.perf_counter() - t0,
+                active=bool(state.hd_active),
+                hd_mb=hd_settings.effective_mb(hd_settings.load()),
+                preset_mb=hd_settings.load()["memory_mb"],
+                held_while_open_bytes=int(loader.cache_nbytes),
+                cap_gb=budget.cap_gb(),
+            )
+            frame_delivery.render_jpeg(win, QUALITY, grabbers)
+            out["peak_rss_with_hd_gb"] = _peak_rss_gb()
+            print(
+                f"   HD: built in {out['hd']['build_s']:.1f} s "
+                f"(active {out['hd']['active']}) with "
+                f"{out['hd']['hd_mb']} MB of {out['hd']['preset_mb']} MB",
+                flush=True,
+            )
+            server.controller.toggle_hd()
+            state.flush()
+            await asyncio.sleep(1.0)
         watcher.cancel()
 
     asyncio.run(main())

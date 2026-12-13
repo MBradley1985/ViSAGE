@@ -545,7 +545,11 @@ def test_hd_settings_stay_under_the_limit(tmp_path, monkeypatch):
     )
     assert s["memory_mb"] < settings.LIMIT_MB and s["max_models"] == 100
     assert settings.load() == s
-    assert sum(settings.split(s)) + settings.SETUP_MB == s["memory_mb"]
+    # The split is of what HD gets: its limit, within the memory cap.
+    assert sum(settings.split(s)) + settings.SETUP_MB == settings.effective_mb(
+        s
+    )
+    assert settings.effective_mb(s) <= s["memory_mb"]
     # Render resolution: Standard by default, Retina only when asked for.
     assert s["render"] == settings.PRESETS[settings.DEFAULT]["render"]
     assert settings.save(dict(s, render="retina"))["render"] == "retina"

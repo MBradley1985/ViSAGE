@@ -84,21 +84,37 @@ def test_memory_and_cpus_detected():
     assert 1 <= system.default_workers() <= system.cpu_count()
 
 
-def test_default_cache_is_half_of_detected_memory(monkeypatch):
-    monkeypatch.delenv("VISAGE_CACHE_GB", raising=False)
-    monkeypatch.setattr(system, "total_memory_bytes", lambda: 32 * 1024**3)
-    assert loader.default_cache_bytes() == 16 * 1024**3
+def _laptop(monkeypatch):
+    from visage.utils import budget
+
+    budget.set_cap_gb(None)
+    for k in (
+        "VISAGE_CACHE_GB",
+        "VISAGE_MEMORY_GB",
+        "VISAGE_HPC",
+        "SLURM_JOB_ID",
+    ):
+        monkeypatch.delenv(k, raising=False)
+    return budget
 
 
-def test_default_cache_env_override(monkeypatch):
-    monkeypatch.setenv("VISAGE_CACHE_GB", "3")
-    assert loader.default_cache_bytes() == 3 * 1024**3
+def test_default_cache_is_the_budgets_share(monkeypatch):
+    # The memory cap (visage.utils.budget), not the machine's RAM, sizes it.
+    budget = _laptop(monkeypatch)
+    for ram in (32 * 1024**3, None):
+        monkeypatch.setattr(system, "total_memory_bytes", lambda r=ram: r)
+        assert loader.default_cache_bytes() == budget.cache_bytes()
+    assert budget.cache_bytes() == (
+        4 * 1024**3 - budget.OVERHEAD_BYTES - budget.DRAW_RESERVE_BYTES
+    )
 
 
-def test_default_cache_floor_when_memory_unknown(monkeypatch):
-    monkeypatch.delenv("VISAGE_CACHE_GB", raising=False)
-    monkeypatch.setattr(system, "total_memory_bytes", lambda: None)
-    assert loader.default_cache_bytes() == 4 * 1024**3
+def test_default_cache_env_override_stays_within_the_budget(monkeypatch):
+    budget = _laptop(monkeypatch)
+    monkeypatch.setenv("VISAGE_CACHE_GB", "1")
+    assert loader.default_cache_bytes() == 1 * 1024**3
+    monkeypatch.setenv("VISAGE_CACHE_GB", "64")
+    assert loader.default_cache_bytes() == budget.cache_bytes()
 
 
 def test_system_summary_mentions_cpus_and_ram():

@@ -115,6 +115,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--hpc",
+        action="store_true",
+        help=(
+            "HPC mode: a 20 GB memory budget (within the job's allocation). "
+            "On automatically inside a Slurm job."
+        ),
+    )
+    p.add_argument(
         "--cache-gb",
         type=float,
         default=None,
@@ -245,6 +253,9 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.hpc:
+        # Worker processes and relaunches read it from the environment.
+        os.environ["VISAGE_HPC"] = "1"
     if args.memory_gb is not None:
         from visage.utils import budget
 
