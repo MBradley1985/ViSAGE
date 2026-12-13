@@ -97,11 +97,11 @@ _CROWD_REACH = 8.0
 # worked through in slabs of about _CROWD_SLAB galaxies (a KD-tree over the
 # slab, searched from every galaxy whose glow can reach it), each slab's
 # galaxies in chunks of about _CROWD_PAIRS expected pairs (~100 MB of
-# working arrays), _CROWD_THREADS chunks at once (the KD-tree releases the
-# GIL).  Every pair is counted once, as in one search over the whole box.
+# working arrays), a chunk per thread (the KD-tree releases the GIL), as
+# many threads as cores and memory allow.  Every pair is counted once, as in one search over the whole box.
 _CROWD_SLAB = 1_000_000
 _CROWD_PAIRS = 1_000_000
-_CROWD_THREADS = 4
+_CROWD_THREAD_BYTES = 128 * 1024**2
 
 
 def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
@@ -159,10 +159,15 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     density = n / max(float(np.prod(np.maximum(span, 1e-6))), 1e-12)
     from visage.utils import budget
 
-    # On HPC every core the job was given; on a laptop a few, leaving the
-    # rest to the view.
-    most = system.cpu_count() if budget.hpc_mode() else _CROWD_THREADS
-    workers = max(1, min(most, system.cpu_count()))
+    # Every core (on a desktop all but the view's), as many threads as the
+    # memory still free under the cap holds (each ~_CROWD_THREAD_BYTES).
+    cores = system.cpu_count()
+    most = cores if budget.hpc_mode() else max(1, cores - 1)
+    used = budget.used_bytes()
+    if used:
+        free = max(0, budget.cap_bytes() - used)
+        most = min(most, max(1, free // _CROWD_THREAD_BYTES))
+    workers = max(1, most)
 
     def slabs():
         if cuts is None:

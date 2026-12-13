@@ -646,6 +646,18 @@ def read_rows(ds, rows: np.ndarray) -> np.ndarray:
         return out
     order = np.argsort(rows, kind="stable")
     srt = rows[order]
+    from visage.io.sage_files import MergedDataset
+
+    if isinstance(ds, MergedDataset):
+        from visage.io import rank_reads
+
+        # Many rank files: each file's rows read in parallel (the same
+        # values, placed as below).
+        got = rank_reads.rows(ds._parts, ds._offsets, srt)
+        if got is not None:
+            for lo, hi, values in got:
+                out[order[lo:hi]] = values
+            return out
     row_bytes = max(1, int(np.prod(ds.shape[1:], dtype=np.int64)))
     row_bytes *= ds.dtype.itemsize
     block = max(1, _BLOCK_BYTES // row_bytes)

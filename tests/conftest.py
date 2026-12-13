@@ -15,6 +15,8 @@ from visage.io.halo_reader import HALO_DTYPE
 # Background snapshot loads on threads in tests (each loader would start its
 # own reader processes otherwise); the reader-process tests turn them on.
 os.environ.setdefault("VISAGE_READERS", "0")
+# Rank files read in turn too (test_rank_reads turns the pool on).
+os.environ.setdefault("VISAGE_RANK_READERS", "0")
 
 FIXTURE_DIR = Path(__file__).parent / "data"
 

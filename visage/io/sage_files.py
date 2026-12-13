@@ -141,7 +141,12 @@ class MergedDataset:
         return self.shape[0]
 
     def __array__(self, dtype=None, copy=None):
-        out = np.concatenate([np.asarray(p) for p in self._parts])
+        from visage.io import rank_reads
+
+        # Many rank files: read in parallel (the same array).
+        out = rank_reads.whole(self._parts)
+        if out is None:
+            out = np.concatenate([np.asarray(p) for p in self._parts])
         return out if dtype is None else out.astype(dtype)
 
     def _rows(self, rows) -> np.ndarray:

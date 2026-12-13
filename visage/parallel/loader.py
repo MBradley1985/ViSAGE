@@ -262,8 +262,7 @@ class _SnapshotCache:
 
 # A worker's own cost (the interpreter and its imports, measured ~80 MB).
 READER_BASE_BYTES = 128 * 1024**2
-# Most readers, and the share of the snapshot cache they may take.
-MAX_READERS = 8
+# The share of the snapshot cache reader processes may take.
 READER_SHARE = 1 / 3
 
 _reader_loaders: dict = {}
@@ -290,7 +289,7 @@ def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
 
 def reader_count(snapshot_bytes_: int) -> int:
     """Readers for snapshots of about this size: one per core (less one for
-    the view), up to MAX_READERS (no limit on HPC), as many as fit in
+    the view), as many as fit in
     READER_SHARE of the snapshot cache's share (each peaks at
     LOAD_PEAK_FACTOR times a snapshot while reading it, and one more copy
     is handed over)."""
@@ -298,9 +297,8 @@ def reader_count(snapshot_bytes_: int) -> int:
         (budget.LOAD_PEAK_FACTOR + 1.0) * max(0, int(snapshot_bytes_))
     )
     room = int(READER_SHARE * budget.cache_bytes()) // max(per, 1)
-    # On HPC every core the job was given (it asked for them).
-    most = system.cpu_count() - 1 if budget.hpc_mode() else MAX_READERS
-    return max(0, min(system.cpu_count() - 1, most, room))
+    # Every core but the view's, as many as memory allows (HPC or not).
+    return max(0, min(system.cpu_count() - 1, room))
 
 
 def _note(halos, galaxies) -> None:
@@ -470,9 +468,7 @@ class SnapshotLoader:
             )
 
         self._executor = ThreadPoolExecutor(
-            max_workers=max(
-                2, prefetch_radius * 2, MAX_READERS, system.cpu_count()
-            )
+            max_workers=max(2, prefetch_radius * 2, system.cpu_count())
         )
         # Background loads at once: on threads as before; with reader
         # processes, one per reader (set when the pool starts).
@@ -706,11 +702,20 @@ class SnapshotLoader:
             if n < 1:
                 return None
             self._bg_slots = BoundedSemaphore(n)
+            from visage.io import rank_reads
+
+            # Each reader process reads its snapshot's rank files with its
+            # share of the cores, so together they use all of them.
+            share = (
+                max(1, rank_reads.readers() // n)
+                if rank_reads.readers()
+                else 0
+            )
             self._pool = pool = ProcessPoolExecutor(
                 max_workers=n,
                 mp_context=mp.get_context("spawn"),
-                initializer=procs.watch_parent,
-                initargs=(os.getpid(),),
+                initializer=_reader_init,
+                initargs=(os.getpid(), share),
             )
             # Released however the loader ends: shutdown, ViSAGE closing,
             # or the loader simply dropped.
@@ -749,3 +754,14 @@ class SnapshotLoader:
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
         self._stop_pool()
+
+
+def _reader_init(parent_pid: int, rank_readers: int) -> None:
+    """A reader process: ends with ViSAGE; reads rank files with its share
+    of the cores (one: in turn)."""
+    from visage import procs
+
+    os.environ["VISAGE_RANK_READERS"] = str(
+        rank_readers if rank_readers > 1 else 0
+    )
+    procs.watch_parent(parent_pid)

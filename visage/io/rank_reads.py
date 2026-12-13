@@ -1,0 +1,148 @@
+"""Reading a column's rank files in parallel.
+
+A big MPI run writes each snapshot over many rank files (miniUchuu: 64),
+and reading them one after another leaves every core but one idle: waiting
+on a parallel filesystem and decompressing gzip on one core.  Here each
+rank file's part is read by a pool of worker processes, each opening its own
+files, and the parts are joined in rank order, so the result is exactly what
+reading them in turn gives.
+
+Used by MergedDataset (sage_files) for whole columns and by read_rows
+(galaxy_reader) for chosen rows.  Off inside worker processes (no pools
+within pools), for runs of fewer than MIN_PARTS rank files, and with
+VISAGE_RANK_READERS=0; that variable can also set the number of readers.
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import os
+import threading
+
+import numpy as np
+
+MIN_PARTS = 4
+_POOL: dict = {"pool": None, "n": 0}
+_LOCK = threading.Lock()
+_OPEN: dict = {}  # in a worker: path -> open h5py.File
+_IN_READER = False
+
+
+def _init_reader(parent_pid: int) -> None:
+    global _IN_READER
+    _IN_READER = True
+    from visage import procs
+
+    procs.watch_parent(parent_pid)
+
+
+def readers() -> int:
+    """How many reader processes: every core on HPC (the job's), else all
+    but one; 0 when off."""
+    env = os.environ.get("VISAGE_RANK_READERS")
+    if env is not None:
+        try:
+            return max(0, int(env))
+        except ValueError:
+            pass
+    if _IN_READER:  # a rank reader itself: no pools within pools
+        return 0
+    from visage import system
+    from visage.utils import budget
+
+    cores = system.cpu_count()
+    return cores if budget.hpc_mode() else max(0, cores - 1)
+
+
+def _pool():
+    n = readers()
+    if n < 2:
+        return None
+    with _LOCK:
+        if _POOL["pool"] is not None and getattr(
+            _POOL["pool"], "_broken", False
+        ):
+            _POOL["pool"] = None
+        if _POOL["pool"] is None:
+            from concurrent.futures import ProcessPoolExecutor
+
+            from visage import procs
+
+            _POOL["pool"] = ProcessPoolExecutor(
+                max_workers=n,
+                mp_context=mp.get_context("spawn"),
+                initializer=_init_reader,
+                initargs=(os.getpid(),),
+            )
+            _POOL["n"] = n
+            procs.add_cleanup(stop)
+        return _POOL["pool"]
+
+
+def stop() -> None:
+    from visage import procs
+
+    with _LOCK:
+        pool, _POOL["pool"] = _POOL["pool"], None
+    if pool is not None:
+        procs.stop_pool(pool)
+
+
+def _dataset(path: str, name: str):
+    import h5py
+
+    f = _OPEN.get(path)
+    if f is None or not f.id.valid:
+        f = _OPEN[path] = h5py.File(path, "r")
+    return f[name]
+
+
+def _read_whole(path: str, name: str) -> np.ndarray:
+    """Worker: one rank file's whole column."""
+    return np.asarray(_dataset(path, name))
+
+
+def _read_rows(path: str, name: str, rows: np.ndarray) -> np.ndarray:
+    """Worker: chosen rows (sorted, local) of one rank file's column."""
+    from visage.io.galaxy_reader import read_rows
+
+    return read_rows(_dataset(path, name), rows)
+
+
+def whole(parts: list) -> np.ndarray | None:
+    """The parts (h5py datasets, in rank order) joined, read in parallel;
+    None when parallel reading is off (the caller reads them itself)."""
+    if len(parts) < MIN_PARTS:
+        return None
+    pool = _pool()
+    if pool is None:
+        return None
+    futures = [
+        pool.submit(_read_whole, p.file.filename, p.name) for p in parts
+    ]
+    return np.concatenate([f.result() for f in futures])
+
+
+def rows(parts: list, offsets, srt: np.ndarray) -> list | None:
+    """For sorted global rows `srt`: each part's values for its rows, read
+    in parallel, as [(lo, hi, values)] slices of srt; None when off."""
+    if len(parts) < MIN_PARTS:
+        return None
+    pool = _pool()
+    if pool is None:
+        return None
+    jobs = []
+    for start, p in zip(offsets[:-1], parts, strict=True):
+        n = p.shape[0]
+        lo = int(np.searchsorted(srt, start))
+        hi = int(np.searchsorted(srt, start + n))
+        if hi > lo:
+            local = srt[lo:hi] - int(start)
+            jobs.append(
+                (
+                    lo,
+                    hi,
+                    pool.submit(_read_rows, p.file.filename, p.name, local),
+                )
+            )
+    return [(lo, hi, f.result()) for lo, hi, f in jobs]

@@ -287,6 +287,8 @@ def main(argv: list[str] | None = None) -> None:
     # A headless GPU node draws on its GPU (EGL), not in software; worker
     # processes and the bench's parts inherit it from the environment.
     system.use_gpu_when_headless()
+    # On the CPU, draw with every core.
+    system.software_render_threads()
     tuned = system.tune_for_interactivity()
     if tuned:
         print(f"Tuning   : {', '.join(tuned)}")

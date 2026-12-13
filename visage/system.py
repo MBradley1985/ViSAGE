@@ -244,6 +244,14 @@ def prefer_offscreen_rendering() -> bool:
     return False
 
 
+def software_render_threads() -> None:
+    """When OpenGL runs on the CPU (Mesa's llvmpipe: no GPU, or a GPU with
+    no OpenGL), have it draw with every core; left alone it uses a few.  It
+    has no effect on a GPU.  Call before the first render window is made; a
+    choice already made in LP_NUM_THREADS is kept."""
+    os.environ.setdefault("LP_NUM_THREADS", str(cpu_count()))
+
+
 def use_gpu_when_headless() -> str | None:
     """On a Linux machine with no display but an NVIDIA GPU (an HPC GPU
     node), have VTK draw on the GPU through EGL: left alone it falls back to
