@@ -121,12 +121,15 @@ def test_load_galaxy_snapshot_reads_every_rank(mpi_run):
 
 
 def test_catalogue_export_reads_rows_from_the_right_rank(mpi_run, tmp_path):
-    from visage.utils.catalogue import _read_snap_fields
+    from visage.utils.catalogue import write_catalogue
 
     rows = np.array([0, 5, 11])  # rank 0, rank 2 first, rank 2 last
-    data, _ = _read_snap_fields(mpi_run, 63, rows)
-    assert data["GalaxyIndex"].tolist() == [0, 2000, 2006]
-    assert data["NewField"].tolist() == [0.0, 2000.0, 2006.0]
+    out = tmp_path / "rows.h5"
+    write_catalogue(mpi_run, 63, "z=0", rows, out, "hdf5")
+    with h5py.File(out) as f:
+        g = f["Galaxies"]
+        assert g["GalaxyIndex"][()].tolist() == [0, 2000, 2006]
+        assert g["NewField"][()].tolist() == [0.0, 2000.0, 2006.0]
 
 
 def test_serial_run_is_untouched(mini_hdf5_path):
