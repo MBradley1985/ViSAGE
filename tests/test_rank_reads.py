@@ -25,7 +25,14 @@ def _run(tmp_path, ranks=5):
     return tmp_path / "model_0.hdf5"
 
 
+def _share_everything(monkeypatch):
+    """Small test runs are shared out too, in small blocks."""
+    monkeypatch.setattr(rank_reads, "MIN_VALUES", 0)
+    monkeypatch.setattr(rank_reads, "MIN_BLOCK", 37)
+
+
 def test_parallel_reads_match(tmp_path, monkeypatch):
+    _share_everything(monkeypatch)
     first = _run(tmp_path)
     rows = np.random.default_rng(5).choice(1000, 300, replace=False)
     got = {}
@@ -53,9 +60,10 @@ def test_parallel_reads_match(tmp_path, monkeypatch):
     assert not left
 
 
-def test_few_rank_files_read_in_turn(tmp_path, monkeypatch):
+def test_small_reads_stay_here(tmp_path, monkeypatch):
+    """Too little to read to be worth sharing out: read here."""
     monkeypatch.setenv("VISAGE_RANK_READERS", "3")
-    first = _run(tmp_path, ranks=2)  # fewer than MIN_PARTS
+    first = _run(tmp_path, ranks=2)
     with open_snapshot(first, 63) as grp:
         assert rank_reads.whole(grp["Mvir"]._parts) is None
 
@@ -63,6 +71,7 @@ def test_few_rank_files_read_in_turn(tmp_path, monkeypatch):
 def test_several_columns_file_by_file(tmp_path, monkeypatch):
     """Columns read together, a rank file per worker, equal those read
     one at a time: whole, and at rows in any order."""
+    _share_everything(monkeypatch)
     first = _run(tmp_path, ranks=6)
     rows = np.random.default_rng(6).permutation(900)[:400]
     names = ["Mvir", "Posx", "SFHMassDisk"]
@@ -79,3 +88,62 @@ def test_several_columns_file_by_file(tmp_path, monkeypatch):
         np.testing.assert_array_equal(w0[name], w3[name])
         np.testing.assert_array_equal(r0[name], r3[name])
         np.testing.assert_array_equal(r3[name], w0[name][sel])
+
+
+def test_a_single_file_is_read_in_blocks(tmp_path, monkeypatch):
+    """A run written to one file is shared out a block of rows per job:
+    the same values as reading it here."""
+    from visage.io.galaxy_reader import _read_columns, read_rows
+
+    _share_everything(monkeypatch)
+    monkeypatch.setattr(rank_reads, "on_shared_filesystem", lambda p: True)
+    first = _run(tmp_path, ranks=1)
+    names = ["Mvir", "Posx", "SFHMassDisk"]
+    monkeypatch.setenv("VISAGE_RANK_READERS", "3")
+    seen = []
+    real = rank_reads.read
+    monkeypatch.setattr(
+        rank_reads, "read", lambda *a, **k: seen.append(1) or real(*a, **k)
+    )
+    try:
+        with open_snapshot(first, 63) as grp:
+            n = len(grp["Mvir"])
+            sel = np.random.default_rng(2).permutation(n)[: n // 2]
+            whole = _read_columns(grp, names)
+            picked = _read_columns(grp, names, sel)
+            one = read_rows(grp["Posx"], sel)
+            for name in names:
+                np.testing.assert_array_equal(
+                    whole[name], np.asarray(grp[name])
+                )
+                np.testing.assert_array_equal(
+                    picked[name], np.asarray(grp[name])[sel]
+                )
+            np.testing.assert_array_equal(one, np.asarray(grp["Posx"])[sel])
+    finally:
+        rank_reads.stop()
+    assert seen  # shared out, not read here
+
+
+def test_a_local_single_file_is_read_here(tmp_path, monkeypatch):
+    """One file on a local disk reads faster in-process than shared out."""
+    _share_everything(monkeypatch)
+    monkeypatch.setenv("VISAGE_RANK_READERS", "3")
+    monkeypatch.setattr(rank_reads, "on_shared_filesystem", lambda p: False)
+    first = _run(tmp_path, ranks=1)
+    with open_snapshot(first, 63) as grp:
+        assert rank_reads.whole([grp["Mvir"]]) is None
+    assert rank_reads.pool_size() == 0  # no workers started for it
+
+
+def test_which_filesystem():
+    mounts = [
+        "/dev/sda1 / ext4 rw 0 0",
+        "10.0.0.1@o2ib:/fred /fred lustre rw 0 0",
+        "tmpfs /tmp tmpfs rw 0 0",
+    ]
+    kind = rank_reads.mount_kind
+    assert kind("/fred/oz004/run", mounts) == "lustre"
+    assert kind("/home/me", mounts) == "ext4"
+    assert kind("/tmp/x", mounts) == "tmpfs"
+    assert kind("/fredx/a", mounts) == "ext4"  # not inside /fred

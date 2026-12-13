@@ -646,17 +646,16 @@ def read_rows(ds, rows: np.ndarray) -> np.ndarray:
         return out
     order = np.argsort(rows, kind="stable")
     srt = rows[order]
+    from visage.io import rank_reads
     from visage.io.sage_files import MergedDataset
 
-    if isinstance(ds, MergedDataset):
-        from visage.io import rank_reads
-
-        # Many rank files: each file's rows read in parallel (the same
-        # values, placed as below).
-        got = rank_reads.rows(ds._parts, ds._offsets, srt)
+    # Read in parallel by the reader workers (a rank file, or a block of
+    # rows, per job): the same values, placed as below.
+    parts = ds._parts if isinstance(ds, MergedDataset) else [ds]
+    if all(isinstance(p, h5py.Dataset) for p in parts):
+        got = rank_reads.rows(parts, srt)
         if got is not None:
-            for lo, hi, values in got:
-                out[order[lo:hi]] = values
+            out[order] = got
             return out
     row_bytes = max(1, int(np.prod(ds.shape[1:], dtype=np.int64)))
     row_bytes *= ds.dtype.itemsize
@@ -670,11 +669,12 @@ def read_rows(ds, rows: np.ndarray) -> np.ndarray:
             uniq, inverse = np.unique(srt[lo:hi] - start, return_inverse=True)
             out[order[lo:hi]] = part[uniq][inverse]
             continue
-        b0 = 0
+        last = int(srt[hi - 1]) - start + 1 if hi > lo else 0
         while lo < hi:
-            first = int(srt[lo]) - start
-            b0 = first - first % block
-            b1 = min(b0 + block, n)
+            # From the first row wanted to the last (or a block's worth):
+            # nothing outside them is read.
+            b0 = int(srt[lo]) - start
+            b1 = min(b0 + block, n, last)
             stop = np.searchsorted(srt, start + b1, side="left", sorter=None)
             stop = min(stop, hi)
             chunk = part[b0:b1]
@@ -684,13 +684,30 @@ def read_rows(ds, rows: np.ndarray) -> np.ndarray:
 
 
 def _read_columns(grp, names, rows=None) -> dict:
-    """Columns of a snapshot group, whole or at `rows`: rank files read
-    together (MergedGroup.read), or one at a time from a single file."""
+    """Columns of a snapshot group, whole or at `rows`, read in parallel
+    (rank files, or blocks of a single file's columns: rank_reads.read),
+    else one at a time."""
     if hasattr(grp, "read"):
         return grp.read(names, rows)
+    from visage.io import rank_reads
+
+    columns = {n: rank_reads.pieces([grp[n]]) for n in names}
     if rows is None:
-        return {n: np.asarray(grp[n]) for n in names}
-    return {n: read_rows(grp[n], rows) for n in names}
+        got = rank_reads.read(columns)
+        return (
+            got if got is not None else {n: np.asarray(grp[n]) for n in names}
+        )
+    rows = np.asarray(rows, dtype=np.int64)
+    order = np.argsort(rows, kind="stable")
+    got = rank_reads.read(columns, rows[order])
+    if got is None:
+        return {n: read_rows(grp[n], rows) for n in names}
+    out = {}
+    for n, v in got.items():
+        back = np.empty_like(v)
+        back[order] = v
+        out[n] = back
+    return out
 
 
 class _ColumnSource:

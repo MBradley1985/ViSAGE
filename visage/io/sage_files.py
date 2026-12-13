@@ -232,34 +232,44 @@ class MergedGroup:
         from visage.io.galaxy_reader import read_rows
 
         names = list(names)
-        if self.offsets is not None and all(
-            self._cols[n]._offsets.shape == self.offsets.shape
-            and (self._cols[n]._offsets == self.offsets).all()
-            for n in names
-        ):
-            if rows is None:
-                got = rank_reads.whole_columns(self, names)
-            else:
-                rows = np.asarray(rows, dtype=np.int64)
-                order = np.argsort(rows, kind="stable")
-                got = rank_reads.column_rows(self, names, rows[order])
-                if got is not None:
-                    for n, v in got.items():
-                        back = np.empty_like(v)
-                        back[order] = v
-                        got[n] = back
+        columns = {n: self._pieces(n) for n in names}
+        if rows is None:
+            got = rank_reads.read(columns)
+        else:
+            rows = np.asarray(rows, dtype=np.int64)
+            order = np.argsort(rows, kind="stable")
+            got = rank_reads.read(columns, rows[order])
             if got is not None:
                 for n, v in got.items():
-                    ds = self._cols[n]
-                    if v.dtype != ds.dtype or v.shape[1:] != ds.shape[1:]:
-                        raise ValueError(
-                            f"a rank file has a different {n!r} from the "
-                            "first (a run written by another SAGE?)"
-                        )
-                return got
+                    back = np.empty_like(v)
+                    back[order] = v
+                    got[n] = back
+        if got is not None:
+            for n, v in got.items():
+                ds = self._cols[n]
+                if v.dtype != ds.dtype or v.shape[1:] != ds.shape[1:]:
+                    raise ValueError(
+                        f"a rank file has a different {n!r} from the "
+                        "first (a run written by another SAGE?)"
+                    )
+            return got
         if rows is None:
             return {n: np.asarray(self._cols[n]) for n in names}
         return {n: read_rows(self._cols[n], rows) for n in names}
+
+    def _pieces(self, name) -> list:
+        """A column's [(file, dataset, rows)], rank by rank, without
+        opening it in every rank file here (the workers do, in parallel)."""
+        from visage.io import rank_reads
+
+        ds = self._cols[name]
+        if ds._open is not None or ds._groups is None:
+            return rank_reads.pieces(ds._parts)
+        rows = np.diff(ds._offsets)
+        return [
+            (g.file.filename, f"{g.name}/{name}", int(n))
+            for g, n in zip(ds._groups, rows, strict=True)
+        ]
 
     def __contains__(self, name) -> bool:
         return name in self._cols
