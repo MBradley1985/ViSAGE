@@ -436,13 +436,22 @@ else
 fi
 
 NJOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
-echo "==> Configuring (tools only, USE_MPI=OFF) ..."
-cmake -B bin -DCMAKE_BUILD_TYPE=Release -DUSE_MPI=OFF $EXTRA .
+# With an MPI compiler and mpirun, build with MPI: the cone is then cut by
+# several ranks (run_lightcone.sh runs it under mpirun; the output is the
+# same as one process's).  bin/visage-mpi records which.
+USE_MPI=OFF
+if command -v mpirun >/dev/null 2>&1 && \
+   {{ command -v mpicxx >/dev/null 2>&1 || command -v mpic++ >/dev/null 2>&1; }}; then
+    USE_MPI=ON
+fi
+echo "==> Configuring (tools only, USE_MPI=$USE_MPI) ..."
+cmake -B bin -DCMAKE_BUILD_TYPE=Release -DUSE_MPI=$USE_MPI $EXTRA .
 echo "==> Building sage2kdtree + cli_lightcone ..."
 make -C bin -j"$NJOBS" sage2kdtree cli_lightcone
 # Which of ViSAGE's patches this build had (bin/ is build output, ignored
 # by git): ViSAGE rebuilds when it ships patches the tools don't have.
 printf '%s\n' "${{TRIED[@]}}" > bin/visage-patches
+echo "$USE_MPI" > bin/visage-mpi
 echo "==> Done: $(ls bin/sage2kdtree bin/cli_lightcone 2>/dev/null)"
 """
 
@@ -492,6 +501,13 @@ DECMIN=0                   # declination min (degrees)
 DECMAX=10                  # declination max (degrees)
 ZMIN=0                     # redshift min
 ZMAX=1                     # redshift max
+# Cut the cone over several MPI ranks (one per core; the job's cores under
+# Slurm) when LightSAGE was built with MPI.  The cone is the same as one
+# process's; off runs it as one process.
+LIGHTCONE_MPI_ENABLED=0
+# gzip + shuffle compress the cone (lossless, as SAGE26's CompressOutputOn):
+# a much smaller file, at the cost of time writing it.
+LIGHTCONE_COMPRESS_ENABLED=0
 OUTDIR="{outdir}"          # ViSAGE's standard output folder (see docs)
 OUTFILE="lightcone.h5"
 
@@ -533,7 +549,10 @@ SED_NOISE_ENABLED=1
 # this script ends, however it ends.
 mkdir -p "$OUTDIR"
 kdtree_out="$OUTDIR/${{OUTFILE%.h5}}-kdtree.h5"
-trap 'rm -f "$kdtree_out"' EXIT
+# sage2kdtree also leaves its intermediate files (about as big as the
+# KD-tree): removed with it.
+kd_base="$OUTDIR/${{OUTFILE%.h5}}"
+trap 'rm -f "$kdtree_out" "$kd_base-bysnap.h5" "$kd_base-depthfirstordered.h5" "$OUTDIR/out_${{OUTFILE%.h5}}-depthfirstordered.h5"' EXIT
 
 echo "==> Stage 1/2: sage2kdtree"
 "$LIGHTCONE_DIR/scripts/sage2kdtree.sh" \\
@@ -543,8 +562,25 @@ echo "==> Stage 1/2: sage2kdtree"
   -o "$kdtree_out"
 
 echo "==> Stage 2/2: cli_lightcone"
+# With MPI chosen (LIGHTCONE_MPI_ENABLED) and LightSAGE built with it
+# (bin/visage-mpi): one rank per core (the job's cores under Slurm).
+if [ "$LIGHTCONE_MPI_ENABLED" = "1" ] && \\
+   [ "$(cat "$LIGHTCONE_DIR/bin/visage-mpi" 2>/dev/null)" = "ON" ] && \\
+   command -v mpirun >/dev/null 2>&1; then
+  np="${{SLURM_CPUS_PER_TASK:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)}}"
+  if [ "$np" -gt 1 ]; then
+    if mpirun --version 2>&1 | grep -q "Open MPI"; then
+      export LIGHTCONE_MPIRUN="mpirun --oversubscribe -np $np"
+    else
+      export LIGHTCONE_MPIRUN="mpirun -np $np"
+    fi
+    echo "    over $np MPI ranks"
+  fi
+fi
+lc_compress=""
+if [ "$LIGHTCONE_COMPRESS_ENABLED" = "1" ]; then lc_compress="--compress"; fi
 "$LIGHTCONE_DIR/scripts/lightcone.sh" \\
-  -d "$kdtree_out" \\
+  -d "$kdtree_out" $lc_compress \\
   --ramin "$RAMIN"   --ramax "$RAMAX" \\
   --decmin "$DECMIN" --decmax "$DECMAX" \\
   --zmin "$ZMIN"     --zmax "$ZMAX" \\

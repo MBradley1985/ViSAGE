@@ -101,6 +101,39 @@ _LC_TOGGLES = [
     ("SED_NOISE_ENABLED", "Survey noise", "Noisy fluxes and errors"),
 ]
 
+
+def _lc_compress_tile(vals: dict) -> dict | None:
+    """The "Compress" option (off by default): gzip + shuffle the cone."""
+    if "LIGHTCONE_COMPRESS_ENABLED" not in vals:
+        return None
+    return {
+        "label": "Compress",
+        "sub": "Smaller file, slower to write",
+        "value": "su:tog:LIGHTCONE_COMPRESS_ENABLED",
+        "on": str(vals["LIGHTCONE_COMPRESS_ENABLED"]["value"]).strip() == "1",
+    }
+
+
+def _lc_mpi_tile(vals: dict) -> dict | None:
+    """The "Use MPI" option (off by default), shown only when the LightSAGE
+    build has MPI (bin/visage-mpi, written by ViSAGE's build)."""
+    if "LIGHTCONE_MPI_ENABLED" not in vals:
+        return None
+    lc_dir = Path(str(vals.get("LIGHTCONE_DIR", {}).get("value", "")))
+    try:
+        built = (lc_dir / "bin" / "visage-mpi").read_text().strip() == "ON"
+    except OSError:
+        built = False
+    if not built:
+        return None
+    return {
+        "label": "Use MPI",
+        "sub": "Cut the cone on every core",
+        "value": "su:tog:LIGHTCONE_MPI_ENABLED",
+        "on": str(vals["LIGHTCONE_MPI_ENABLED"]["value"]).strip() == "1",
+    }
+
+
 _SW_EFFORT = [
     ("quick", "Quick look", 10, 10),
     ("standard", "Standard", 20, 30),
@@ -847,6 +880,13 @@ class SetupRunMixin:
                     "note": no_light,
                 }
             )
+            run_tiles = [
+                t for t in (_lc_compress_tile(vals), _lc_mpi_tile(vals)) if t
+            ]
+            if run_tiles:
+                groups.append(
+                    {"title": "Run", "kind": "toggles", "items": run_tiles}
+                )
             groups.append(_resolution_group("cone"))
             run_label = "Build lightcone"
         else:

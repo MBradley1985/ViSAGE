@@ -698,3 +698,82 @@ def test_wizard_parses_output_file():
     assert out.parent.name == "lightcone_output"
     # lives under the ViSAGE-managed run dir, never the repo
     assert ".visage" in str(out)
+
+
+def test_mpi_is_an_option_off_by_default(tmp_path):
+    """LightSAGE is built with MPI when it can be, but the cone runs over
+    MPI ranks only when chosen (LIGHTCONE_MPI_ENABLED, off by default), and
+    the choice is offered only for an MPI build."""
+    from visage.wizard import controller as c
+    from visage.wizard.screens import _lc_mpi_tile
+
+    build = c._LC_BUILD_SCRIPT_TEMPLATE.format(lc_dir="/lc", patch_dir="/p")
+    assert "-DUSE_MPI=$USE_MPI" in build and "bin/visage-mpi" in build
+    run = c._LC_RUN_SCRIPT_TEMPLATE
+    assert "\nLIGHTCONE_MPI_ENABLED=0\n" in run
+    gate = run[run.index('if [ "$LIGHTCONE_MPI_ENABLED" = "1" ]') :]
+    assert "visage-mpi" in gate.split("then")[0]
+    assert "LIGHTCONE_MPIRUN" in gate
+
+    lc = tmp_path / "LightSAGE"
+    (lc / "bin").mkdir(parents=True)
+    vals = {
+        "LIGHTCONE_DIR": {"value": str(lc)},
+        "LIGHTCONE_MPI_ENABLED": {"value": "0"},
+    }
+    assert _lc_mpi_tile(vals) is None  # no MPI build: not offered
+    (lc / "bin" / "visage-mpi").write_text("OFF\n")
+    assert _lc_mpi_tile(vals) is None
+    (lc / "bin" / "visage-mpi").write_text("ON\n")
+    tile = _lc_mpi_tile(vals)
+    assert tile["on"] is False and tile["value"].endswith(
+        "LIGHTCONE_MPI_ENABLED"
+    )
+
+
+def test_compress_is_an_option_off_by_default():
+    from visage.wizard import controller as c
+    from visage.wizard.screens import _lc_compress_tile
+
+    run = c._LC_RUN_SCRIPT_TEMPLATE
+    assert "\nLIGHTCONE_COMPRESS_ENABLED=0\n" in run
+    assert 'lc_compress="--compress"' in run and "$lc_compress" in run
+    tile = _lc_compress_tile({"LIGHTCONE_COMPRESS_ENABLED": {"value": "0"}})
+    assert tile["on"] is False and "COMPRESS" in tile["value"]
+    assert _lc_compress_tile({}) is None
+
+
+def test_photometry_columns_follow_the_cones_compression(tmp_path):
+    import h5py
+    import numpy as np
+
+    from visage.sed.photometry import cone_filters, write_photometry
+
+    plain, packed = tmp_path / "plain.h5", tmp_path / "packed.h5"
+    with h5py.File(plain, "w") as f:
+        f["ra"] = np.zeros(10)
+    with h5py.File(packed, "w") as f:
+        f.create_dataset(
+            "ra", data=np.zeros(10), compression="gzip", shuffle=True
+        )
+    for path in (plain, packed):
+        write_photometry(path, {"mag_obs_sdss_r": np.arange(10.0)})
+    with h5py.File(plain) as f:
+        assert f["mag_obs_sdss_r"].compression is None
+        assert cone_filters(f) == {}
+    with h5py.File(packed) as f:
+        d = f["mag_obs_sdss_r"]
+        assert d.compression == "gzip" and d.shuffle
+        np.testing.assert_array_equal(d[:], np.arange(10.0))
+
+
+def test_kdtree_intermediates_are_removed():
+    """sage2kdtree leaves its bysnap / depth-first files beside the KD-tree
+    (as big as it); the run script removes them with it."""
+    from visage.wizard import controller as c
+
+    trap = next(
+        ln for ln in c._LC_RUN_SCRIPT_TEMPLATE.splitlines() if "trap 'rm" in ln
+    )
+    for part in ("$kdtree_out", "-bysnap.h5", "-depthfirstordered.h5"):
+        assert part in trap

@@ -243,16 +243,19 @@ def add_components(path: str | Path, alist: str | Path | None = None) -> None:
                     wave, formed[i] * table[iz[i], ia[i]], z[r], d_l[r], b
                 )
 
+    from visage.sed.photometry import cone_filters
+
     with h5py.File(path, "a") as f:
+        filters = cone_filters(f)  # compressed as the cone is
         for j, b in enumerate(bands):
             for name, data in (("agn", agn), ("ics", light)):
                 key = f"{name}_mag_obs_{b}"
                 if key in f:
                     del f[key]
-                f[key] = data[:, j]
+                f.create_dataset(key, data=data[:, j], **filters)
         if "AGNObscured" in f:
             del f["AGNObscured"]
-        f["AGNObscured"] = obscured
+        f.create_dataset("AGNObscured", data=obscured, **filters)
         hdr = f["PhotometryHeader"].attrs
         hdr["AGNContinuum"] = "Shen+20 mean SED, Ueda+14 columns, above 1% Edd"
         hdr["IntraclusterStars"] = (
