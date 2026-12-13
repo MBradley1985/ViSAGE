@@ -620,10 +620,18 @@ class SnapshotLoader:
 
         halo_reader.VERBOSE = False
         galaxy_reader.VERBOSE = False
+        from visage.io.sage_files import written_snapshots
+
         n = self._snap_table.count
+        try:  # only the snapshots the run wrote
+            snaps = [
+                s for s in written_snapshots(self._cfg.hdf5_path) if s < n
+            ] or list(range(n))
+        except Exception:
+            snaps = list(range(n))
         futures: list[Future] = []
         with self._lock:
-            for snap in range(n):
+            for snap in snaps:
                 if snap not in self._futures:
                     self._futures[snap] = self._submit(snap)
                 futures.append(self._futures[snap])

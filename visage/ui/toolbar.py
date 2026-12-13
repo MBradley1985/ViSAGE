@@ -258,6 +258,10 @@ def build_toolbar(server, scene: Scene) -> None:
             scene.set_snapshot(int(snap_num))
             if _track_on():
                 _track_view(int(snap_num))
+            # A run that wrote only some snapshots: the slider settles on
+            # the one shown (the nearest written).
+            if int(snap_num) != scene.current_snap:
+                state.snap_num = scene.current_snap
             state.snap_label = scene.snap_label
             state.flush()
             _push()
@@ -649,6 +653,11 @@ def build_toolbar(server, scene: Scene) -> None:
             order = list(range(start, _snap_lo[0] - 1, -1))
         else:
             order = list(range(start, _snap_hi[0] + 1))
+        # Only the snapshots the run wrote.
+        written = getattr(scene.active_model, "written", None)
+        if written:
+            keep = set(written)
+            order = [n for n in order if n in keep] or [start]
         # Invalidate the frame cache if the camera, rotation, or start position
         # changed. Start is included because rotation bakes the angle by frame
         # position — the same snapshot lands at a different angle when playback
@@ -773,7 +782,11 @@ def build_toolbar(server, scene: Scene) -> None:
         if _play_task[0] is not None and not _play_task[0].done():
             return
         n = max(_snap_lo[0], int(state.snap_num) - 1)
+        m = scene.active_model
+        if hasattr(m, "nearest_written"):  # the prev snapshot the run wrote
+            n = m.nearest_written(int(state.snap_num), -1)
         scene.set_snapshot(n)
+        n = scene.current_snap
         state.snap_num = n
         state.snap_label = scene.snap_label
         state.flush()
@@ -784,7 +797,11 @@ def build_toolbar(server, scene: Scene) -> None:
         if _play_task[0] is not None and not _play_task[0].done():
             return
         n = min(_snap_hi[0], int(state.snap_num) + 1)
+        m = scene.active_model
+        if hasattr(m, "nearest_written"):  # the next snapshot the run wrote
+            n = m.nearest_written(int(state.snap_num), 1)
         scene.set_snapshot(n)
+        n = scene.current_snap
         state.snap_num = n
         state.snap_label = scene.snap_label
         state.flush()

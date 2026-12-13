@@ -540,6 +540,8 @@ class Scene:
         ):
             active = self.active_model
             snap_num = max(0, min(int(snap_num), active.snap_count - 1))
+            if hasattr(active, "nearest_written"):  # only what the run wrote
+                snap_num = active.nearest_written(snap_num)
             active.set_snapshot(snap_num)
             halos, galaxies = active.loader.get(snap_num)
             off = active.offset.astype(np.float32)
@@ -554,6 +556,8 @@ class Scene:
 
         # Primary is active: original behaviour
         snap_num = max(0, min(int(snap_num), self.primary.snap_count - 1))
+        if hasattr(self.primary, "nearest_written"):  # only what it wrote
+            snap_num = self.primary.nearest_written(snap_num)
         self._current_snap = snap_num
         self.primary.set_snapshot(snap_num)
 

@@ -257,6 +257,54 @@ class Model:
         return self.snap_table.count
 
     @property
+    def written(self) -> list[int]:
+        """The snapshots the run wrote, in order: a SAGE26 run can write
+        only some (NumOutputs); the others hold no galaxies and aren't
+        offered.  Every snapshot when the run wrote them all."""
+        if getattr(self, "_written", None) is None:
+            from visage.io.sage_files import written_snapshots
+
+            try:
+                got = written_snapshots(self.cfg.hdf5_path)
+            except Exception:
+                got = []
+            n = self.snap_table.count
+            self._written = [s for s in got if 0 <= s < n] or list(range(n))
+        return self._written
+
+    @property
+    def snap_min(self) -> int:
+        return self.written[0]
+
+    @property
+    def snap_max(self) -> int:
+        return self.written[-1]
+
+    def nearest_written(self, snap: int, direction: int = 0) -> int:
+        """`snap` if the run wrote it; else the written snapshot nearest
+        to it (direction 0), or the next one after it (+1) or before it
+        (-1), staying within the run."""
+        import bisect
+
+        w = self.written
+        snap = int(snap)
+        i = bisect.bisect_left(w, snap)
+        if i < len(w) and w[i] == snap and direction == 0:
+            return snap
+        if direction > 0:
+            j = bisect.bisect_right(w, snap)
+            return w[min(j, len(w) - 1)]
+        if direction < 0:
+            j = bisect.bisect_left(w, snap) - 1
+            return w[max(j, 0)]
+        if i == 0:
+            return w[0]
+        if i >= len(w):
+            return w[-1]
+        # A tie goes to the later snapshot (lower redshift).
+        return w[i] if w[i] - snap <= snap - w[i - 1] else w[i - 1]
+
+    @property
     def box_size(self) -> float:
         return self.cfg.box_size
 
