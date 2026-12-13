@@ -554,8 +554,12 @@ kdtree_out="$OUTDIR/${{OUTFILE%.h5}}-kdtree.h5"
 kd_base="$OUTDIR/${{OUTFILE%.h5}}"
 trap 'rm -f "$kdtree_out" "$kd_base-bysnap.h5" "$kd_base-depthfirstordered.h5" "$OUTDIR/out_${{OUTFILE%.h5}}-depthfirstordered.h5"' EXIT
 
+# Compress: the KD-tree (and its intermediate file) and the cone.
+lc_compress=""
+if [ "$LIGHTCONE_COMPRESS_ENABLED" = "1" ]; then lc_compress="--compress"; fi
+
 echo "==> Stage 1/2: sage2kdtree"
-"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" \\
+"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress \\
   -s "$SAGE_OUTPUT_DIR" \\
   -p "$PARAM_FILE" \\
   -a "$ALIST_FILE" \\
@@ -577,8 +581,6 @@ if [ "$LIGHTCONE_MPI_ENABLED" = "1" ] && \\
     echo "    over $np MPI ranks"
   fi
 fi
-lc_compress=""
-if [ "$LIGHTCONE_COMPRESS_ENABLED" = "1" ]; then lc_compress="--compress"; fi
 "$LIGHTCONE_DIR/scripts/lightcone.sh" \\
   -d "$kdtree_out" $lc_compress \\
   --ramin "$RAMIN"   --ramax "$RAMAX" \\
