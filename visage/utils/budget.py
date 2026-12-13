@@ -225,13 +225,17 @@ def hd_mb() -> int:
 
 
 def used_bytes() -> int:
-    """Memory ViSAGE and every process it started are using now (resident
-    set sizes summed), or 0 if it can't be read."""
+    """Memory ViSAGE and every process it started are using now: their
+    resident set sizes summed, or, in a job, what its cgroup holds that
+    can't be given back if that is more (shared memory and tmpfs files
+    count there, and the job is killed by that count); 0 if neither can be
+    read."""
+    from visage import system
+
+    total = 0
     try:
         import psutil
-    except ImportError:
-        return 0
-    try:
+
         me = psutil.Process()
         total = me.memory_info().rss
         for child in me.children(recursive=True):
@@ -239,9 +243,13 @@ def used_bytes() -> int:
                 total += child.memory_info().rss
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
-        return int(total)
-    except (psutil.Error, OSError):
-        return 0
+    except Exception:  # psutil missing, or a process gone
+        total = 0
+    if in_slurm_job():
+        held = system.cgroup_memory_in_use()
+        if held:
+            total = max(int(total), int(held))
+    return int(total)
 
 
 def describe() -> str:

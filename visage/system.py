@@ -78,19 +78,95 @@ def _windows_total_memory() -> int | None:
     return None
 
 
+_CGROUP_ROOT = Path("/sys/fs/cgroup")
+_NO_LIMIT = 1 << 60  # cgroup v1 writes a huge number for "none"
+
+
+def _cgroup_dirs(proc_cgroup: str, root: Path = _CGROUP_ROOT) -> list[Path]:
+    """This process's memory cgroup folder and its parents, nearest first,
+    from /proc/self/cgroup text (v2 "0::/path", or v1 "N:...memory...:/path").
+    A Slurm job's limit is set a level or two above its processes'."""
+    v2 = v1 = None
+    for line in proc_cgroup.splitlines():
+        bits = line.split(":", 2)
+        if len(bits) != 3:
+            continue
+        if bits[0] == "0" and bits[1] == "":
+            v2 = bits[2]
+        elif "memory" in bits[1].split(","):
+            v1 = bits[2]
+    if v1 is not None:
+        base, rel = root / "memory", v1
+    elif v2 is not None:
+        base, rel = root, v2
+    else:
+        return [root, root / "memory"]
+    here = base / rel.strip("/")
+    out = [here, *here.parents]
+    return [d for d in out if d == base or base in d.parents] or [base]
+
+
+def _read_int(path: Path) -> int | None:
+    try:
+        raw = path.read_text().strip()
+    except OSError:
+        return None
+    return int(raw) if raw.isdigit() else None
+
+
+def _cgroup_limit_dir(dirs: list[Path]) -> tuple[int | None, Path | None]:
+    """The tightest memory limit among `dirs`, and the folder it is set on."""
+    best, where = None, None
+    for d in dirs:
+        for name in ("memory.max", "memory.limit_in_bytes"):
+            v = _read_int(d / name)
+            if v is not None and v < _NO_LIMIT and (best is None or v < best):
+                best, where = v, d
+    return best, where
+
+
+def _proc_cgroup() -> str:
+    try:
+        return Path("/proc/self/cgroup").read_text()
+    except OSError:
+        return ""
+
+
 def _cgroup_memory_limit() -> int | None:
     """Memory cap imposed on this process by a container or batch scheduler
     (Slurm, Docker, Kubernetes), or None when uncapped."""
-    for f in (
-        "/sys/fs/cgroup/memory.max",  # cgroup v2
-        "/sys/fs/cgroup/memory/memory.limit_in_bytes",  # cgroup v1
-    ):
+    return _cgroup_limit_dir(_cgroup_dirs(_proc_cgroup()))[0]
+
+
+def cgroup_memory_in_use(dirs: list[Path] | None = None) -> int | None:
+    """Memory the job's cgroup holds that can't be given back (process
+    memory and shared memory such as /dev/shm and tmpfs files, not the
+    file cache, which is freed under pressure): what a Slurm job is killed
+    for exceeding.  Read where its limit is set; None off Linux or when it
+    can't be read."""
+    if not IS_LINUX and dirs is None:
+        return None
+    dirs = dirs if dirs is not None else _cgroup_dirs(_proc_cgroup())
+    _, where = _cgroup_limit_dir(dirs)
+    for d in [where] if where is not None else dirs[:1]:
         try:
-            raw = Path(f).read_text().strip()
+            stat = dict(
+                line.split()[:2]
+                for line in (d / "memory.stat").read_text().splitlines()
+                if len(line.split()) >= 2
+            )
         except OSError:
             continue
-        if raw.isdigit():
-            return int(raw)
+        if "anon" in stat:  # cgroup v2
+            keys = ("anon", "shmem")
+        elif "total_rss" in stat:  # cgroup v1, this group and below
+            keys = ("total_rss", "total_shmem")
+        else:
+            keys = ("rss", "shmem")
+        try:
+            return sum(int(stat.get(k, 0)) for k in keys)
+        except ValueError:
+            return None
     return None
 
 
