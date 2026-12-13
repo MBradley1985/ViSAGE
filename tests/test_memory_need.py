@@ -46,9 +46,10 @@ def test_reserves_follow_the_biggest_snapshot():
 
 
 def test_need_for_a_big_box():
-    # miniUchuu's biggest snapshot: ~4.8e7 galaxies and haloes.
-    gb = budget.need_bytes(47_762_632) / budget.GB
-    assert 11.0 < gb < 14.0
+    # miniUchuu's biggest snapshot: ~4.7e7 galaxies and haloes (with the
+    # halo KD-trees counted, ~15-16 GB).
+    gb = budget.need_bytes(46_879_749) / budget.GB
+    assert 14.0 < gb < 17.0
     assert budget.need_bytes(0) == (
         budget.OVERHEAD_BYTES + budget.DRAW_RESERVE_BYTES
     )

@@ -99,3 +99,22 @@ def test_hd_opening_stops_the_readers(run):
     finally:
         procs.shutdown()
     assert budget.reader_reserve() == 0 and not _children()
+
+
+def test_a_cached_snapshot_counts_its_halo_tree(run):
+    """The halo KD-tree a cached snapshot keeps (32 bytes a halo) is part
+    of its size: uncounted, a big box's cache ran past the memory cap."""
+    cfg, table = run
+    loader = ld.SnapshotLoader(cfg, table, processes=0, min_stellar_mass=0)
+    try:
+        snap = table.count - 1
+        halos, gals = loader.get(snap)
+        held = loader._cached_load._sizes[snap]
+        want = ld.snapshot_bytes((halos, gals)) + ld.tree_bytes(
+            loader.get_tree(snap)
+        )
+        assert held == want
+        if halos.count:
+            assert ld.tree_bytes(loader.get_tree(snap)) == 32 * halos.count
+    finally:
+        loader.shutdown()

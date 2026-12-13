@@ -68,6 +68,15 @@ def _array_bytes(value) -> int:
     return 0
 
 
+def tree_bytes(tree) -> int:
+    """Memory a scipy KD-tree holds: its float64 copy of the points, its
+    index array and its nodes (measured at 32 bytes a point)."""
+    return 0 if tree is None else KD_TREE_BYTES_PER_POINT * int(tree.n)
+
+
+KD_TREE_BYTES_PER_POINT = 32
+
+
 def snapshot_bytes(entry: tuple) -> int:
     """Resident size of one cached (haloes, galaxies) pair: what each
     holds now (a lean snapshot's unread columns cost nothing, and reading
@@ -133,10 +142,13 @@ class _SnapshotCache:
         budget_bytes: int,
         load_fn: Callable[[int], tuple],
         on_evict: Callable[[int], None] | None = None,
+        extra_bytes: Callable[[int], int] | None = None,
     ) -> None:
         self._budget = max(int(budget_bytes), 1)
         self._load = load_fn
         self._on_evict = on_evict
+        # What else a held snapshot keeps alive (its halo KD-tree).
+        self._extra = extra_bytes
         self._items: OrderedDict[int, tuple] = OrderedDict()
         self._sizes: dict[int, int] = {}
         self._bytes = 0
@@ -174,6 +186,8 @@ class _SnapshotCache:
                     return hit
             value = (load or self._load)(snap_num)
             size = snapshot_bytes(value)
+            if self._extra is not None:
+                size += int(self._extra(snap_num))
             with self._lock:
                 self._items[snap_num] = value
                 self._items.move_to_end(snap_num)
@@ -290,9 +304,11 @@ def reader_count(snapshot_bytes_: int) -> int:
 
 
 def _note(halos, galaxies) -> None:
-    """Tell the budget how big a loaded snapshot is."""
+    """Tell the budget how big a loaded snapshot is (its halo KD-tree
+    included)."""
     budget.note_snapshot(
-        snapshot_bytes((halos, galaxies)),
+        snapshot_bytes((halos, galaxies))
+        + KD_TREE_BYTES_PER_POINT * int(halos.count),
         int(halos.count) + int(galaxies.count),
     )
 
@@ -472,7 +488,10 @@ class SnapshotLoader:
             else default_cache_bytes()
         )
         self._cached_load = _SnapshotCache(
-            self._cache_bytes, self._load, on_evict=self._on_evict
+            self._cache_bytes,
+            self._load,
+            on_evict=self._on_evict,
+            extra_bytes=lambda s: tree_bytes(self._tree_cache.get(s)),
         )
         # The snapshot last handed to the view, and the extra columns it
         # read there (prefetched into neighbouring snapshots).

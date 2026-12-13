@@ -33,11 +33,12 @@ DRAW_RESERVE_BYTES = int(0.5 * GB)
 # The snapshot cache never gets less than this, however low the cap.
 MIN_CACHE_BYTES = 256 * 1024**2
 # Measured on miniUchuu (OzSTAR, 2026-12): a snapshot held takes ~44 bytes
-# per object (galaxy or halo; the same at every box size), reading and
+# per object (galaxy or halo; the same at every box size) plus its halo
+# KD-tree's 32 bytes a halo (~16 per object: half are haloes), reading and
 # preparing it peaks at ~3.4 times that (whole columns read for the cut,
 # the crowding, the halo KD-tree), and VTK's copies for drawing take ~50-55
 # bytes per point drawn.  Kept a little generous.
-BYTES_PER_OBJECT = 44
+BYTES_PER_OBJECT = 60
 LOAD_PEAK_FACTOR = 3.5
 DRAW_BYTES_PER_POINT = 64
 
