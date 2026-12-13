@@ -1539,6 +1539,62 @@ class SetupRunMixin:
         self._st.pso_gallery_show = False
         await self._run_finish(mode)
 
+    def _record_provenance(self, mode: str) -> None:
+        """Write what just ran (tool version, settings, inputs) to the
+        output's visage_manifest.json (visage.utils.provenance): a SAGE26
+        run's output folder, or beside a cone.  Nothing is written inside a
+        tool's own checkout.  Never allowed to spoil a finished run."""
+        from visage.utils import provenance
+
+        try:
+            if mode == "sage26":
+                out = self._sage26_output_dir()
+                if out is None:
+                    return
+                stage = {
+                    "tool": "SAGE26",
+                    **provenance.git_info(self._sage26_dir),
+                    "par_path": str(self._par_path or ""),
+                    "ranks": (
+                        int(getattr(self, "_mpi_np", 1) or 1)
+                        if (getattr(self, "_mpi", None) or {}).get("ok")
+                        else 1
+                    ),
+                }
+                try:
+                    from visage.io import halo_reader
+                    from visage.io.par_reader import parse_par
+
+                    cfg = parse_par(self._par_path)
+                    files = halo_reader._resolve_tree_files(
+                        Path(cfg.tree_dir),
+                        cfg.tree_name,
+                        cfg.first_file,
+                        cfg.last_file,
+                        getattr(cfg, "tree_type", ""),
+                    )
+                    stage["trees"] = [provenance.file_entry(f) for f in files]
+                except Exception:
+                    pass
+                provenance.write_stage(out, stage)
+            elif mode == "sagelightcone":
+                cone = self._lc_output_file()
+                if cone is None or not Path(cone).is_file():
+                    return
+                stage = {
+                    "tool": "LightSAGE",
+                    **provenance.git_info(self._lc_dir),
+                    "settings": {
+                        k: v.get("value")
+                        for k, v in self._cfg_values(mode).items()
+                    },
+                }
+                provenance.write_stage(cone, stage)
+        except Exception as exc:  # noqa: BLE001 (record-keeping only)
+            self._emit(
+                f"(Couldn't record this run's provenance: {exc})", "warn"
+            )
+
     async def _run_finish(self, mode: str) -> None:
         from visage.wizard.controller import _MODE_META
 
@@ -1561,6 +1617,7 @@ class SetupRunMixin:
             info["status"] = "done"
         actions = []
         if info["status"] == "done":
+            self._record_provenance(mode)
             self._run["stage"] = len(info["stages"])
             if mode == "sage26":
                 out = self._sage26_output_dir()

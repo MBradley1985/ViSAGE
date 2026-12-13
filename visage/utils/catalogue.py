@@ -44,9 +44,10 @@ def _build_metadata(
     scope_bounds: dict | None,
     cfg: SimConfig | None,
     snap_table: SnapshotTable | None,
+    hdf5_path: Path | None = None,
 ) -> dict[str, str]:
     """Build an ordered metadata dict covering export info, simulation
-    parameters, cosmology, and selection bounds."""
+    parameters, cosmology, selection bounds and provenance."""
     meta: dict[str, str] = {}
 
     # ── Export info ───────────────────────────────────────────────────────
@@ -117,6 +118,18 @@ def _build_metadata(
     if scope_bounds:
         for k, v in scope_bounds.items():
             meta[f"selection_{k}"] = str(v)
+
+    # ── Provenance (visage.utils.provenance): what made these galaxies ───
+    # Short keys: FITS headers keep only the first 8 characters.
+    if hdf5_path is not None:
+        from visage.utils import provenance
+
+        prov = provenance.read(hdf5_path)
+        for i, line in enumerate(provenance.summary(prov), 1):
+            meta[f"prov{i}"] = line
+        if cfg is not None and prov.get("kind") == "box":
+            for i, w in enumerate(provenance.check(cfg, prov), 1):
+                meta[f"warn{i}"] = w
 
     return meta
 
@@ -201,6 +214,7 @@ def write_catalogue(
         scope_bounds=scope_bounds,
         cfg=cfg,
         snap_table=snap_table,
+        hdf5_path=hdf5_path,
     )
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1221,6 +1221,62 @@ def build_navigation_panel(server, scene: Scene) -> None:
     scene.register_snap_change_callback(lambda _n: _dilute_refresh())
     scene.register_model_change_callback(_dilute_model_change)
 
+    # ── About this run (visage.utils.provenance) ───────────────────────
+    # What made the loaded box or cone, and anything its stages disagree
+    # on (shown here, and once as a warning when the model loads).
+    state.prov_open = False
+    state.prov_lines = []
+    state.prov_warnings = []
+    _prov_warned: set = set()
+
+    def _refresh_provenance(*_) -> None:
+        from visage.utils import provenance
+
+        model = scene.active_model
+        cfg = getattr(model, "cfg", None)
+        try:
+            if scene.is_lightcone:
+                path = getattr(model, "path", None)
+                prov = provenance.read(path) if path else {}
+                warnings = []
+            else:
+                from visage.io import halo_reader
+
+                path = cfg.hdf5_path
+                prov = provenance.read(path)
+                trees = halo_reader._resolve_tree_files(
+                    pathlib.Path(cfg.tree_dir),
+                    cfg.tree_name,
+                    cfg.first_file,
+                    cfg.last_file,
+                    getattr(cfg, "tree_type", ""),
+                )
+                warnings = provenance.check(
+                    cfg,
+                    prov,
+                    a_list=model.snap_table.scale_factors,
+                    trees=trees,
+                )
+        except Exception:
+            prov, warnings, path = {}, [], None
+        state.prov_lines = provenance.summary(prov) if prov else []
+        state.prov_warnings = warnings
+        key = str(path)
+        if warnings and key not in _prov_warned:
+            _prov_warned.add(key)
+            more = (
+                f" (and {len(warnings) - 1} more: see About this run in "
+                "Structure)"
+                if len(warnings) > 1
+                else ""
+            )
+            state.notice_text = f"Stages disagree: {warnings[0]}{more}"
+            state.notice_color = "warning"
+            state.notice_show = True
+
+    _refresh_provenance()
+    scene.register_model_change_callback(_refresh_provenance)
+
     @state.change("galaxies_visible")
     def on_galaxy_toggle(galaxies_visible, **_):
         scene.galaxy_layer.visible = bool(galaxies_visible)
@@ -2397,6 +2453,43 @@ def build_navigation_panel(server, scene: Scene) -> None:
         outdir.mkdir(parents=True, exist_ok=True)
         return outdir
 
+    def _provenance_note(media) -> None:
+        """Write <media>.provenance.txt beside a saved screenshot or
+        recording: what it shows and what made it (never fails the save)."""
+        try:
+            import datetime
+
+            from visage import _version
+
+            media = pathlib.Path(str(media))
+            if not media.exists():
+                return
+            model = scene.active_model
+            path = getattr(model, "path", None) or getattr(
+                getattr(model, "cfg", None), "par_path", ""
+            )
+            lines = [
+                f"ViSAGE {_version.__version__}, "
+                f"{datetime.datetime.now().isoformat(timespec='seconds')}",
+                f"Model: {getattr(model, 'name', '?')} ({path})",
+                f"Snapshot: {scene.current_snap} ({scene.snap_label})",
+                "Drawn with every galaxy and halo"
+                + (
+                    " (the live view was showing a sample)"
+                    if DILUTION.enabled
+                    else ""
+                )
+                + ".",
+                "",
+                *list(state.prov_warnings or []),
+                *list(state.prov_lines or []),
+            ]
+            stem = media.with_suffix("") if media.suffix else media
+            note = stem.with_name(stem.name + ".provenance.txt")
+            note.write_text("\n".join(lines) + "\n")
+        except Exception:
+            pass
+
     def _take_screenshot(ext: str) -> None:
         try:
             sess = _get_session_dir()
@@ -2421,6 +2514,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     pil = _vtk_to_pil_ssaa(_SCREENSHOT_SUPERSAMPLE)
             pil = _composite_console_overlay(pil)
             save_image(pil, path)
+            _provenance_note(path)
             state.last_screenshot = str(path)
         except Exception as e:
             state.last_screenshot = f"ERROR: {e!s}"
@@ -2941,6 +3035,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
         def _publish(result):
             state.last_movie = result
+            if result and not str(result).startswith("ERROR"):
+                _provenance_note(result)
             state.flush()
 
         def _do_finalize():
@@ -3090,6 +3186,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
         def _publish(result):
             state.last_movie = result
+            if result and not str(result).startswith("ERROR"):
+                _provenance_note(result)
             state.library_files = _scan_library()
             state.flush()
 
@@ -6059,6 +6157,51 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 color="transparent",
                 v_show=("nav_active_tab === 'layers'",),
             ):
+                # About this run: what made it, and any disagreement.
+                with html.Div(
+                    v_show=("prov_lines.length || prov_warnings.length",),
+                ):
+                    with html.Div(
+                        classes="sage-head-toggle",
+                        click="prov_open = !prov_open",
+                        style="cursor:pointer;",
+                    ):
+                        html.Div(
+                            "ABOUT THIS RUN",
+                            style=(
+                                "font-size:0.95rem;font-weight:700;"
+                                "letter-spacing:0.08em;color:#06b6d4;"
+                                "padding:6px 0 8px;display:block;"
+                            ),
+                        )
+                        v3.VIcon(
+                            "mdi-chevron-down",
+                            v_show=("!prov_open",),
+                            color="#06b6d4",
+                            size="small",
+                        )
+                        v3.VIcon(
+                            "mdi-chevron-up",
+                            v_show=("prov_open",),
+                            color="#06b6d4",
+                            size="small",
+                        )
+                    with html.Div(
+                        v_show=("prov_open",),
+                        style="font-size:0.7rem;line-height:1.4;padding:0 0 8px;",
+                    ):
+                        html.Div(
+                            "{{ w }}",
+                            v_for=("w in prov_warnings",),
+                            key=("w",),
+                            style="color:#f59e0b;padding:0 0 4px;",
+                        )
+                        html.Div(
+                            "{{ line }}",
+                            v_for=("line in prov_lines",),
+                            key=("line",),
+                            style="color:#d1d5db;padding:0 0 3px;",
+                        )
                 with html.Div(classes="sage-head-toggle"):
                     html.Div(
                         "DARK MATTER HALOES",
