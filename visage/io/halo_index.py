@@ -168,7 +168,11 @@ def build(
     file is read once; memory is bounded by one file's centrals.
     `progress(done, total)` is called after each file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".building.hdf5")
+    # Per-process names, then one atomic rename: two jobs building the
+    # same run's index at once can't clash, and a reader never sees half
+    # an index.
+    tmp = path.with_suffix(f".building.{os.getpid()}.hdf5")
+    final_tmp = path.with_suffix(f".ready.{os.getpid()}.hdf5")
     t0 = time.perf_counter()
     runs = []  # per file: {snap: (start, count)} in the run datasets
     total = 0
@@ -244,12 +248,13 @@ def build(
         f.attrs["build_seconds"] = time.perf_counter() - t0
     # The temporary file still holds the space of the deleted run
     # datasets: copy the final ones into a fresh file.
-    with h5py.File(tmp, "r") as src, h5py.File(path, "w") as dst:
+    with h5py.File(tmp, "r") as src, h5py.File(final_tmp, "w") as dst:
         for name in ("pos", "mass", "vmax", "offsets", "mass_field"):
             src.copy(name, dst)
         for k, v in src.attrs.items():
             dst.attrs[k] = v
     os.remove(tmp)
+    os.replace(final_tmp, path)
     return path
 
 
