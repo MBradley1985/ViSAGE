@@ -1,4 +1,5 @@
-"""Reading a column's rank files in parallel.
+"""Reading a column's rank files in parallel (and a pool of worker
+processes other parallel work shares: glow crowding).
 
 A big MPI run writes each snapshot over many rank files (miniUchuu: 64),
 and reading them one after another leaves every core but one idle: waiting
@@ -77,6 +78,16 @@ def _pool():
             _POOL["n"] = n
             procs.add_cleanup(stop)
         return _POOL["pool"]
+
+
+def pool():
+    """The reader processes (started if need be), for other work shared
+    out the same way (glow crowding's slabs); None when off."""
+    return _pool()
+
+
+def pool_size() -> int:
+    return int(_POOL["n"]) if _POOL["pool"] is not None else 0
 
 
 def stop() -> None:

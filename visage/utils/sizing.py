@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from visage.utils.colormap import HALO_MASS_RANGE, STELLAR_MASS_RANGE
@@ -97,11 +99,123 @@ _CROWD_REACH = 8.0
 # worked through in slabs of about _CROWD_SLAB galaxies (a KD-tree over the
 # slab, searched from every galaxy whose glow can reach it), each slab's
 # galaxies in chunks of about _CROWD_PAIRS expected pairs (~100 MB of
-# working arrays), a chunk per thread (the KD-tree releases the GIL), as
-# many threads as cores and memory allow.  Every pair is counted once, as in one search over the whole box.
+# working arrays).  Slabs are shared out to worker processes (each reading
+# the galaxies from one memory-mapped copy), as many at once as the cores
+# and the free memory allow; a slab's chunks run on threads.  Every pair is
+# counted once, as in one search over the whole box, and each galaxy's sum
+# is added up in the same order however many workers there are.
 _CROWD_SLAB = 1_000_000
 _CROWD_PAIRS = 1_000_000
 _CROWD_THREAD_BYTES = 128 * 1024**2
+# A chunk is at most this fraction of a band's galaxies (enough chunks to
+# share out; fixed, so the result doesn't depend on the core count).
+_CROWD_SPLIT = 64
+
+
+def _crowd_bands(sig_all: np.ndarray):
+    """Bands of splat size, and each band's search reach."""
+    lo, hi = np.log(sig_all.min()), np.log(sig_all.max())
+    edges = np.exp(np.linspace(lo, hi, max(2, int((hi - lo) / 0.4) + 2)))
+    edges[-1] = np.inf
+    band = (np.searchsorted(edges, sig_all, side="right") - 1).astype(np.int16)
+    bands = np.unique(band)
+    reach_of = {
+        int(b): _CROWD_REACH * float(sig_all[band == b].max()) for b in bands
+    }
+    return band, bands, reach_of
+
+
+def _slab_sums(
+    pos, sig_in, band, targets, sources, bands, reach_of, density, threads
+):
+    """One slab: 1 plus every neighbour's share at each of `targets`
+    (sorted), added up chunk by chunk in a fixed order."""
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import islice
+
+    from scipy.spatial import cKDTree
+    from scipy.special import dawsn
+
+    def sig_of(rows):
+        return np.maximum(np.asarray(sig_in[rows], dtype=np.float64), 1e-6)
+
+    out = np.ones(len(targets))
+    if len(targets) == 0:
+        return out
+    tree = cKDTree(np.asarray(pos[targets], dtype=np.float64))
+    jobs = []
+    sb = band[sources]
+    for b in bands:
+        src = sources[sb == b]
+        if len(src) == 0:
+            continue
+        reach = reach_of[int(b)]
+        per = 1.0 + density * (4.0 / 3.0) * np.pi * reach**3
+        size = max(64, int(_CROWD_PAIRS / per))
+        # The mean density understates clustered galaxies' pairs: a band
+        # holding most of them as one chunk left one thread doing the work.
+        size = min(size, max(2048, -(-len(src) // _CROWD_SPLIT)))
+        jobs += [
+            (src[i0 : i0 + size], reach) for i0 in range(0, len(src), size)
+        ]
+
+    def pairs(job):
+        src, reach = job
+        found = cKDTree(
+            np.asarray(pos[src], dtype=np.float64)
+        ).sparse_distance_matrix(tree, reach, output_type="ndarray")
+        j, li, d = src[found["i"]], found["j"], found["v"]
+        sj = sig_of(j)
+        keep = (targets[li] != j) & (d < _CROWD_REACH * sj)
+        li, d, sj = li[keep], d[keep], sj[keep]
+        x = np.maximum(d / (np.sqrt(2.0) * sj), 1e-6)
+        return li, dawsn(x) / x
+
+    # In order; at most one finished chunk waiting per thread.
+    with ThreadPoolExecutor(max(1, threads)) as ex:
+        todo = iter(jobs)
+        running = [ex.submit(pairs, job) for job in islice(todo, threads)]
+        while running:
+            li, w = running.pop(0).result()
+            nxt = next(todo, None)
+            if nxt is not None:
+                running.append(ex.submit(pairs, nxt))
+            np.add.at(out, li, w)
+            del li, w
+    return out
+
+
+def _slab_bounds(coord, cuts, s_, margin):
+    lo_, hi_ = cuts[s_], cuts[s_ + 1]
+    last = s_ == len(cuts) - 2
+    inside = (coord >= lo_) & ((coord <= hi_) if last else (coord < hi_))
+    near = (coord >= lo_ - margin) & (coord <= hi_ + margin)
+    return np.flatnonzero(inside), np.flatnonzero(near)
+
+
+def _slab_task(folder, targets, sources, bands, reach_of, density, threads):
+    """Worker process: one slab's sums, from the memory-mapped copy."""
+    pos = np.load(f"{folder}/pos.npy", mmap_mode="r")
+    sig_in = np.load(f"{folder}/sig.npy", mmap_mode="r")
+    band = np.load(f"{folder}/band.npy", mmap_mode="r")
+    return targets, _slab_sums(
+        pos, sig_in, band, targets, sources, bands, reach_of, density, threads
+    )
+
+
+def _crowd_parallel() -> int:
+    """How many slabs at once: the cores (all but the view's on a desktop),
+    as many as the memory still free under the cap holds."""
+    from visage import system
+    from visage.utils import budget
+
+    cores = system.cpu_count()
+    most = cores if budget.hpc_mode() else max(1, cores - 1)
+    used = budget.used_bytes()
+    if used:
+        free = max(0, budget.cap_bytes() - used)
+        most = min(most, max(1, free // _CROWD_THREAD_BYTES))
+    return max(1, most)
 
 
 def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
@@ -115,39 +229,20 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     projected gaussian).  Averaging over directions keeps the estimate the
     same however the camera turns, so it is computed once per snapshot.
     """
-    from concurrent.futures import ThreadPoolExecutor
-    from itertools import islice
-
-    from scipy.spatial import cKDTree
-    from scipy.special import dawsn
-
-    from visage import system
-
     pos = np.asarray(positions)
     # Sizes kept as given; widened to float64 (and floored) per chunk, the
     # same values as widening them all up front, in a fraction of the memory.
     sig_in = np.asarray(sigma)
     n = len(pos)
-
-    def sig_of(rows):
-        return np.maximum(np.asarray(sig_in[rows], dtype=np.float64), 1e-6)
-
     out = np.ones(n)
     if n < 2:
         return out
     # Neighbours are found per band of splat size, each band searched out
     # to the reach of its largest splat: one search at the reach of the
     # largest splat overall (a cluster's) would test every pair in the box.
-    sig_all = sig_of(slice(None))
-    lo, hi = np.log(sig_all.min()), np.log(sig_all.max())
-    edges = np.exp(np.linspace(lo, hi, max(2, int((hi - lo) / 0.4) + 2)))
-    edges[-1] = np.inf
-    band = (np.searchsorted(edges, sig_all, side="right") - 1).astype(np.int16)
-    bands = np.unique(band)
-    reach_of = {
-        int(b): _CROWD_REACH * float(sig_all[band == b].max()) for b in bands
-    }
-    del sig_all
+    band, bands, reach_of = _crowd_bands(
+        np.maximum(np.asarray(sig_in, dtype=np.float64), 1e-6)
+    )
     margin = max(reach_of.values())
 
     # Slabs along the longest side, of about equal galaxy counts.
@@ -157,77 +252,78 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     cuts = np.quantile(coord, np.linspace(0.0, 1.0, k + 1)) if k > 1 else None
     span = np.ptp(pos, axis=0).astype(np.float64)
     density = n / max(float(np.prod(np.maximum(span, 1e-6))), 1e-12)
-    from visage.utils import budget
+    parallel = _crowd_parallel()
 
-    # Every core (on a desktop all but the view's), as many threads as the
-    # memory still free under the cap holds (each ~_CROWD_THREAD_BYTES).
-    cores = system.cpu_count()
-    most = cores if budget.hpc_mode() else max(1, cores - 1)
-    used = budget.used_bytes()
-    if used:
-        free = max(0, budget.cap_bytes() - used)
-        most = min(most, max(1, free // _CROWD_THREAD_BYTES))
-    workers = max(1, most)
+    if cuts is None:
+        return _slab_sums(
+            pos,
+            sig_in,
+            band,
+            np.arange(n),
+            np.arange(n),
+            bands,
+            reach_of,
+            density,
+            parallel,
+        )
 
-    def slabs():
-        if cuts is None:
-            yield np.arange(n), np.arange(n)
-            return
+    from visage.io import rank_reads
+
+    pool = rank_reads.pool() if parallel > 1 else None
+    if pool is None:  # in this process, slab by slab
         for s_ in range(k):
-            lo_, hi_ = cuts[s_], cuts[s_ + 1]
-            last = s_ == k - 1
-            inside = (coord >= lo_) & (
-                (coord <= hi_) if last else (coord < hi_)
+            targets, sources = _slab_bounds(coord, cuts, s_, margin)
+            out[targets] = _slab_sums(
+                pos,
+                sig_in,
+                band,
+                targets,
+                sources,
+                bands,
+                reach_of,
+                density,
+                parallel,
             )
-            near = (coord >= lo_ - margin) & (coord <= hi_ + margin)
-            yield np.flatnonzero(inside), np.flatnonzero(near)
+        return out
 
-    for targets, sources in slabs():
-        if len(targets) == 0:
-            continue
-        tree = cKDTree(np.asarray(pos[targets], dtype=np.float64))
-        jobs = []
-        sb = band[sources]
-        for b in bands:
-            src = sources[sb == b]
-            if len(src) == 0:
-                continue
-            reach = reach_of[int(b)]
-            per = 1.0 + density * (4.0 / 3.0) * np.pi * reach**3
-            size = max(64, int(_CROWD_PAIRS / per))
-            # Enough chunks for every thread: the mean density understates
-            # clustered galaxies' pairs, and one band holding most of them
-            # as a single chunk left one thread doing nearly all the work.
-            size = min(size, max(2048, -(-len(src) // (4 * workers))))
-            jobs += [
-                (src[i0 : i0 + size], reach) for i0 in range(0, len(src), size)
-            ]
+    # Slabs in worker processes, reading one memory-mapped copy (on the
+    # job's node-local disk when it has one).
+    import shutil
+    import tempfile
+    from itertools import islice
 
-        def pairs(job, tree=tree, targets=targets):
-            src, reach = job
-            found = cKDTree(
-                np.asarray(pos[src], dtype=np.float64)
-            ).sparse_distance_matrix(tree, reach, output_type="ndarray")
-            j, i, d = src[found["i"]], targets[found["j"]], found["v"]
-            sj = sig_of(j)
-            keep = (i != j) & (d < _CROWD_REACH * sj)
-            i, d, sj = i[keep], d[keep], sj[keep]
-            x = np.maximum(d / (np.sqrt(2.0) * sj), 1e-6)
-            return i, dawsn(x) / x
+    scratch = os.environ.get("JOBFS") or None
+    folder = tempfile.mkdtemp(prefix="visage_crowd_", dir=scratch)
+    try:
+        np.save(f"{folder}/pos.npy", pos)
+        np.save(f"{folder}/sig.npy", sig_in)
+        np.save(f"{folder}/band.npy", band)
+        at_once = min(parallel, rank_reads.pool_size())
+        threads = max(1, parallel // max(1, min(k, at_once)))
 
-        # At most one finished chunk waiting per thread: results don't
-        # pile up while they are added in.
-        with ThreadPoolExecutor(workers) as ex:
-            todo = iter(jobs)
-            running = [ex.submit(pairs, job) for job in islice(todo, workers)]
-            while running:
-                i, w = running.pop(0).result()
-                nxt = next(todo, None)
-                if nxt is not None:
-                    running.append(ex.submit(pairs, nxt))
-                np.add.at(out, i, w)
-                del i, w
-        del tree
+        def submit(s_):
+            targets, sources = _slab_bounds(coord, cuts, s_, margin)
+            return pool.submit(
+                _slab_task,
+                folder,
+                targets,
+                sources,
+                bands,
+                reach_of,
+                density,
+                threads,
+            )
+
+        todo = iter(range(k))
+        running = [submit(s_) for s_ in islice(todo, at_once)]
+        while running:
+            targets, sums = running.pop(0).result()
+            nxt = next(todo, None)
+            if nxt is not None:
+                running.append(submit(nxt))
+            out[targets] = sums
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
     return out
 
 
