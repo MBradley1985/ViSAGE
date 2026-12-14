@@ -299,14 +299,15 @@ def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
 
 def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
     """visage --prepare: the halo index, the galaxy cache and every
-    snapshot's crowding, one snapshot to a core (4 GB a core: a 20 M-galaxy
-    snapshot's worker needs ~3 GB), so viewing later needs little."""
+    snapshot's crowding, one snapshot to a core (3.25 GB a core: a worker
+    on a miniUchuu snapshot peaked at 2.31 GB), so viewing later needs
+    little."""
     job = Job(
         "prepare",
         [f"python -m visage --prepare --par {_q(par)}"],
         cpus=cores,
-        memory_gb=4 * cores,
-        hours=1,
+        memory_gb=int(3.25 * cores),
+        hours=0.5,
         tmp_gb=4 if s.jobfs else 0,
         setup=setup_lines(s),
         account=s.account,
