@@ -145,6 +145,10 @@ class ConePlan:
     )
     mpi: bool = True
     compress: bool = True
+    # Leave out DarkSAGE's per-annulus disc arrays (Disc*): ~70% of a
+    # DarkSAGE run's KD-tree and cone, unused by photometry and validation
+    # (the histories are kept).  Needs the LightSAGE fork's --exclude.
+    no_disc: bool = True
     photometry: bool = True
     report: bool = True
     cores: int = 16
@@ -156,6 +160,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     cone = out / f"{plan.name}.h5"
     kd = out / f"{plan.name}-kdtree.h5"
     flags = " --compress" if plan.compress else ""
+    kd_flags = flags + (" --exclude 'Disc*'" if plan.no_disc else "")
     # sage2kdtree's three intermediate files (each about the run's size)
     # on node-local disk where the site has it; only the KD-tree on the
     # shared filesystem.
@@ -173,7 +178,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 *module_lines(s, "lightsage"),
                 f"{_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
                 f" -p {_q(plan.par)} -a {_q(plan.alist)} -o {_q(kd)}"
-                f" --zmax {plan.z[1]:g}{flags}{tmpdir}",
+                f" --zmax {plan.z[1]:g}{kd_flags}{tmpdir}",
             ],
             cpus=1,
             memory_gb=32,

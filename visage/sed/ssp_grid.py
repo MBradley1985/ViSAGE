@@ -78,6 +78,36 @@ def _save(key: str, wave, ages, cum) -> None:
         pass  # no cache: the next run builds it again
 
 
+def cached_arrays(name: str, settings: dict, sp, compute) -> dict:
+    """Arrays FSPS makes the same way every time (`compute()` -> dict of
+    arrays), kept in the disk cache like the grids: keyed by `name`, the
+    settings that shape them, FSPS's version, data folder and the stellar
+    libraries of `sp` (a StellarPopulation), and returned exactly as made.
+    Each worker process of a photometry run then reads them instead of
+    making them again (~40 s for the dust emission templates)."""
+    import os
+
+    libraries = tuple(
+        x.decode() if isinstance(x, bytes) else str(x) for x in sp.libraries
+    )
+    key = _cache_key({"name": name, **settings}, libraries)
+    path = cache_dir() / f"{name}-{key}.npz"
+    try:
+        with np.load(path) as d:
+            return {k: d[k] for k in d.files}
+    except (OSError, KeyError, ValueError):
+        pass
+    arrays = compute()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.npz")
+        np.savez(tmp, **arrays)
+        os.replace(tmp, path)  # whole, or not at all
+    except OSError:
+        pass  # no cache: made again next time
+    return arrays
+
+
 def _save_array(path: Path, arr) -> None:
     import os
 

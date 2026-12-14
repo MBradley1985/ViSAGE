@@ -124,14 +124,35 @@ def stellar_table():
     and age, from FSPS."""
     import fsps
 
+    from visage.sed.ssp_grid import cached_arrays
+
     sp = fsps.StellarPopulation(zcontinuous=1, imf_type=1, sfh=0)
-    table = []
-    for lz in LOGZSOL_NODES:
-        sp.params["logzsol"] = float(lz)
-        row = [sp.get_spectrum(tage=float(a), peraa=False) for a in AGE_NODES]
-        table.append([r[1] for r in row])
-        wave = row[0][0]
-    return wave, np.asarray(table) * L_SUN_ERG_S
+
+    def make():
+        table = []
+        for lz in LOGZSOL_NODES:
+            sp.params["logzsol"] = float(lz)
+            row = [
+                sp.get_spectrum(tage=float(a), peraa=False) for a in AGE_NODES
+            ]
+            table.append([r[1] for r in row])
+            wave = row[0][0]
+        return {"wave": np.asarray(wave), "table": np.asarray(table)}
+
+    # Made once per machine (~100 s of FSPS), then read from the cache.
+    got = cached_arrays(
+        "ics_stellar_table",
+        dict(
+            zcontinuous=1,
+            imf_type=1,
+            sfh=0,
+            logzsol=[float(x) for x in LOGZSOL_NODES],
+            tage=[float(a) for a in AGE_NODES],
+        ),
+        sp,
+        make,
+    )
+    return got["wave"], got["table"] * L_SUN_ERG_S
 
 
 def central_age_gyr(f, rows, t_snap, offset) -> np.ndarray:
@@ -146,6 +167,83 @@ def central_age_gyr(f, rows, t_snap, offset) -> np.ndarray:
     mid = 0.5 * (lo + hi)
     age = np.clip(t_snap[snap][:, None] - mid, 0.0, None)
     return np.sum(hist * age, 1) / np.maximum(hist.sum(1), 1e-30)
+
+
+# ── The per-galaxy band integrals, shared out over processes ──────────
+# Each is one galaxy's spectrum through one band: independent of the
+# others, so a chunk of galaxies can go to each worker and come back to
+# its own rows, the same numbers whichever way they are split.
+
+# Below this many galaxies the integrals run here (a worker's start costs
+# more than it saves).
+SHARE_MIN = 20_000
+
+
+def _agn_mags(l_agn, log_nh, z, d_l, bands) -> np.ndarray:
+    """(n, n_band) AB magnitudes of these quasars' continua."""
+    with np.load(SED_FILE) as d:
+        wave = d["wave"].astype(float)
+    l_nu = continuum(wave, l_agn, log_nh)
+    out = np.empty((len(z), len(bands)), dtype=np.float32)
+    for j, b in enumerate(bands):
+        out[:, j] = [
+            _ab_mag(wave, l_nu[i], z[i], d_l[i], b) for i in range(len(z))
+        ]
+    return out
+
+
+def _ics_mags(formed, iz, ia, z, d_l, bands) -> np.ndarray:
+    """(n, n_band) AB magnitudes of these galaxies' intracluster stars."""
+    wave, table = stellar_table()
+    out = np.empty((len(z), len(bands)), dtype=np.float32)
+    for j, b in enumerate(bands):
+        for i in range(len(z)):
+            out[i, j] = _ab_mag(
+                wave, formed[i] * table[iz[i], ia[i]], z[i], d_l[i], b
+            )
+    return out
+
+
+def _shared(fn, columns: tuple, extra: tuple) -> np.ndarray:
+    """fn(*column slices, *extra) over all rows, in chunks over the
+    photometry's worker processes (serially when few), stacked in order."""
+    n = len(columns[0])
+    from visage.sed.photometry import photometry_workers
+
+    workers = photometry_workers()
+    if n < SHARE_MIN or workers <= 1:
+        return fn(*columns, *extra)
+    import multiprocessing as mp
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    from visage import procs
+
+    edges = np.linspace(0, n, 4 * workers + 1).astype(int)
+    parts = [
+        (a, b) for a, b in zip(edges[:-1], edges[1:], strict=True) if b > a
+    ]
+    pool = ProcessPoolExecutor(
+        max_workers=min(workers, len(parts)),
+        mp_context=mp.get_context("spawn"),
+        initializer=procs.watch_parent,
+        initargs=(os.getpid(),),
+    )
+    stop = lambda: procs.stop_pool(pool)  # noqa: E731
+    procs.add_cleanup(stop)
+    try:
+        futures = [
+            pool.submit(fn, *(c[a:b] for c in columns), *extra)
+            for a, b in parts
+        ]
+        out = np.concatenate([f.result() for f in futures])
+    except BaseException:
+        procs.stop_pool(pool)
+        raise
+    finally:
+        procs.remove_cleanup(stop)
+    pool.shutdown(wait=True)
+    return out
 
 
 def add_components(path: str | Path, alist: str | Path | None = None) -> None:
@@ -215,21 +313,17 @@ def add_components(path: str | Path, alist: str | Path | None = None) -> None:
     obscured = np.zeros(n, np.float32)
     hot = np.flatnonzero((edd >= ag.MDOT_CRIT) & (l_agn > 0))
     if hot.size:
-        with np.load(SED_FILE) as d:
-            wave = d["wave"].astype(float)
         u = ag.burst_phase(gid[hot], snap[hot] + 1000)
         log_nh = column_density(hard_xray(l_agn[hot]), z[hot], u)
         obscured[hot] = log_nh >= 22
-        l_nu = continuum(wave, l_agn[hot], log_nh)
-        for j, b in enumerate(bands):
-            agn[hot, j] = [
-                _ab_mag(wave, l_nu[i], z[r], d_l[r], b)
-                for i, r in enumerate(hot)
-            ]
+        agn[hot] = _shared(
+            _agn_mags,
+            (l_agn[hot], log_nh, z[hot], d_l[hot]),
+            (tuple(bands),),
+        )
 
     light = np.full((n, len(bands)), np.inf, dtype=np.float32)
     if ics_rows.size:
-        wave, table = stellar_table()
         lz = np.log10(
             np.maximum(mz[ics_rows] / ics[ics_rows], 1e-6) / Z_SUN_FSPS
         )
@@ -237,11 +331,11 @@ def add_components(path: str | Path, alist: str | Path | None = None) -> None:
         age = np.maximum(own, deposited)
         ia = np.abs(np.log(age[:, None] + 1e-3) - np.log(AGE_NODES)).argmin(1)
         formed = ics[ics_rows] / (1 - recycle)
-        for j, b in enumerate(bands):
-            for i, r in enumerate(ics_rows):
-                light[r, j] = _ab_mag(
-                    wave, formed[i] * table[iz[i], ia[i]], z[r], d_l[r], b
-                )
+        light[ics_rows] = _shared(
+            _ics_mags,
+            (formed, iz, ia, z[ics_rows], d_l[ics_rows]),
+            (tuple(bands),),
+        )
 
     from visage.sed.photometry import cone_filters
 

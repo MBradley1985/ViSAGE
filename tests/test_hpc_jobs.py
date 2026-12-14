@@ -229,7 +229,8 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             "",
             "",
             "",
-            "",  # MPI, compress, photometry, report: yes
+            "",
+            "",  # MPI, compress, no disc columns, photometry, report: yes
             "s",  # submit
             "q",
         ]
@@ -440,3 +441,15 @@ def test_launchers_are_valid_shell():
     root = Path(__file__).resolve().parents[1]
     for f in ("visage-hpc.sh", "bin/visage"):
         assert subprocess.run(["bash", "-n", str(root / f)]).returncode == 0
+
+
+def test_cone_kdtree_leaves_out_disc_columns_when_asked(tmp_path):
+    from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    s = _settings(tmp_path)
+    plan = ConePlan(par="/r.par", output_dir="/o", alist="/a", out_dir="/c")
+    kd = lightcone_chain(plan, s).jobs[0].commands[-1]
+    assert "--exclude 'Disc*'" in kd  # the default
+    plan.no_disc = False
+    kd = lightcone_chain(plan, s).jobs[0].commands[-1]
+    assert "--exclude" not in kd

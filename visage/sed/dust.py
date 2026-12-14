@@ -63,6 +63,8 @@ the dust.
 
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
 
 COND_EFFICIENCY = 0.2  # Popping et al. 2017; Dusty-SAGE delta_SN, delta_AGB
@@ -394,19 +396,38 @@ def emission_templates(wave: np.ndarray) -> np.ndarray:
     if key not in _EMISSION:
         import fsps
 
+        from visage.sed.ssp_grid import cached_arrays
+
         kw = dict(zcontinuous=1, sfh=0, imf_type=1, dust_type=2, dust2=1.0)
         sp = fsps.StellarPopulation(add_dust_emission=True, **kw)
-        _, without = fsps.StellarPopulation(
-            add_dust_emission=False, **kw
-        ).get_spectrum(tage=0.1)
-        out = []
-        for u in U_MIN_NODES:
-            sp.params["duste_umin"] = float(u)
-            w, with_em = sp.get_spectrum(tage=0.1)
-            em = np.clip(np.asarray(with_em) - np.asarray(without), 0.0, None)
-            em = np.interp(wave, np.asarray(w), em)
-            out.append(em / np.dot(em, frequency_weights(wave)))
-        _EMISSION[key] = np.stack(out)
+
+        def make():
+            _, without = fsps.StellarPopulation(
+                add_dust_emission=False, **kw
+            ).get_spectrum(tage=0.1)
+            out = []
+            for u in U_MIN_NODES:
+                sp.params["duste_umin"] = float(u)
+                w, with_em = sp.get_spectrum(tage=0.1)
+                em = np.clip(
+                    np.asarray(with_em) - np.asarray(without), 0.0, None
+                )
+                em = np.interp(wave, np.asarray(w), em)
+                out.append(em / np.dot(em, frequency_weights(wave)))
+            return {"templates": np.stack(out)}
+
+        # Made once per machine (~40 s of FSPS), then read from the cache.
+        settings = dict(
+            kw,
+            tage=0.1,
+            umin=[float(u) for u in U_MIN_NODES],
+            wave=hashlib.sha256(
+                np.ascontiguousarray(wave).tobytes()
+            ).hexdigest(),
+        )
+        _EMISSION[key] = cached_arrays("dust_emission", settings, sp, make)[
+            "templates"
+        ]
     return _EMISSION[key]
 
 

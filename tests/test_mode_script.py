@@ -117,6 +117,7 @@ def test_prepare_and_lightcone_are_submitted(setup):
         str(work / "cone"),  # where the cone goes
         "",  # MPI
         "",  # compress
+        "",  # leave out the disc columns
         "",  # photometry
         "",  # report
         "s",  # submit

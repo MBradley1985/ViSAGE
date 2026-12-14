@@ -318,6 +318,11 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         bands=bands,
         mpi=ui.yes("Use MPI for the cone?", True),
         compress=ui.yes("Compress the cone and KD-tree?", True),
+        no_disc=ui.yes(
+            "Leave out DarkSAGE's per-annulus disc columns? (about 3x smaller;"
+            " photometry and validation don't use them)",
+            True,
+        ),
         photometry=ui.yes("Photometry?", True),
         report=ui.yes("Validation report?", True),
         cores=cores,
