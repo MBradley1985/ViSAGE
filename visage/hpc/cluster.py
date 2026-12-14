@@ -35,6 +35,10 @@ class Site:
 
     name: str = "generic"
     python_module: str = ""  # module to load for the venv's Python
+    # Each tool's environment modules, loaded after `module purge` so a job
+    # never depends on what the user's shell had loaded: one compiler per
+    # tool (keys: visage, sage26, lightsage).  Empty: leave the shell's.
+    modules: dict = field(default_factory=dict)
     gpu_opengl: bool = True  # GPU nodes can draw with OpenGL (EGL)
     # Node-local disk for a job's scratch files: the variable naming it
     # (requested with sbatch --tmp), or "" for none.
@@ -144,6 +148,23 @@ SITES = (
         Site(
             name="ozstar",
             python_module="python/3.13.1",
+            # One compiler each (GSL exists only up to gcc 12.3 there).
+            modules={
+                "visage": ["gcc/14.2.0", "python/3.13.1"],
+                "sage26": [
+                    "gcc/12.3.0",
+                    "openmpi/4.1.5",
+                    "hdf5/1.14.0",
+                    "gsl/2.7",
+                ],
+                "lightsage": [
+                    "gcc/12.3.0",
+                    "openmpi/4.1.5",
+                    "hdf5/1.14.0",
+                    "gsl/2.7",
+                    "boost/1.82.0",
+                ],
+            },
             gpu_opengl=False,
             jobfs="JOBFS",
             notes=[

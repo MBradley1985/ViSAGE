@@ -35,6 +35,7 @@ class Settings:
     lightsage_dir: str = ""
     jobs_dir: str = ""  # where chains are written
     python_module: str = ""
+    modules: dict = field(default_factory=dict)  # the site's, per tool
     jobfs: str = ""  # the site's node-local disk variable (e.g. JOBFS)
     runs: list = field(default_factory=list)  # .par files used before
 
@@ -53,11 +54,34 @@ class Settings:
         p.write_text(json.dumps(asdict(self), indent=1))
 
 
+def module_lines(s: Settings, tool: str) -> list[str]:
+    """Shell lines that give a job `tool`'s environment modules, alone: a
+    purge first (the user's own modules can clash, e.g. another Python's
+    numpy on PYTHONPATH), then the site's set.  For LightSAGE its wrapper
+    scripts are told to keep them.  None where the site sets none."""
+    mods = (s.modules or {}).get(tool)
+    if not mods:
+        if tool == "visage" and s.python_module:
+            return [f"module load {shlex.quote(s.python_module)}"]
+        return []
+    out = [
+        # `module` is a shell function: defined from the site's profile if
+        # the job's shell lacks it, and run without `set -u` (Lmod reads
+        # variables that may be unset).
+        "type module >/dev/null 2>&1 || source /etc/profile >/dev/null 2>&1",
+        "set +u",
+        "module purge >/dev/null 2>&1 || true",
+        "module load " + " ".join(shlex.quote(m) for m in mods),
+        "set -u",
+    ]
+    if tool == "lightsage":
+        out.append("export LIGHTSAGE_KEEP_MODULES=1")
+    return out
+
+
 def setup_lines(s: Settings) -> list[str]:
     """Shell lines that give a job ViSAGE's Python."""
-    out = []
-    if s.python_module:
-        out.append(f"module load {shlex.quote(s.python_module)}")
+    out = module_lines(s, "visage")
     if s.venv:
         out.append(
             f"source {shlex.quote(str(Path(s.venv) / 'bin' / 'activate'))}"
@@ -145,6 +169,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 # Stale rank files from an earlier run with more ranks
                 # would be mixed into the KD-tree: ViSAGE checks first.
                 f"python -W ignore -m visage.io.sage_files {_q(plan.output_dir)}",
+                # Then LightSAGE's own environment.
+                *module_lines(s, "lightsage"),
                 f"{_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
                 f" -p {_q(plan.par)} -a {_q(plan.alist)} -o {_q(kd)}"
                 f" --zmax {plan.z[1]:g}{flags}{tmpdir}",
@@ -180,6 +206,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             ],
             cpus=plan.cores if plan.mpi else 1,
             mpi=plan.mpi,
+            setup=module_lines(s, "lightsage"),
             memory_gb=64,
             hours=4,
             note=(
@@ -242,6 +269,7 @@ def sage26_chain(
     job = Job(
         "sage26",
         [
+            *module_lines(s, "sage26"),
             f"cd {_q(s.sage26_dir)}",
             # One rank to each Slurm task.
             f"mpirun -np $SLURM_NTASKS ./sage {_q(par)}",

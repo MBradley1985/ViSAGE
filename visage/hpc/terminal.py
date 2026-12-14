@@ -167,6 +167,7 @@ def first_setup(ui: UI, s: tk.Settings, c: cl.Cluster) -> tk.Settings:
     if not s.python_module:
         s.python_module = c.site.python_module
     s.jobfs = c.site.jobfs
+    s.modules = dict(c.site.modules)
     s.save()
     return s
 
@@ -463,8 +464,16 @@ def do_update(ui: UI, s: tk.Settings, c: cl.Cluster) -> None:
 
         script = Path(s.jobs_dir or ".") / "build_lightsage.sh"
         script.parent.mkdir(parents=True, exist_ok=True)
+        # Built with the site's LightSAGE modules, the ones its jobs load.
+        # (Without `set -u`: the build script isn't written for it.)
+        mods = [x for x in tk.module_lines(s, "lightsage") if x != "set -u"]
+        for x in mods:
+            if x.startswith("module load "):
+                ui.say("  with modules: " + x[len("module load ") :])
         script.write_text(
-            ctl._LC_BUILD_SCRIPT_TEMPLATE.format(
+            "#!/bin/bash\n"
+            + "".join(line + "\n" for line in mods)
+            + ctl._LC_BUILD_SCRIPT_TEMPLATE.format(
                 lc_dir=str(ls), patch_dir=str(ctl._LC_PATCH_DIR)
             )
         )

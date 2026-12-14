@@ -25,15 +25,31 @@ setting() {  # a value kept in the settings file ("" if none)
   sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$CONF" | head -1
 }
 
-load_python() {  # the site's Python module, where we know it
+site_modules() {  # ViSAGE's modules on a site we know ("" elsewhere)
+  case "$(hostname)" in
+    tooarrana*|farnarkle*|dave*|gina*) echo "gcc/14.2.0 python/3.13.1" ;;  # OzSTAR
+  esac
+}
+
+load_python() {  # ViSAGE's own modules, alone, where we know the site
   command -v module >/dev/null 2>&1 || return 0
+  local mods
+  mods="$(site_modules)"
+  if [ -n "$mods" ]; then
+    # Alone: the user's own modules can clash (another Python's numpy on
+    # PYTHONPATH, another compiler's libraries).
+    module purge >/dev/null 2>&1 || true
+    # shellcheck disable=SC2086
+    module load $mods >/dev/null 2>&1 || {
+      echo "Couldn't load the modules ViSAGE needs here: $mods" >&2
+      echo "(module avail; then tell ViSAGE's developers)" >&2
+      exit 1
+    }
+    echo "Modules: $mods (others unloaded)"
+    return 0
+  fi
   local mod
   mod="$(setting python_module)"
-  if [ -z "$mod" ]; then
-    case "$(hostname)" in
-      tooarrana*|farnarkle*|dave*|gina*) mod="python/3.13.1" ;;  # OzSTAR
-    esac
-  fi
   [ -n "$mod" ] && { module load "$mod" >/dev/null 2>&1 || true; }
 }
 

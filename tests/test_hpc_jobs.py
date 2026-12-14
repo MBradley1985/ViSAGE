@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -373,3 +374,69 @@ def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path):
     )
     assert 'LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"' in text
     assert "oversubscribe" not in text
+
+
+def test_each_job_loads_its_tools_modules_alone(tmp_path):
+    """On a site with module sets (OzSTAR), every job purges the user's
+    modules and loads its own tool's: ViSAGE's Python, SAGE26's or
+    LightSAGE's toolchain (one compiler each)."""
+    from visage.hpc.jobs import render
+    from visage.hpc.tasks import (
+        ConePlan,
+        Settings,
+        index_chain,
+        lightcone_chain,
+        sage26_chain,
+    )
+
+    mods = cluster._site("tooarrana1").modules
+    s = Settings(
+        venv="/env",
+        sage26_dir="/SAGE26",
+        lightsage_dir="/LightSAGE",
+        modules=mods,
+    )
+    load = {k: "module load " + " ".join(v) for k, v in mods.items()}
+    plan = ConePlan(
+        par="/r.par", output_dir="/out", alist="/a", out_dir=str(tmp_path)
+    )
+    chain = {
+        j.name: render(j, tmp_path, "c") for j in lightcone_chain(plan, s).jobs
+    }
+    sage = render(
+        sage26_chain("/r.par", s, ranks=4, memory_gb=8).jobs[0], tmp_path, "s"
+    )
+    prep = render(index_chain("/r.par", s).jobs[0], tmp_path, "p")
+
+    assert load["sage26"] in sage and "module purge" in sage
+    assert load["visage"] in prep and "source /env/bin/activate" in prep
+    for name in ("photometry", "report"):
+        assert load["visage"] in chain[name]
+    assert load["lightsage"] in chain["cone"]
+    assert "LIGHTSAGE_KEEP_MODULES=1" in chain["cone"]
+    # The KD-tree job: ViSAGE's check in ViSAGE's modules, then LightSAGE's.
+    kd = chain["kdtree"]
+    assert kd.index(load["visage"]) < kd.index("visage.io.sage_files")
+    assert kd.index("visage.io.sage_files") < kd.index(load["lightsage"])
+    assert kd.index(load["lightsage"]) < kd.index("sage2kdtree.sh")
+    for text in (sage, prep, *chain.values()):
+        assert "set +u" in text  # Lmod under set -u
+
+
+def test_a_site_without_module_sets_is_left_alone(tmp_path):
+    from visage.hpc.tasks import Settings, module_lines, setup_lines
+
+    s = Settings(venv="/env", python_module="python/3.12")
+    assert module_lines(s, "sage26") == []
+    assert setup_lines(s) == [
+        "module load python/3.12",
+        "source /env/bin/activate",
+    ]
+
+
+def test_launchers_are_valid_shell():
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    for f in ("visage-hpc.sh", "bin/visage"):
+        assert subprocess.run(["bash", "-n", str(root / f)]).returncode == 0
