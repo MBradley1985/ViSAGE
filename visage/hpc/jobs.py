@@ -65,6 +65,8 @@ def render(job: Job, folder: Path, chain_name: str) -> str:
         f"# Made by ViSAGE (visage-hpc.sh): {job.note or job.name}",
         "set -euo pipefail",
         "export PYTHONUNBUFFERED=1 MPLBACKEND=Agg",
+        # Sites set OpenMP to one thread unless told (OzSTAR's default is 1).
+        "export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}",
         "unset DISPLAY",
         'echo "== $(date) on $(hostname): ' + job.name + '"',
         *job.setup,

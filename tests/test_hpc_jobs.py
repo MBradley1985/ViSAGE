@@ -316,3 +316,8 @@ def test_viewer_job_asks_for_local_disk(tmp_path):
     assert viewer_chain("/r.par", s).jobs[0].tmp_gb == 0
     s.jobfs = "JOBFS"
     assert viewer_chain("/r.par", s).jobs[0].tmp_gb == 4
+
+
+def test_scripts_set_openmp_threads(tmp_path):
+    text = jobs.render(jobs.Job("a", ["true"], cpus=8), tmp_path, "x")
+    assert "OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}" in text
