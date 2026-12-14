@@ -670,7 +670,7 @@ class SnapshotLoader:
         with self._lock:
             for snap in snaps:
                 if snap not in self._futures:
-                    self._futures[snap] = self._submit(snap)
+                    self._futures[snap] = self._submit(snap, preload=True)
                 futures.append(self._futures[snap])
         return futures
 
@@ -691,20 +691,33 @@ class SnapshotLoader:
         centre = last[0] if last is not None else max(snaps)
         return sorted(snaps, key=lambda s: (abs(s - centre), -s))[:fit]
 
-    def _submit(self, snap_num: int) -> Future:
+    def _submit(self, snap_num: int, preload: bool = False) -> Future:
         """Background load whose Future is released once it completes.
 
         A Future keeps its result alive, so holding finished ones would pin
         every snapshot in memory and make the cache budget meaningless.
         """
-        future = self._executor.submit(self._background_load, snap_num)
+        future = self._executor.submit(
+            self._background_load, snap_num, preload
+        )
         future.add_done_callback(
             lambda _f, s=snap_num: self._futures.pop(s, None)
         )
         return future
 
-    def _background_load(self, snap_num: int):
+    def _still_fits(self, snap_num: int) -> bool:
+        """Whether a preload of snap_num can still be kept without evicting
+        another (the cache's room shrinks once readers are measured)."""
+        cache = self._cached_load
+        if cache.peek(snap_num) is not None:
+            return True
+        biggest = max(cache._sizes.values(), default=0)
+        return cache.limit() - cache.nbytes >= biggest
+
+    def _background_load(self, snap_num: int, preload: bool = False):
         _wait_until_quiet()
+        if preload and not self._still_fits(snap_num):
+            return None  # loading it would only evict another: skipped
         pool = self._reader_pool()
         if pool is None:
             with self._thread_slots:
@@ -714,6 +727,8 @@ class SnapshotLoader:
                     self._warm(result[1])
             return result
         with self._bg_slots, self._admit():
+            if preload and not self._still_fits(snap_num):
+                return None  # the room went while it waited
             return self._cached_load.get(
                 snap_num, load=lambda s: self._load_in_reader(pool, s)
             )
@@ -839,10 +854,14 @@ class SnapshotLoader:
 
 
 def _reader_init(parent_pid: int, cores: int) -> None:
-    """A reader process: ends with ViSAGE; works with its share of the
-    cores (rank files and crowding in parallel within it; one: in turn)."""
+    """A reader process: ends with ViSAGE; works alone with its share of
+    the cores (crowding on threads), starting no workers of its own: each
+    Python worker costs ~100-150 MB before it reads anything, and pools
+    within pools (16 in the main process, 3 in each of 5 readers on
+    OzSTAR) ran a job out of memory.  Readers side by side are the
+    parallelism, as SAGE's MPI ranks are."""
     from visage import procs
 
     os.environ["VISAGE_CPUS"] = str(max(1, cores))
-    os.environ["VISAGE_RANK_READERS"] = str(cores if cores > 1 else 0)
+    os.environ["VISAGE_RANK_READERS"] = "0"
     procs.watch_parent(parent_pid)

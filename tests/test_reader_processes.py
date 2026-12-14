@@ -200,3 +200,36 @@ def test_memory_past_the_cap_evicts(run, monkeypatch):
         assert len(loader._cached_load._items) == 1
     finally:
         loader.shutdown()
+
+
+def test_a_preload_that_no_longer_fits_is_skipped(run):
+    """Once the cache has no room left, a preload is skipped rather than
+    loaded only to evict another; prefetching around the view still loads."""
+    cfg, table = run
+    loader = ld.SnapshotLoader(cfg, table, processes=0, min_stellar_mass=0)
+    try:
+        last = table.count - 1
+        loader.get(last)
+        size = loader._cached_load._sizes[last]
+        loader._cached_load._budget = int(1.5 * size)
+        assert loader._background_load(last - 1, preload=True) is None
+        assert loader._cached_load.peek(last - 1) is None
+        assert loader._background_load(last - 1) is not None  # prefetch
+    finally:
+        loader.shutdown()
+
+
+def test_readers_start_no_workers_of_their_own(monkeypatch):
+    """A reader process reads its rank files itself (no pool within a
+    pool), with its share of the cores."""
+    monkeypatch.setenv("VISAGE_RANK_READERS", "5")
+    monkeypatch.setenv("VISAGE_CPUS", "16")
+    import os
+
+    from visage import procs
+
+    # Not the watcher here: in this process it would end the test run.
+    monkeypatch.setattr(procs, "watch_parent", lambda pid: None)
+    ld._reader_init(os.getpid(), 4)
+    assert os.environ["VISAGE_RANK_READERS"] == "0"
+    assert os.environ["VISAGE_CPUS"] == "4"
