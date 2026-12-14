@@ -235,25 +235,23 @@ def test_readers_start_no_workers_of_their_own(monkeypatch):
     assert os.environ["VISAGE_CPUS"] == "4"
 
 
-def test_big_snapshots_get_a_fresh_reader_each(run, monkeypatch):
-    """A reader that has loaded a big snapshot exits afterwards (its memory
-    returned); small snapshots keep their readers.  The same snapshots
-    either way."""
+def test_big_snapshots_load_one_at_a_time_here(run, monkeypatch):
+    """Big snapshots are loaded one at a time in this process (every core
+    on the load), not by reader processes; the same snapshots."""
     cfg, table = run
     plain = ld.SnapshotLoader(cfg, table, processes=0, min_stellar_mass=0)
-    monkeypatch.setattr(ld, "RECYCLE_SNAPSHOT_BYTES", 1)  # all "big"
-    procs = ld.SnapshotLoader(cfg, table, processes=2, min_stellar_mass=0)
+    monkeypatch.setattr(ld, "BIG_SNAPSHOT_BYTES", 1)  # all "big"
+    loader = ld.SnapshotLoader(cfg, table, processes=2, min_stellar_mass=0)
     try:
-        procs.get(table.count - 1)
-        for f in procs.preload_all():
+        loader.get(table.count - 1)
+        for f in loader.preload_all():
             f.result(timeout=120)
-        assert procs._pool._max_tasks_per_child == 1
+        assert loader._pool is None and not _children()
         for s in range(table.count):
             h0, g0 = plain._load(s)
-            h1, g1 = procs._cached_load(s)
+            h1, g1 = loader._cached_load(s)
             np.testing.assert_array_equal(g0.positions, g1.positions)
             np.testing.assert_array_equal(g0.crowding, g1.crowding)
     finally:
-        procs.shutdown()
+        loader.shutdown()
         plain.shutdown()
-    assert not _children()

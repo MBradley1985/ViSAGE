@@ -128,6 +128,23 @@ def _dataset(path: str, name: str):
     return f[name]
 
 
+def _read_file(path: str, dsets: tuple, rows=None, sl=None) -> list:
+    """Worker: several datasets of one file in one visit: whole, the rows
+    start:stop (`sl`), or the chosen rows (sorted, local)."""
+    from visage.io.galaxy_reader import read_rows
+
+    out = []
+    for name in dsets:
+        ds = _dataset(path, name)
+        if rows is not None:
+            out.append(read_rows(ds, rows))
+        elif sl is not None:
+            out.append(np.asarray(ds[sl[0] : sl[1]]))
+        else:
+            out.append(np.asarray(ds))
+    return out
+
+
 def _read_slice(path: str, name: str, start: int, stop: int) -> np.ndarray:
     """Worker: rows start:stop of one file's column."""
     return np.asarray(_dataset(path, name)[start:stop])
@@ -175,45 +192,47 @@ def read(columns: dict, srt: np.ndarray | None = None) -> dict | None:
     pool = _pool()
     if pool is None:
         return None
-    block = _block(total_rows * len(columns), _POOL["n"])
-    jobs = []  # (name, out start, out stop, future)
-    for name, parts in columns.items():
+    names = list(columns)
+    jobs = []  # ([(name, dataset)], out start, out stop, future)
+    if len(pieces) > 1:
+        # Many rank files: a job per file, every column it needs from it in
+        # one visit (column by column over 64 files on Lustre was ~3x
+        # slower: each file visited again for each column).
         offset = 0
-        for path, dsname, n in parts:
+        for k, (path, _, n) in enumerate(pieces):
+            dsets = tuple(columns[nm][k][1] for nm in names)
             if srt is None:
-                for a in range(0, n, block):
-                    b = min(n, a + block)
-                    jobs.append(
-                        (
-                            name,
-                            offset + a,
-                            offset + b,
-                            pool.submit(_read_slice, path, dsname, a, b),
-                        )
-                    )
+                a_, b_, rows = offset, offset + n, None
             else:
-                lo = int(np.searchsorted(srt, offset))
-                hi = int(np.searchsorted(srt, offset + n))
-                for a in range(lo, hi, block):
-                    b = min(hi, a + block)
-                    jobs.append(
-                        (
-                            name,
-                            a,
-                            b,
-                            pool.submit(
-                                _read_rows, path, dsname, srt[a:b] - offset
-                            ),
-                        )
-                    )
+                a_ = int(np.searchsorted(srt, offset))
+                b_ = int(np.searchsorted(srt, offset + n))
+                rows = srt[a_:b_] - offset
+            if srt is None or b_ > a_:
+                jobs.append(
+                    (a_, b_, pool.submit(_read_file, path, dsets, rows))
+                )
             offset += n
+    else:
+        # One file: blocks of rows, every column of a block per job.
+        path, _, n = pieces[0]
+        dsets = tuple(columns[nm][0][1] for nm in names)
+        block = _block(total_rows * len(columns), _POOL["n"])
+        stop = n if srt is None else len(srt)
+        for a_ in range(0, stop, block):
+            b_ = min(stop, a_ + block)
+            rows = None if srt is None else srt[a_:b_]
+            sl = (a_, b_) if srt is None else None
+            jobs.append(
+                (a_, b_, pool.submit(_read_file, path, dsets, rows, sl))
+            )
     out: dict = {}
-    for name, a, b, fut in jobs:
-        v = fut.result()
-        if name not in out:
-            length = offset_of(columns[name]) if srt is None else len(srt)
-            out[name] = np.empty((length, *v.shape[1:]), dtype=v.dtype)
-        out[name][a:b] = v
+    length = offset_of(pieces) if srt is None else len(srt)
+    for a_, b_, fut in jobs:
+        got = fut.result()
+        for nm, v in zip(names, got, strict=True):
+            if nm not in out:
+                out[nm] = np.empty((length, *v.shape[1:]), dtype=v.dtype)
+            out[nm][a_:b_] = v
     return out
 
 

@@ -261,9 +261,13 @@ class _SnapshotCache:
 # returning a finished snapshot (with its crowding and the columns the
 # view is using); the snapshot on screen is still read in-process.
 
-# Snapshots this big are loaded by a reader process that then exits (its
-# memory returned), not one kept for the next.
-RECYCLE_SNAPSHOT_BYTES = 256 * 1024**2
+# Snapshots this big load one at a time in this process, every core on the
+# load (rank files read in parallel, crowding in worker processes), not side
+# by side in reader processes: a reader on its own reads its 64 rank files
+# in turn (142 s, miniUchuu on OzSTAR) and keeps the memory it peaked at
+# (6-8 GB); one load at a time with every core took ~35 s and held only the
+# cache and that one load.  Smaller snapshots load side by side in readers.
+BIG_SNAPSHOT_BYTES = 256 * 1024**2
 # A worker's own cost (the interpreter and its imports): a first guess,
 # replaced by what the readers are measured to need.
 READER_BASE_BYTES = 128 * 1024**2
@@ -522,6 +526,7 @@ class SnapshotLoader:
         self._bg_slots = None
         self._pool_sized = False
         # Background loads in flight, and what each reader needs (memory).
+        self._one_slot = Lock()  # big snapshots: one background load
         self._admit_cv = Condition()
         self._in_flight = 0
         self._reader_need = 0
@@ -708,6 +713,11 @@ class SnapshotLoader:
         )
         return future
 
+    def _big(self) -> bool:
+        return max(self._cached_load._sizes.values(), default=0) >= (
+            BIG_SNAPSHOT_BYTES
+        )
+
     def _still_fits(self, snap_num: int) -> bool:
         """Whether a preload of snap_num can still be kept without evicting
         another (the cache's room shrinks once readers are measured)."""
@@ -723,7 +733,11 @@ class SnapshotLoader:
             return None  # loading it would only evict another: skipped
         pool = self._reader_pool()
         if pool is None:
-            with self._thread_slots:
+            # Big snapshots: one at a time, with every core on it.
+            slots = self._one_slot if self._big() else self._thread_slots
+            with slots:
+                if preload and not self._still_fits(snap_num):
+                    return None  # the room went while it waited
                 result = self._cached_load(snap_num)
                 if self._hot_columns:
                     _wait_until_quiet()
@@ -803,6 +817,8 @@ class SnapshotLoader:
 
             sizes = self._cached_load._sizes.values()
             snap = max(sizes, default=0)
+            if snap >= BIG_SNAPSHOT_BYTES:
+                return None  # big: loaded here, one at a time
             n = self._processes
             if n is None and os.environ.get("VISAGE_READERS"):
                 try:
@@ -819,19 +835,11 @@ class SnapshotLoader:
             # all of them without crowding each other out.
             cores = system.cpu_count()
             share = max(1, (cores if budget.hpc_mode() else cores - 1) // n)
-            # A reader that has loaded a big snapshot keeps its peak memory
-            # (Python rarely hands freed memory back): five idle readers
-            # held ~35 GB on OzSTAR (miniUchuu, 2 GB snapshots), leaving the
-            # cache room for one.  For big snapshots each reader therefore
-            # loads one and exits, returning it all (a new one starts in
-            # ~1 s, against ~80 s a load); small ones keep their readers.
-            recycle = snap >= RECYCLE_SNAPSHOT_BYTES
             self._pool = pool = ProcessPoolExecutor(
                 max_workers=n,
                 mp_context=mp.get_context("spawn"),
                 initializer=_reader_init,
                 initargs=(os.getpid(), share),
-                max_tasks_per_child=1 if recycle else None,
             )
             # Released however the loader ends: shutdown, ViSAGE closing,
             # or the loader simply dropped.
