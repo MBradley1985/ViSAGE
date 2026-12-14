@@ -181,3 +181,22 @@ def test_preload_stops_at_what_the_cache_holds(run):
         assert loader._what_fits(snaps) == [2, 3]  # nearest; later on a tie
     finally:
         loader.shutdown()
+
+
+def test_memory_past_the_cap_evicts(run, monkeypatch):
+    """With everything in use (as Slurm counts it) past the cap, the cache
+    gives snapshots back, keeping the one just loaded."""
+    cfg, table = run
+    loader = ld.SnapshotLoader(cfg, table, processes=0, min_stellar_mass=0)
+    try:
+        for s in range(table.count):
+            loader.get(s)
+        held = len(loader._cached_load._items)
+        assert held > 1
+        monkeypatch.setattr(
+            budget, "used_bytes", lambda: budget.cap_bytes() + 1
+        )
+        loader._cached_load.trim()
+        assert len(loader._cached_load._items) == 1
+    finally:
+        loader.shutdown()

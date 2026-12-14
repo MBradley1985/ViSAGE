@@ -215,9 +215,19 @@ class _SnapshotCache:
             if self._on_evict is not None:
                 self._on_evict(snap)
 
+    def limit(self) -> int:
+        """What this cache may hold now: its own budget, or less when the
+        memory left for snapshots has shrunk since (readers measured to
+        need more than first guessed)."""
+        return min(self._budget, budget.cache_bytes())
+
     def _over(self) -> bool:
         return (
-            self._bytes > self._budget or held_bytes() > budget.cache_bytes()
+            self._bytes > self._budget
+            or held_bytes() > budget.cache_bytes()
+            # The safety valve: everything in use (as a Slurm job's limit
+            # counts it) past the cap.
+            or budget.used_bytes() > budget.cap_bytes()
         )
 
     def _evict_locked(self, keep: int) -> list[int]:
@@ -287,13 +297,25 @@ def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
 
 
 def _peak_rss() -> int:
-    """The most memory this process (and the workers it started) has held."""
+    """The most memory this reader has held, with what the workers it
+    started hold now (still running, they aren't in its own peak) or held
+    at their peak (those that have ended)."""
     import resource
 
     total = 0
     for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN):
         r = resource.getrusage(who).ru_maxrss
         total += r if sys.platform == "darwin" else r * 1024
+    try:
+        import psutil
+
+        for child in psutil.Process().children(recursive=True):
+            try:
+                total += child.memory_info().rss
+            except psutil.Error:
+                pass
+    except ImportError:
+        pass
     return total
 
 
@@ -662,7 +684,7 @@ class SnapshotLoader:
         biggest = max(cache._sizes.values(), default=0)
         if biggest <= 0:
             return snaps  # nothing read yet to size them by
-        fit = max(1, int(cache._budget // biggest))
+        fit = max(1, int(cache.limit() // biggest))
         if fit >= len(snaps):
             return snaps
         last = self._last_served
@@ -718,7 +740,7 @@ class SnapshotLoader:
     def _room_for_another(self) -> bool:
         cache = self._cached_load
         snap = max(cache._sizes.values(), default=0)
-        if cache._budget - cache.nbytes < (self._in_flight + 1) * snap:
+        if cache.limit() - cache.nbytes < (self._in_flight + 1) * snap:
             return False  # what they bring back wouldn't fit
         used = budget.used_bytes()
         if not used:  # can't be measured: as many as the pool has
