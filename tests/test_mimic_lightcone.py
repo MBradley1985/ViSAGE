@@ -166,14 +166,12 @@ def test_haloes_alone_make_no_lightcone(tmp_path):
     assert sage_files.no_lightcone(path) == ""
 
 
-def test_a_run_without_its_early_snapshots_is_refused(tmp_path):
+def test_a_run_with_some_snapshots_makes_a_lightcone(tmp_path):
+    """The LightSAGE fork takes whichever snapshots a run wrote (SAGE26's
+    NumOutputs, MIMIC's SHAM window), without Snap_0 or with gaps."""
     path = tmp_path / "model_0.hdf5"
     with h5py.File(path, "w") as f:
-        f.create_group("Snap_49")["StellarMass"] = np.ones(2)  # SHAM's one
-    assert sage_files.snapshot_gap(path).endswith("this run has Snap_49")
-    with pytest.raises(SystemExit, match="every snapshot from Snap_0"):
-        sage_files.main([str(tmp_path)])
-    with h5py.File(path, "a") as f:
-        for s in range(49):
+        for s in (37, 40, 49):  # no Snap_0, gaps between
             f.create_group(f"Snap_{s}")["StellarMass"] = np.ones(2)
     assert sage_files.snapshot_gap(path) == ""
+    sage_files.main([str(tmp_path)])  # passes

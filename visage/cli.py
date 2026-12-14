@@ -356,6 +356,16 @@ def main(argv: list[str] | None = None) -> None:
         procs.exit_after(5.0)
 
 
+def _say_where_to_open(port: int) -> None:
+    """The address to open, and on a cluster how to reach it."""
+    from visage.hpc.cluster import how_to_open
+
+    print(f"\n  --> Open http://localhost:{port} in your browser")
+    for line in how_to_open(port):
+        print(line)
+    print()
+
+
 def _build_index(par: str) -> None:
     """Build (or confirm) the halo index and the galaxy snapshot cache of
     the run in `par`."""
@@ -446,7 +456,7 @@ def _launch_mode(args) -> None:
     print(f"\nViSAGE {_ver}  —  Launch Mode")
     print(f"System   : {system.system_summary()}")
     print(f"Port     : {args.port}")
-    print(f"\n  --> Open http://localhost:{args.port} in your browser\n")
+    _say_where_to_open(args.port)
 
     from visage.wizard.launch import create_launch_app
 
@@ -528,7 +538,7 @@ def _explore_mode(args) -> None:
     print(
         f"         Background: preloading all {scene.snap_count} snapshots into memory..."
     )
-    print(f"\n  --> Open http://localhost:{args.port} in your browser\n")
+    _say_where_to_open(args.port)
 
     server.start(port=args.port, open_browser=False)
 
@@ -561,7 +571,7 @@ def _lightcone_mode(args) -> None:
     )
     print("[2/3] Building scene and Trame UI...")
     print(f"[3/3] Starting server on port {args.port}...")
-    print(f"\n  --> Open http://localhost:{args.port} in your browser\n")
+    _say_where_to_open(args.port)
 
     server.start(port=args.port, open_browser=False)
 

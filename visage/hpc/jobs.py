@@ -28,10 +28,12 @@ class Job:
     hours: float = 1.0
     gpus: int = 0
     tmp_gb: int = 0  # node-local disk (sbatch --tmp), e.g. $JOBFS
-    partition: str = ""
-    account: str = ""
     setup: list = field(default_factory=list)  # module loads, venv, env
     note: str = ""  # one line for the review screen
+    # MPI: the cores asked for as that many one-core tasks, one MPI rank
+    # each (mpirun counts Slurm's tasks as its slots); else one task with
+    # every core.
+    mpi: bool = False
 
     def time_limit(self) -> str:
         minutes = max(1, int(round(self.hours * 60)))
@@ -46,16 +48,13 @@ def render(job: Job, folder: Path, chain_name: str) -> str:
         "#!/bin/bash",
         f"#SBATCH --job-name={chain_name}-{job.name}",
         "#SBATCH --nodes=1",
-        "#SBATCH --ntasks=1",
-        f"#SBATCH --cpus-per-task={job.cpus}",
+        f"#SBATCH --ntasks={job.cpus if job.mpi else 1}",
+        f"#SBATCH --cpus-per-task={1 if job.mpi else job.cpus}",
         f"#SBATCH --mem={job.memory_gb}G",
         f"#SBATCH --time={job.time_limit()}",
         f"#SBATCH --output={folder / (job.name + '_%j.log')}",
     ]
-    if job.partition:
-        head.append(f"#SBATCH --partition={job.partition}")
-    if job.account:
-        head.append(f"#SBATCH --account={job.account}")
+    # No --partition or --account: Slurm's defaults (the user's own).
     if job.gpus:
         head.append(f"#SBATCH --gres=gpu:{job.gpus}")
     if job.tmp_gb:

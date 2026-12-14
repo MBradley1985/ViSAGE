@@ -68,8 +68,6 @@ def test_chain_writes_scripts_and_submits_in_order(tmp_path):
                 cpus=16,
                 memory_gb=48,
                 hours=2,
-                partition="skylake",
-                account="oz004",
             ),
         ],
     )
@@ -77,7 +75,8 @@ def test_chain_writes_scripts_and_submits_in_order(tmp_path):
     s1 = (folder / "1_kdtree.sh").read_text()
     s2 = (folder / "2_cone.sh").read_text()
     assert "#SBATCH --cpus-per-task=1" in s1 and "#SBATCH --mem=24G" in s1
-    assert "--partition=skylake" in s2 and "--account=oz004" in s2
+    # Slurm's own defaults: no partition or account (the user's request).
+    assert "--partition" not in s1 + s2 and "--account" not in s1 + s2
     assert "set -euo pipefail" in s2 and "echo cone" in s2
 
     calls = []
@@ -108,8 +107,6 @@ def _settings(tmp_path):
         venv=str(tmp_path / "env"),
         sage26_dir=str(tmp_path / "SAGE26"),
         lightsage_dir=str(tmp_path / "LightSAGE"),
-        account="oz004",
-        partition="skylake",
         python_module="python/3.13.1",
     )
 
@@ -138,7 +135,6 @@ def test_lightcone_chain(tmp_path):
     assert "rm -f" in ctext and "bysnap" in ctext  # the KD-tree is removed
     assert "--workers $SLURM_CPUS_PER_TASK" in phot.commands[0]
     assert "--validate-cone" in rep.commands[0]
-    assert all(j.account == "oz004" for j in chain.jobs)
     assert any("module load python/3.13.1" in line for line in phot.setup)
 
     plan.mpi = plan.compress = plan.photometry = plan.report = False
@@ -156,7 +152,15 @@ def test_sage26_and_viewer_jobs(tmp_path):
     job = sage26_chain("/runs/miniuchuu.par", s, ranks=32, memory_gb=90).jobs[
         0
     ]
-    assert "mpirun -np 32 ./sage" in job.commands[-1] and job.memory_gb == 90
+    assert "mpirun -np $SLURM_NTASKS ./sage" in job.commands[-1]
+    assert job.memory_gb == 90
+    # MPI: one Slurm task per rank (mpirun counts tasks as its slots; with
+    # one task of 32 cores it refused: "not enough slots").
+    from visage.hpc.jobs import render
+
+    text = render(job, tmp_path, "run")
+    assert "#SBATCH --ntasks=32" in text
+    assert "#SBATCH --cpus-per-task=1" in text
     v = viewer_chain("/runs/x.par", s, port=8800).jobs[0]
     assert "--port 8800 --no-browser" in v.commands[-1]
     cmd = tunnel_command("me", "tooarrana2.hpc.swin.edu.au", "dave64", 8800)
@@ -171,7 +175,7 @@ def test_settings_are_kept(tmp_path, monkeypatch):
     s = _settings(tmp_path)
     s.save()
     assert settings_path().is_file()
-    assert Settings.load().account == "oz004"
+    assert Settings.load().python_module == "python/3.13.1"
 
 
 def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
@@ -207,8 +211,6 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             str(tmp_path / "SAGE26"),  # SAGE26 folder
             str(tmp_path / "LightSAGE"),  # LightSAGE folder
             str(tmp_path / "jobs"),  # jobs folder
-            "",  # account (oz004)
-            "",  # partition (skylake)
             "2",  # menu: lightcone
             "1",  # run: type a path (no runs known yet)
             str(tmp_path / "missing.par"),  # not there: asked again
@@ -321,3 +323,53 @@ def test_viewer_job_asks_for_local_disk(tmp_path):
 def test_scripts_set_openmp_threads(tmp_path):
     text = jobs.render(jobs.Job("a", ["true"], cpus=8), tmp_path, "x")
     assert "OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}" in text
+
+
+def test_how_to_open_on_a_cluster(monkeypatch):
+    from visage.hpc import cluster
+
+    monkeypatch.setattr(cluster.shutil, "which", lambda name: None)
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    assert cluster.how_to_open(8080) == []  # not a cluster: nothing extra
+
+    monkeypatch.setenv("USER", "astro")
+    monkeypatch.setattr(
+        cluster.shutil, "which", lambda name: "/usr/bin/sbatch"
+    )
+    monkeypatch.setattr(cluster.socket, "getfqdn", lambda: "login1.hpc.edu")
+    lines = "\n".join(cluster.how_to_open(8080))
+    assert "VS Code" in lines and "Ports panel" in lines
+    assert "ssh -N -L 8080:localhost:8080 astro@login1.hpc.edu" in lines
+
+    monkeypatch.setenv("SLURM_JOB_ID", "1001")
+    monkeypatch.setenv("SLURM_SUBMIT_HOST", "login1")
+    monkeypatch.setattr(
+        cluster.socket, "gethostname", lambda: "node42.hpc.edu"
+    )
+    lines = "\n".join(cluster.how_to_open(8765))
+    assert (
+        "ssh -N -L 8765:localhost:8765 -J astro@login1 astro@node42" in lines
+    )
+    assert "compute node node42" in lines
+    assert "connect it to node42" in lines
+
+
+def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path):
+    from visage.hpc.jobs import render
+    from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    s = _settings(tmp_path)
+    plan = ConePlan(
+        par="/runs/x.par",
+        output_dir="/runs/out",
+        alist="/runs/a_list",
+        out_dir=str(tmp_path / "cone"),
+        cores=16,
+    )
+    cone = next(j for j in lightcone_chain(plan, s).jobs if j.name == "cone")
+    text = render(cone, tmp_path, "c")
+    assert (
+        "#SBATCH --ntasks=16" in text and "#SBATCH --cpus-per-task=1" in text
+    )
+    assert 'LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"' in text
+    assert "oversubscribe" not in text

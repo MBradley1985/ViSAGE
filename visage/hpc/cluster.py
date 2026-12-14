@@ -199,3 +199,39 @@ def describe(c: Cluster) -> list[str]:
         lines.append("partitions: " + "; ".join(bits))
     lines += c.site.notes
     return lines
+
+
+def how_to_open(port: int) -> list[str]:
+    """What to print under "Open http://localhost:PORT": on a cluster, how
+    to reach the page from your own computer (it listens only on this
+    machine).  Nothing elsewhere.  Cheap: environment and host name only."""
+    in_job = bool(os.environ.get("SLURM_JOB_ID"))
+    if not (in_job or shutil.which("sbatch")):
+        return []
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or "USER"
+    here = socket.getfqdn() or socket.gethostname()
+    if in_job:
+        login = os.environ.get("SLURM_SUBMIT_HOST") or "LOGIN_NODE"
+        node = socket.gethostname().split(".")[0]
+        ssh = f"ssh -N -L {port}:localhost:{port} -J {user}@{login} {user}@{node}"
+        where = f"compute node {node}"
+    else:
+        ssh = f"ssh -N -L {port}:localhost:{port} {user}@{here}"
+        where = f"login node {here}"
+    if in_job:  # VS Code forwards from the machine it is connected to
+        vscode = [
+            f"    VS Code (Remote-SSH): connect it to {node} (through the login",
+            "      node) and it forwards the port: Ports panel or Simple Browser.",
+        ]
+    else:
+        vscode = [
+            "    VS Code (Remote-SSH): it forwards the port for you; open it from",
+            "      the Ports panel, or with Simple Browser.",
+        ]
+    return [
+        f"  On a cluster ({where}): the page is only on this machine.",
+        "  From your own computer:",
+        *vscode,
+        "    Any terminal: open a tunnel, then the address above:",
+        f"      {ssh}",
+    ]

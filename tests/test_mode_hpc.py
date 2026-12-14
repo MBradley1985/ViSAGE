@@ -89,8 +89,6 @@ def hpc_server(tmp_path, mini_par_path):
                 sage26_dir=str(tmp_path / "SAGE26"),
                 lightsage_dir=str(tmp_path / "LightSAGE"),
                 jobs_dir=str(tmp_path / "jobs"),
-                account="oz004",
-                partition="skylake",
                 runs=[str(mini_par_path)],
             )
         )
@@ -170,4 +168,4 @@ def test_hpc_start_page_submits_a_job(hpc_server):
     text = script.read_text()
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     assert "python -m visage --prepare --par" in text
-    assert "#SBATCH --account=oz004" in text
+    assert "--account" not in text and "--partition" not in text

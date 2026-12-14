@@ -463,28 +463,14 @@ def mimic_output(folder: Path) -> bool:
 
 
 def snapshot_gap(first: str | Path) -> str:
-    """Why LightSAGE can't index a run's snapshots ("" when it can): it
-    reads Snap_0, Snap_1, ... up to the first one missing, so a run must
-    have every snapshot from 0 (MIMIC's SHAM writes only those in its
-    target redshift window)."""
-    try:
-        with h5py.File(first, "r") as f:
-            snaps = sorted(
-                int(k[5:])
-                for k in f
-                if k.startswith("Snap_") and k[5:].isdigit()
-            )
-    except OSError:
-        return ""
-    if not snaps or snaps == list(range(len(snaps))):
-        return ""
-    shown = (
-        f"Snap_{snaps[0]}"
-        if len(snaps) == 1
-        else f"Snap_{snaps[0]} to Snap_{snaps[-1]}"
-        + (" with gaps" if snaps[-1] - snaps[0] + 1 != len(snaps) else "")
-    )
-    return f"LightSAGE needs every snapshot from Snap_0; this run has {shown}"
+    """Why LightSAGE can't index a run's snapshots ("" when it can): never,
+    now.  The LightSAGE fork ViSAGE uses (visage-3 on) takes whichever
+    snapshots a run wrote, with or without Snap_0 or gaps between them
+    (SAGE26's NumOutputs, MIMIC's SHAM window): each written snapshot fills
+    the shell out to halfway to the next written one.  (It once needed
+    every snapshot from Snap_0, and this refused other runs.)  Kept so
+    callers needn't change."""
+    return ""
 
 
 def haloes_only(first: str | Path) -> bool:
@@ -506,7 +492,7 @@ def haloes_only(first: str | Path) -> bool:
 
 def no_lightcone(first: str | Path) -> str:
     """Why a run can't make a lightcone ("" when it can): haloes alone
-    aren't a lightcone's galaxies, and LightSAGE needs every snapshot."""
+    aren't a lightcone's galaxies, and LightSAGE needs snapshots."""
     if haloes_only(first):
         return "Haloes only, with no galaxies: no lightcone"
     return snapshot_gap(first)
@@ -515,8 +501,7 @@ def no_lightcone(first: str | Path) -> str:
 def main(argv: list[str] | None = None) -> None:
     """Stop with an error if LightSAGE can't use a SAGE output folder: it
     holds stale rank files, MIMIC's own output, a model LightSAGE doesn't
-    support, a run of haloes alone, or a run without its snapshots from
-    Snap_0."""
+    support, a run of haloes alone, or a run with no snapshots."""
     folder = Path((argv if argv is not None else sys.argv[1:])[0])
     if mimic_output(folder):
         sys.exit(

@@ -34,8 +34,6 @@ class Settings:
     sage26_dir: str = ""
     lightsage_dir: str = ""
     jobs_dir: str = ""  # where chains are written
-    account: str = ""
-    partition: str = ""
     python_module: str = ""
     jobfs: str = ""  # the site's node-local disk variable (e.g. JOBFS)
     runs: list = field(default_factory=list)  # .par files used before
@@ -160,7 +158,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         ),
     ]
     mpirun = (
-        'export LIGHTCONE_MPIRUN="mpirun --oversubscribe -np $SLURM_CPUS_PER_TASK"'
+        'export LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"'
         if plan.mpi
         else "unset LIGHTCONE_MPIRUN"
     )
@@ -181,6 +179,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 f" {_q(out / ('out_' + plan.name + '-depthfirstordered.h5'))}",
             ],
             cpus=plan.cores if plan.mpi else 1,
+            mpi=plan.mpi,
             memory_gb=64,
             hours=4,
             note=(
@@ -223,9 +222,6 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 note="validation report (PDF + numbers)",
             )
         )
-    for j in jobs:
-        j.account = j.account or s.account
-        j.partition = j.partition or s.partition
     return Chain(plan.name, jobs)
 
 
@@ -247,13 +243,13 @@ def sage26_chain(
         "sage26",
         [
             f"cd {_q(s.sage26_dir)}",
-            f"mpirun -np {ranks} ./sage {_q(par)}",
+            # One rank to each Slurm task.
+            f"mpirun -np $SLURM_NTASKS ./sage {_q(par)}",
         ],
         cpus=ranks,
+        mpi=True,
         memory_gb=memory_gb,
         hours=hours,
-        account=s.account,
-        partition=s.partition,
         note=f"SAGE26 on {ranks} MPI ranks",
     )
     return Chain(Path(par).stem, [job])
@@ -290,8 +286,6 @@ def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
         memory_gb=32,
         hours=1,
         setup=setup_lines(s),
-        account=s.account,
-        partition=s.partition,
         note="validation report",
     )
     return Chain(Path(out).stem, [job])
@@ -310,8 +304,6 @@ def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
         hours=0.5,
         tmp_gb=4 if s.jobfs else 0,
         setup=setup_lines(s),
-        account=s.account,
-        partition=s.partition,
         note="prepare the run once: halo index, galaxy cache, crowding",
     )
     return Chain(Path(par).stem + "_prepare", [job])
@@ -342,8 +334,6 @@ def viewer_chain(
         # Node-local disk for its scratch copies (glow crowding).
         tmp_gb=4 if s.jobfs else 0,
         setup=setup_lines(s),
-        account=s.account,
-        partition=s.partition,
         note=f"ViSAGE on a compute node (port {port})",
     )
     return Chain(Path(par).stem + "_viewer", [job])

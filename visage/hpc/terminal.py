@@ -164,10 +164,6 @@ def first_setup(ui: UI, s: tk.Settings, c: cl.Cluster) -> tk.Settings:
         s.jobs_dir = ui.ask(
             "Folder for job scripts and logs", str(Path.cwd() / "visage_jobs")
         )
-    if c.slurm and not s.account and c.accounts:
-        s.account = ui.ask("Slurm account", c.accounts[0])
-    if c.slurm and not s.partition and c.default_partition:
-        s.partition = ui.ask("Slurm partition", c.default_partition.name)
     if not s.python_module:
         s.python_module = c.site.python_module
     s.jobfs = c.site.jobfs
@@ -365,12 +361,8 @@ def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     if ui.yes("Run it as a batch job (or no: an interactive session)?", True):
         chain = tk.viewer_chain(par, s, cores, mem, hours, port)
         return review(ui, chain, s, c, sbatch)
-    acct = f" --account={s.account}" if s.account else ""
-    part = f" --partition={s.partition}" if s.partition else ""
     ui.say("Start an interactive session:")
-    ui.say(
-        f"  salloc -c {cores} --mem={mem}G -t {int(hours)}:00:00{acct}{part}"
-    )
+    ui.say(f"  salloc -c {cores} --mem={mem}G -t {int(hours)}:00:00")
     ui.say("then, on the node it gives you:")
     for line in tk.setup_lines(s):
         ui.say(f"  {line}")

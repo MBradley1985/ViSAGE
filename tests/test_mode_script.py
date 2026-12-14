@@ -68,8 +68,6 @@ def setup(tmp_path_factory, mini_par_path):
                 sage26_dir=str(sage26),
                 lightsage_dir=str(work / "LightSAGE"),
                 jobs_dir=str(work / "jobs"),
-                account="oz004",
-                partition="skylake",
                 runs=[str(mini_par_path)],
             )
         )
@@ -142,8 +140,7 @@ def test_prepare_and_lightcone_are_submitted(setup):
         assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
         if "python " in text:  # ViSAGE's own stages run in its environment
             assert f"source {venv}/bin/activate" in text
-        assert "#SBATCH --account=oz004" in text
-        assert "#SBATCH --partition=skylake" in text
+        assert "--account" not in text and "--partition" not in text
 
 
 def test_watch_lists_what_was_submitted(setup):
