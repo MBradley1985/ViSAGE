@@ -391,9 +391,17 @@ unpatch() {{
 }}
 trap unpatch EXIT
 TRIED=()
+# The LightSAGE fork (tags visage-N) has ViSAGE's fixes as commits: the
+# patches are for upstream checkouts only, and some no longer fit the fork.
+FORK=""
+git tag --list 'visage-*' 2>/dev/null | grep -q . && FORK=1
+if [ -n "$FORK" ]; then
+    echo "==> The LightSAGE fork ($(git describe --tags --always 2>/dev/null)): ViSAGE's fixes are in it"
+fi
 for P in "$PATCH_DIR"/*.patch; do
     [ -e "$P" ] || continue
     TRIED+=("$(basename "$P")")
+    [ -n "$FORK" ] && continue
     if git apply --check "$P" 2>/dev/null; then
         git apply "$P"
         APPLIED+=("$P")
