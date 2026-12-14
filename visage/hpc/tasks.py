@@ -298,20 +298,22 @@ def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
 
 
 def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
+    """visage --prepare: the halo index, the galaxy cache and every
+    snapshot's crowding, one snapshot to a core (4 GB a core: a 20 M-galaxy
+    snapshot's worker needs ~3 GB), so viewing later needs little."""
     job = Job(
-        "index",
-        [f"python -m visage --index --par {_q(par)}"],
+        "prepare",
+        [f"python -m visage --prepare --par {_q(par)}"],
         cpus=cores,
-        memory_gb=32,
-        hours=2,
-        # Its scratch file (about the index's size) on node-local disk.
-        tmp_gb=_gb(0.5 * tree_bytes(par)) if s.jobfs else 0,
+        memory_gb=4 * cores,
+        hours=1,
+        tmp_gb=4 if s.jobfs else 0,
         setup=setup_lines(s),
         account=s.account,
         partition=s.partition,
-        note="halo index + galaxy cache: built once, fast loads after",
+        note="prepare the run once: halo index, galaxy cache, crowding",
     )
-    return Chain(Path(par).stem + "_index", [job])
+    return Chain(Path(par).stem + "_prepare", [job])
 
 
 # ── ViSAGE itself, on a compute node ─────────────────────────────────────

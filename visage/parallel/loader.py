@@ -606,10 +606,34 @@ class SnapshotLoader:
     ) -> None:
         """What the view needs beyond the files: the galaxies' glow
         crowding.  (A halo KD-tree is built only when something asks for
-        the nearest halo: NearestHaloIndex.)"""
+        the nearest halo: NearestHaloIndex.)  Worked out once by visage
+        --prepare when the run has been prepared for these cuts."""
+        from visage.io import galaxy_cache
+
+        stored = galaxy_cache.read_crowding(
+            self._cfg.hdf5_path,
+            snap_num,
+            self.cut_key(),
+            galaxies.sage_indices,
+        )
+        if stored is not None:
+            galaxies.crowding = stored
+            return
         galaxies.crowding = glow_crowding(
             galaxies.positions,
             galaxy_world_radii_rvir(galaxies.rvir, galaxies.mvir),
+        )
+
+    def cut_key(self) -> str:
+        """What decides which galaxies a snapshot keeps (and so its
+        crowding)."""
+        from visage.io import galaxy_cache
+
+        return galaxy_cache.cut_key(
+            min_stellar_mass=self._min_stellar_mass,
+            max_galaxies=self._max_galaxies,
+            min_particles=self._min_particles,
+            particle_mass=self._cfg.part_mass,
         )
 
     def _on_evict(self, snap_num: int) -> None:

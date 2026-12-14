@@ -173,6 +173,17 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--prepare",
+        action="store_true",
+        help=(
+            "With --par: the run's heavy work done once, for an HPC batch "
+            "job: the halo index, the galaxy cache and every snapshot's glow "
+            "crowding (kept in visage_index/), one snapshot to a core.  "
+            "Viewing it after only reads, so it can run on a small "
+            "allocation."
+        ),
+    )
+    p.add_argument(
         "--index",
         action="store_true",
         help=(
@@ -302,6 +313,13 @@ def main(argv: list[str] | None = None) -> None:
             from visage.diagnose import run
 
             run(par=args.par, browser=not args.no_browser, port=args.port)
+            return
+        if args.prepare:
+            if not args.par:
+                parser.error("--prepare needs --par")
+            from visage.prepare import main as prepare_main
+
+            prepare_main(args.par)
             return
         if args.index:
             if not args.par:

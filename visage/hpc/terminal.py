@@ -484,7 +484,7 @@ MENU = (
     ("Make a lightcone (cone, photometry, report)", do_lightcone),
     ("Validation report (box and/or cone)", do_report),
     ("Open ViSAGE (compute node + SSH tunnel)", do_viewer),
-    ("Halo index and galaxy cache (fast loading)", do_index),
+    ("Prepare a run (once: fast, light viewing after)", do_index),
     ("Watch my jobs", None),
     ("Install / update tools", None),
 )

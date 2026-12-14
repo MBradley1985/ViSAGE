@@ -149,3 +149,64 @@ def build(first: str | Path, snaps, progress=None) -> int:
         if progress is not None:
             progress(i + 1, len(snaps), s, made)
     return built
+
+
+# ── Each snapshot's glow crowding, worked out once (visage --prepare) ────
+#
+# The one CPU-heavy step of loading a snapshot.  Stored per snapshot and per
+# set of cuts (which galaxies are kept decides it), with the kept galaxies'
+# indices, and used only when the cuts, the galaxies kept and the run's
+# files all match: else it is worked out as before.
+
+
+def cut_key(**cuts) -> str:
+    return json.dumps({k: cuts[k] for k in sorted(cuts)}, default=float)
+
+
+def crowding_path(first: str | Path, snap: int, key: str) -> Path:
+    import hashlib
+
+    tag = hashlib.sha1(key.encode()).hexdigest()[:12]
+    return cache_dir(first) / f"snap_{int(snap):03d}.crowding.{tag}.h5"
+
+
+def write_crowding(first, snap, key, indices, crowding) -> Path:
+    path = crowding_path(first, snap, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".building.{os.getpid()}.h5")
+    try:
+        with h5py.File(tmp, "w") as f:
+            f.create_dataset("indices", data=np.asarray(indices))
+            f.create_dataset("crowding", data=np.asarray(crowding))
+            f.attrs["version"] = VERSION
+            f.attrs["cuts"] = key
+            f.attrs["sources"] = json.dumps(sources(first))
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def read_crowding(first, snap, key, indices) -> np.ndarray | None:
+    """The stored crowding of these galaxies, or None (none stored, or it
+    doesn't match the cuts, the galaxies kept or the run's files)."""
+    path = crowding_path(first, snap, key)
+    if not path.is_file():
+        return None
+    try:
+        with h5py.File(path, "r") as f:
+            if (
+                int(f.attrs.get("version", 0)) != VERSION
+                or f.attrs.get("cuts") != key
+                or json.loads(f.attrs["sources"]) != sources(first)
+            ):
+                return None
+            stored = f["indices"]
+            if stored.shape != np.shape(indices):
+                return None
+            if not np.array_equal(stored[()], np.asarray(indices)):
+                return None
+            return f["crowding"][()]
+    except (OSError, KeyError, ValueError):
+        return None
