@@ -157,12 +157,15 @@ SITES = (
                     "hdf5/1.14.0",
                     "gsl/2.7",
                 ],
+                # LightSAGE's own (its setup.sh, which its build sources):
+                # the tools run with what they were built against.
                 "lightsage": [
-                    "gcc/12.3.0",
-                    "openmpi/4.1.5",
+                    "gcc/12.2.0",
+                    "boost/1.81.0",
+                    "openmpi/4.1.4",
                     "hdf5/1.14.0",
+                    "gcccore/12.2.0",
                     "gsl/2.7",
-                    "boost/1.82.0",
                 ],
             },
             gpu_opengl=False,
