@@ -97,3 +97,138 @@ def test_a_small_cone_is_one_file(tmp_path):
     pieces = cs.split(cone, gb=3.5, progress=lambda m: None)
     assert len(pieces) == 1
     assert pieces[0].name.startswith("c_z0.00-0.6")
+
+
+def _release_cone(path, n=20_000, seed=2):
+    """A cone as LightSAGE + photometry leave it: doubles, histories,
+    headers; and the SAGE26 rank file it came from."""
+    rng = np.random.default_rng(seed)
+    sage = path.parent / "sage"
+    sage.mkdir()
+    with h5py.File(sage / "model_0.hdf5", "w") as f:
+        g = f.create_group("Snap_49")
+        d = g.create_dataset("StellarMass", data=np.ones(3, "f4"))
+        d.attrs["Units"], d.attrs["Description"] = (
+            "1.0e10 Msun/h",
+            "Mass of stars.",
+        )
+        g.create_dataset("Len", data=np.ones(3, "i4"))
+    snap = rng.integers(45, 50, n)
+    with h5py.File(path, "w") as f:
+        f.create_dataset("redshift_observed", data=rng.uniform(0, 0.6, n))
+        f.create_dataset("redshift_cosmological", data=rng.uniform(0, 0.6, n))
+        f.create_dataset("ra", data=rng.uniform(174, 186, n))
+        f.create_dataset("dec", data=rng.uniform(-3, 2, n))
+        f.create_dataset("SnapNum", data=snap.astype("i8"))
+        f.create_dataset("Type", data=(rng.random(n) < 0.3).astype("i8"))
+        f.create_dataset("Len", data=rng.integers(5, 5000, n).astype("i8"))
+        f.create_dataset("StellarMass", data=rng.lognormal(-2, 1, n))  # f8
+        f.create_dataset("GalaxyIndex", data=np.arange(n, dtype="i8"))
+        f.create_dataset("SFHMassDisk", data=rng.random((n, 50)))
+        f.create_dataset("MHMetalsDisk", data=rng.random((n, 50)))
+        m = f.create_dataset(
+            "mag_obs_sdss_r", data=rng.uniform(15, 25, n).astype("f4")
+        )
+        m.attrs["Units"] = "AB mag"
+        m.attrs["Description"] = "Observed-frame apparent AB magnitude"
+        h = f.create_group("SageOutputHeader")
+        h.create_group("Simulation").attrs.update(
+            dict(
+                hubble_h=0.6774,
+                omega_matter=0.3089,
+                omega_lambda=0.6911,
+                box_size=100.0,
+                particle_mass=0.0327,
+                SimulationDir=np.bytes_(b"input/microuchuu/trees"),
+            )
+        )
+        h.create_group("Misc").attrs.update(
+            dict(
+                sage26_version=np.bytes_(b"1.1.2"),
+                git_SHA_reference=np.bytes_(b"abc123"),
+            )
+        )
+        f.create_group("LightconeOutputHeader").attrs.update(
+            dict(
+                ramin=174.0,
+                ramax=186.0,
+                decmin=-3.0,
+                decmax=2.0,
+                zmin=0.0,
+                zmax=0.6,
+                unique=0,
+            )
+        )
+        f.create_group("PhotometryHeader").attrs["IMF"] = "Chabrier 2003"
+    return sage
+
+
+def test_release_finish(tmp_path):
+    from astropy.io import fits
+
+    from visage.io import cone_release as rel
+
+    cone = tmp_path / "g12.h5"
+    sage = _release_cone(cone)
+    with h5py.File(cone, "r") as f:
+        want_sfh = f["SFHMassDisk"][()]
+        want_m = f["StellarMass"][()]
+    pieces = cs.split(
+        cone, gb=0.002, growth=1.0, progress=lambda m: None, sage_dir=sage
+    )
+    assert len(pieces) > 1
+    with h5py.File(
+        pieces[0], "r"
+    ) as g:  # SAGE26's type and labels at the split
+        assert g["StellarMass"].dtype == np.float32
+        assert (
+            rel._text(g["StellarMass"].attrs["Description"])
+            == "Mass of stars."
+        )
+        assert g["ra"].dtype == np.float64  # LightSAGE's own: unchanged
+    sums = rel.finish(pieces, sage, workers=1, progress=lambda m: None)
+    index = cs.index(tmp_path / "g12.h5", pieces, sums)
+    for p in pieces:
+        with h5py.File(p, "r") as g:
+            assert not any(rel.is_history(k) for k in g)
+            hdr = g["ReleaseHeader"]
+            assert hdr.attrs["hubble_h"] == 0.6774
+            assert abs(hdr.attrs["Area_deg2"] - 59.9) < 0.5
+            assert "no -5 log h" in hdr.attrs["Magnitudes"]
+            assert (
+                "Ishiyama" in hdr.attrs["Cite"]
+                and "arXiv" not in hdr.attrs["Cite"]
+            )
+            assert (
+                hdr["CompletenessMassLimit"].shape[0] == 5
+            )  # snapshots 45-49
+        with h5py.File(rel.histories_path(p), "r") as h:
+            assert h["SFHMassDisk"].shape[1] == 50 and "ReleaseHeader" in h
+        with fits.open(p.with_suffix(".fits")) as hl:
+            cols = hl["GALAXIES"].columns
+            i = cols.names.index("StellarMass")
+            assert not cols[i].unit  # h has no FITS form (it would read hours)
+            hdr = hl["GALAXIES"].header
+            assert hdr[f"TCOMM{i + 1}"].startswith(
+                "[1.0e10 Msun/h] Mass of stars"
+            )
+            j = cols.names.index("mag_obs_sdss_r")
+            assert cols[j].unit == "mag"
+            assert "SFHMassDisk" not in cols.names
+            assert hl[0].header["hubble_h"] == 0.6774
+            assert "COMPLETENESS" in hl
+    # The index still opens every column, histories too, values unchanged.
+    with h5py.File(index, "r") as f:
+        got_sfh, got_m = f["SFHMassDisk"][()], f["StellarMass"][()]
+    order = np.argsort(want_m)
+    assert np.allclose(np.sort(got_m), want_m[order].astype("f4"))
+    assert np.allclose(np.sort(got_sfh.sum(1)), np.sort(want_sfh.sum(1)))
+    listing = json.loads((tmp_path / "g12_files.json").read_text())
+    e = listing["files"][0]
+    assert len(e["sha256"]) == 64 and len(e["fits"]["sha256"]) == 64
+    assert e["histories"]["sha256"] == rel.sha256(
+        rel.histories_path(pieces[0])
+    )
+    # Again: nothing to move, the same answer.
+    again = rel.finish(pieces, sage, workers=1, progress=lambda m: None)
+    assert again[pieces[0].name] and set(again) == set(sums)

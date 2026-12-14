@@ -371,6 +371,7 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         photometry=ui.yes("Photometry?", True),
         report=ui.yes("Validation report?", True),
         cores=cores,
+        nodes=c.cpu_nodes(),
     )
     ui.say(
         "Measuring the snapshots the cone needs, for the KD-tree's scratch"

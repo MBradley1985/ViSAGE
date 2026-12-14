@@ -16,8 +16,13 @@ the pieces' joined in order: h5py, ViSAGE or any HDF5 reader opens it as
 one cone (keep it in the folder with the pieces).  ``<name>_files.json``
 lists the pieces with their ranges, galaxy counts and sizes.
 
-    python -m visage.io.cone_split cone.h5 [--gb 3.5]   # split, remove cone.h5
-    python -m visage.io.cone_split --index cone.h5     # index again (after photometry)
+SAGE26's columns are stored as SAGE26 stores them (LightSAGE writes
+doubles), with SAGE26's units and descriptions, when the run's rank files
+are given (--sage).  After photometry, ``--index`` finishes the pieces for
+release (visage.io.cone_release) and indexes them again.
+
+    python -m visage.io.cone_split cone.h5 [--gb 3.5] [--sage DIR]  # split
+    python -m visage.io.cone_split --index cone.h5 [--sage DIR]     # finish
 """
 
 from __future__ import annotations
@@ -87,13 +92,17 @@ def split(
     growth: float = GROWTH,
     keep: bool = False,
     progress=print,
+    sage_dir=None,
 ) -> list[Path]:
     """Split the cone at `path` into redshift files beside it; the pieces.
     The cone itself is removed once every piece is written and their
     galaxies add up to its own (unless `keep`)."""
+    from visage.io import cone_release as rel
+
     path = Path(path)
     name = path.stem
     folder = path.parent
+    sage = rel.sage_columns(sage_dir)
     with h5py.File(path, "r", locking=False) as f:
         n = _rows(f)
         z = f[KEY][()].astype(float)
@@ -143,10 +152,13 @@ def split(
                     for out in outs:
                         f.copy(d, out, name=key)
                     continue
-                col = d[()]
+                col = d[()].astype(
+                    rel.sage_dtype(key, d.dtype, sage), copy=False
+                )
                 for out, m in zip(outs, masks, strict=True):
                     o = out.create_dataset(key, data=col[m], **_filters(d))
                     _copy_attrs(d, o)
+                    rel.label(o, key, sage)
                 del col
             for out, m in zip(outs, masks, strict=True):
                 for c, lab in (("ra", "PieceRA"), ("dec", "PieceDec")):
@@ -174,20 +186,48 @@ def pieces_of(index_path: str | Path) -> list[Path]:
     """The pieces beside an index (or where a cone was), in redshift order."""
     index_path = Path(index_path)
     found = sorted(
-        index_path.parent.glob(f"{index_path.stem}_z*-*.h5"),
+        (
+            p
+            for p in index_path.parent.glob(f"{index_path.stem}_z*-*.h5")
+            if not p.stem.endswith("_histories")
+        ),
         key=lambda p: float(p.stem.rsplit("_z", 1)[1].split("-")[0]),
     )
     return found
 
 
-def index(index_path: str | Path, pieces: list[Path] | None = None) -> Path:
-    """Write the virtual file joining `pieces` (default: those beside it)
-    and the list of files.  Run again after photometry: the index then has
-    its columns too."""
+def _join(out, key, d, files, counts, n) -> None:
+    """A virtual dataset `key` in `out`: the files' own, end to end."""
+    layout = h5py.VirtualLayout(shape=(n, *d.shape[1:]), dtype=d.dtype)
+    a = 0
+    for p, c in zip(files, counts, strict=True):
+        layout[a : a + c] = h5py.VirtualSource(
+            "./" + p.name, key, shape=(c, *d.shape[1:])
+        )
+        a += c
+    v = out.create_virtual_dataset(key, layout)
+    _copy_attrs(d, v)
+
+
+def index(
+    index_path: str | Path,
+    pieces: list[Path] | None = None,
+    sums: dict | None = None,
+) -> Path:
+    """Write the virtual file joining `pieces` (default: those beside it),
+    and their histories files where they have them, and the list of files
+    (with `sums`, their SHA-256).  Run again after photometry: the index
+    then has its columns too."""
+    from visage.io.cone_release import histories_path
+
     index_path = Path(index_path)
     pieces = list(pieces) if pieces is not None else pieces_of(index_path)
     if not pieces:
         raise FileNotFoundError(f"no pieces beside {index_path}")
+    sums = sums or {}
+    hists = [histories_path(p) for p in pieces]
+    if not all(h.exists() for h in hists):
+        hists = []
     handles = [h5py.File(p, "r", locking=False) for p in pieces]
     try:
         counts = [_rows(h) for h in handles]
@@ -217,18 +257,13 @@ def index(index_path: str | Path, pieces: list[Path] | None = None) -> Path:
                 # Only columns every piece has (photometry runs piece by piece).
                 if not all(key in h for h in handles):
                     continue
-                layout = h5py.VirtualLayout(
-                    shape=(n, *d.shape[1:]), dtype=d.dtype
-                )
-                a = 0
-                for p, c in zip(pieces, counts, strict=True):
-                    src = h5py.VirtualSource(
-                        "./" + p.name, key, shape=(c, *d.shape[1:])
-                    )
-                    layout[a : a + c] = src
-                    a += c
-                v = out.create_virtual_dataset(key, layout)
-                _copy_attrs(d, v)
+                _join(out, key, d, pieces, counts, n)
+            if hists:  # the histories, joined the same way
+                with h5py.File(hists[0], "r", locking=False) as h0:
+                    for key, d in h0.items():
+                        if key in out or not isinstance(d, h5py.Dataset):
+                            continue
+                        _join(out, key, d, hists, counts, n)
         os.replace(tmp, index_path)
         files = [
             dict(
@@ -243,6 +278,19 @@ def index(index_path: str | Path, pieces: list[Path] | None = None) -> Path:
                         ("dec", "PieceDec"),
                     )
                     if a in h.attrs
+                },
+                **({"sha256": sums[p.name]} if p.name in sums else {}),
+                **{
+                    kind: {
+                        "file": q.name,
+                        "bytes": q.stat().st_size,
+                        **({"sha256": sums[q.name]} if q.name in sums else {}),
+                    }
+                    for kind, q in (
+                        ("histories", histories_path(p)),
+                        ("fits", p.with_suffix(".fits")),
+                    )
+                    if q.exists()
                 },
             )
             for p, h, c in zip(pieces, handles, counts, strict=True)
@@ -285,13 +333,28 @@ def main(argv: list[str] | None = None) -> None:
     )
     p.add_argument("--keep", action="store_true", help="Keep the whole cone")
     p.add_argument(
-        "--index", action="store_true", help="Only index the pieces again"
+        "--index",
+        action="store_true",
+        help="After photometry: finish the pieces for release, index again",
     )
+    p.add_argument("--sage", help="The SAGE26 run's output folder")
+    p.add_argument("--lightsage", help="The LightSAGE checkout (its version)")
+    p.add_argument("--workers", type=int, help="Pieces finished at a time")
     a = p.parse_args(argv)
     if a.index:
-        print(f"Index: {index(a.cone)}")
+        from visage.io import cone_release as rel
+
+        pieces = pieces_of(a.cone)
+        sums = rel.finish(pieces, a.sage, a.lightsage, a.workers)
+        path = index(a.cone, pieces, sums)
+        listing = json.loads(
+            path.with_name(path.stem + "_files.json").read_text()
+        )
+        meta, table = rel.read_header(pieces[0])
+        print(f"Index: {path}")
+        print(f"README: {rel.readme(path, listing, meta, table)}")
         return
-    pieces = split(a.cone, a.gb, a.growth, a.keep)
+    pieces = split(a.cone, a.gb, a.growth, a.keep, sage_dir=a.sage)
     for piece in pieces:
         print(f"  {piece.name}  {piece.stat().st_size / 1e9:.2f} GB")
 

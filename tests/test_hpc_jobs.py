@@ -140,9 +140,11 @@ def test_lightcone_chain(tmp_path):
     ptext = "\n".join(phot.commands)
     assert "for f in" in ptext and "_z*-*.h5" in ptext
     assert "--workers $SLURM_CPUS_PER_TASK" in ptext
-    assert ptext.splitlines()[-1].endswith(
-        "--index " + str(tmp_path / "cones" / "gama.h5")
-    )
+    last = ptext.splitlines()[-1]
+    assert "--index " + str(tmp_path / "cones" / "gama.h5") in last
+    assert "--sage " in last and "--lightsage " in last  # finished for release
+    assert "_histories.h5) continue" in ptext  # never photometry on histories
+    assert "--sage " in split.commands[0]  # SAGE26's types at the split
     assert "--validate-cone" in rep.commands[0]
     assert any("module load python/3.13.1" in line for line in phot.setup)
 
@@ -274,10 +276,10 @@ def test_jobfs_for_scratch(tmp_path):
     )
     s = _settings(tmp_path)
     kd = lightcone_chain(plan, s).jobs[0]
-    assert kd.tmp_gb == 0 and "--tmpdir" not in kd.commands[-1]
+    assert kd.tmp_gb == 0 and "--tmpdir" not in _build_line(kd)
     s.jobfs = "JOBFS"
     kd = lightcone_chain(plan, s).jobs[0]
-    assert '--tmpdir "$JOBFS"' in kd.commands[-1] and kd.tmp_gb >= 10
+    assert '--tmpdir "$JOBFS"' in _build_line(kd) and kd.tmp_gb >= 10
     assert "#SBATCH --tmp=" in jobs.render(kd, tmp_path, "x")
 
 
@@ -459,10 +461,10 @@ def test_cone_kdtree_leaves_out_disc_columns_when_asked(tmp_path):
 
     s = _settings(tmp_path)
     plan = ConePlan(par="/r.par", output_dir="/o", alist="/a", out_dir="/c")
-    kd = lightcone_chain(plan, s).jobs[0].commands[-1]
+    kd = _build_line(lightcone_chain(plan, s).jobs[0])
     assert "--exclude 'Disc*'" in kd  # the default
     plan.no_disc = False
-    kd = lightcone_chain(plan, s).jobs[0].commands[-1]
+    kd = _build_line(lightcone_chain(plan, s).jobs[0])
     assert "--exclude" not in kd
 
 
@@ -607,3 +609,83 @@ def test_bands_check_survives_an_fsps_without_list_filters(monkeypatch):
         ("sdss_u", "sdss_g", "sdss_r", "sdss_i", "sdss_z", "kids_r"),
         [],
     )
+
+
+def _build_line(job) -> str:
+    """The (first) sage2kdtree line of a KD-tree job."""
+    return next(c for c in job.commands if "sage2kdtree.sh" in c)
+
+
+def test_kdtree_parts_fit_the_node():
+    from visage.hpc import tasks
+
+    gb = 1024**3
+    sizes = {s: int(15.6 * gb) for s in range(37, 50)}  # miniUchuu-like
+    # 64 cores, 250 GB: memory allows 7 processes; 7 gives the shortest
+    # time with the fewest (blocks of 2 snapshots).
+    parts = tasks.kdtree_parts(sizes, 64, 250)
+    assert len(parts) == 7 and parts[0] == (37, 38) and parts[-1] == (49, 49)
+    # Cores limit it too; one process when only one fits.
+    assert len(tasks.kdtree_parts(sizes, 4, 2000)) == 4
+    assert tasks.kdtree_parts(sizes, 64, 20) == [(37, 49)]
+    # Blocks cover every snapshot once, in order.
+    got = [s for a, b in parts for s in range(a, b + 1)]
+    assert got == sorted(sizes)
+
+
+def test_kdtree_join_matches_one_process(tmp_path):
+    """Parts joined give the same file as one process writes."""
+    import h5py
+
+    from visage.io import kdtree_join as kj
+
+    counts = {2: 5, 3: 7, 4: 4}  # snapshots 0-1 empty
+
+    def kd(path, snaps):
+        n = sum(counts[s] for s in snaps)
+        rows = (
+            np.concatenate([np.full(counts[s], s) for s in snaps])
+            if n
+            else np.zeros(0)
+        )
+        with h5py.File(path, "w") as f:
+            c = np.array(
+                [counts.get(s, 0) if s in snaps else 0 for s in range(5)], "u8"
+            )
+            f["snapshot_counts"] = c
+            f["snapshot_displs"] = np.concatenate([[0], np.cumsum(c)]).astype(
+                "u8"
+            )
+            f["snapshot_redshifts"] = np.linspace(4, 0, 5)
+            f.create_group("cosmology")["hubble"] = [0.7]
+            f["data/SnapNum"] = rows.astype("i4")
+            f["data/SFH"] = np.repeat(rows[:, None], 3, 1).astype("f4")
+            f["lightcone/data"] = np.zeros(
+                n, [("x", "f8"), ("y", "f8"), ("z", "f8")]
+            )
+            f["lightcone/data"]["x"] = rows
+            d = 0
+            for s in range(5):
+                g = f.create_group(f"lightcone/snapshot{s:03d}")
+                k = counts.get(s, 0) if s in snaps else 0
+                g["cell_offs"] = np.array([d, d + k // 2] if k else [d], "u8")
+                d += k
+
+    import numpy as np
+
+    kd(tmp_path / "one.h5", [2, 3, 4])
+    kd(tmp_path / "x-kdtree.part0.h5", [2])
+    kd(tmp_path / "x-kdtree.part1.h5", [3, 4])
+    out = kj.join(
+        tmp_path / "x-kdtree.h5",
+        [tmp_path / "x-kdtree.part0.h5", tmp_path / "x-kdtree.part1.h5"],
+    )
+    with h5py.File(tmp_path / "one.h5", "r") as a, h5py.File(out, "r") as b:
+        names = []
+        a.visititems(
+            lambda k, o: (
+                names.append(k) if isinstance(o, h5py.Dataset) else None
+            )
+        )
+        for k in names:
+            assert np.array_equal(a[k][()], b[k][()]), k

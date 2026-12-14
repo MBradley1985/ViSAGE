@@ -27,6 +27,7 @@ class Partition:
     memory_mb: int = 0  # per node
     gpus: str = ""  # GRES, e.g. "gpu:a100:4"
     default: bool = False
+    tmp_mb: int = 0  # node-local disk per node (sbatch --tmp)
 
 
 @dataclass
@@ -63,6 +64,18 @@ class Cluster:
                 return p
         return self.partitions[0] if self.partitions else None
 
+    def cpu_nodes(self) -> list:
+        """[(cores, memory GB, local disk GB)] of the CPU node types, for
+        sizing jobs to fit them."""
+        return [
+            (p.cpus, p.memory_mb // 1024, p.tmp_mb // 1024)
+            for p in self.partitions
+            if "gpu" not in p.gpus.lower()
+            and "gpu" not in p.name.lower()
+            and p.cpus
+            and p.memory_mb
+        ]
+
     def gpu_partitions(self) -> list:
         return [p for p in self.partitions if "gpu" in p.gpus.lower()]
 
@@ -85,13 +98,14 @@ def _run(cmd: list[str]) -> str:
 
 
 def _partitions() -> list:
-    out = _run(["sinfo", "-h", "-o", "%P|%l|%c|%m|%G"])
+    out = _run(["sinfo", "-h", "-o", "%P|%l|%c|%m|%G|%d"])
     seen: dict[str, Partition] = {}
     for line in out.splitlines():
         parts = line.strip().split("|")
         if len(parts) < 5 or not parts[0]:
             continue
         raw, limit, cpus, mem, gres = parts[:5]
+        tmp_i = _int(parts[5]) if len(parts) > 5 else 0
         default = raw.endswith("*")
         name = raw.rstrip("*")
         p = seen.get(name)
@@ -105,10 +119,12 @@ def _partitions() -> list:
                 mem_i,
                 "" if gres in ("(null)", "") else gres,
                 default,
+                tmp_i,
             )
         else:  # a partition with several node types: the biggest
             p.cpus = max(p.cpus, cpus_i)
             p.memory_mb = max(p.memory_mb, mem_i)
+            p.tmp_mb = max(p.tmp_mb, tmp_i)
             if gres not in ("(null)", "") and not p.gpus:
                 p.gpus = gres
     return list(seen.values())
