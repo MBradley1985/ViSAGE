@@ -77,6 +77,9 @@ def test_workers_fit_the_memory():
     from visage.prepare import workers_for
 
     gb = 1024**3
-    assert workers_for(20_000_000, 16, 54 * gb) == 16
+    # OzSTAR, miniUchuu: ~38 M rows a snapshot, 2.31 GB a worker measured;
+    # all 16 fit in 54 GB.
+    assert workers_for(38_000_000, 16, 54 * gb) == 16
     assert workers_for(300_000, 16, 54 * gb) == 16
-    assert workers_for(20_000_000, 16, 2 * gb) == 1
+    assert workers_for(38_000_000, 16, 20 * gb) == 7
+    assert workers_for(38_000_000, 16, 2 * gb) == 1

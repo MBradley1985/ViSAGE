@@ -19,10 +19,11 @@ import os
 import time
 from pathlib import Path
 
-# A worker's memory a galaxy (measured: positions, sizes, the kept rows and
-# the crowding's working arrays) and its own cost; a first guess the
-# workers' measured peaks then replace.
-WORKER_BYTES_PER_GALAXY = 150
+# A worker's memory per row of its snapshot's cache file (all the galaxies,
+# kept or not) and its own cost.  Measured on OzSTAR (miniUchuu): 2.31 GB
+# at most for ~38 M rows, ~61 bytes a row; sizing it per kept galaxy at 150
+# bytes over the whole row count allowed 9 workers where 16 fitted.
+WORKER_BYTES_PER_ROW = 64
 WORKER_BASE_BYTES = 256 * 1024**2
 
 
@@ -96,7 +97,7 @@ def _rows(first, snap) -> int:
 def workers_for(rows: int, cores: int, cap: int) -> int:
     """Workers at once: every core, as many as the memory holds for the
     biggest snapshot."""
-    need = WORKER_BASE_BYTES + WORKER_BYTES_PER_GALAXY * max(rows, 1)
+    need = WORKER_BASE_BYTES + WORKER_BYTES_PER_ROW * max(rows, 1)
     return max(1, min(cores, cap // need))
 
 
@@ -129,12 +130,20 @@ def prepare(par: str, progress=print) -> dict:
         for s in snaps
         if not galaxy_cache.crowding_path(first, s, key).is_file()
     ]
-    todo.sort(key=lambda s: -_rows(first, s))  # biggest first
+    # Longest first, so the cores stay evenly busy to the end: the latest
+    # snapshots, where galaxies are most numerous and most clustered.  On
+    # OzSTAR (miniUchuu) the time a snapshot took fell almost exactly with
+    # its number (snapshot 49: 144 s ... 16: 41 s); ordered by row count
+    # the slowest came last and a few workers ran on alone (50% busy;
+    # this order: 97% on those times).
+    todo.sort(reverse=True)
     if not todo:
         progress("Crowding is up to date for every snapshot.")
         return dict(prepared=0, snapshots=len(snaps))
     cores = system.cpu_count()
-    n = workers_for(_rows(first, todo[0]), cores, budget.cap_bytes())
+    n = workers_for(
+        max(_rows(first, s) for s in todo), cores, budget.cap_bytes()
+    )
     progress(
         f"Crowding for {len(todo)} snapshots: {n} at once "
         f"(of {cores} cores), one core each"
