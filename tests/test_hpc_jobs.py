@@ -560,3 +560,21 @@ def test_kdtree_scratch_counts_only_what_the_cone_keeps(tmp_path):
     no_disc = tasks.kdtree_bytes(out, alist, 0.6, ("Disc*",))
     assert every == int(2 * 4 * 124_000 * tasks.KDTREE_PER_BYTE)
     assert no_disc == int(2 * 4 * 4_000 * tasks.KDTREE_PER_BYTE)
+
+
+def test_review_can_write_without_submitting(tmp_path):
+    from visage.hpc import terminal as t
+    from visage.hpc.jobs import Chain, Job
+    from visage.hpc.tasks import Settings
+
+    s = Settings(jobs_dir=str(tmp_path / "jobs"))
+    chain = Chain("c", [Job("a", ["echo a"]), Job("b", ["echo b"])])
+    said = []
+    calls = []
+    ui = t.UI(ask=lambda p: "w", say=said.append)
+    t.review(ui, chain, s, cluster.Cluster(slurm=True), sbatch=calls.append)
+    assert not calls  # nothing submitted
+    assert (chain.folder / "1_a.sh").is_file() and (
+        chain.folder / "2_b.sh"
+    ).is_file()
+    assert any("sbatch" in x and "1_a.sh" in x for x in said)

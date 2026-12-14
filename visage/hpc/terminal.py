@@ -238,7 +238,9 @@ def review(
                 f"{j.time_limit():>11}{gpu}   {j.note}"
             )
         act = ui.ask(
-            "[s]ubmit  [v]iew a script  [e]dit resources  [b]ack", "s"
+            "[s]ubmit  [w]rite the scripts only  [v]iew a script"
+            "  [e]dit resources  [b]ack",
+            "s",
         )
         act = act[:1].lower()
         if act == "b":
@@ -260,6 +262,16 @@ def review(
             if 0 <= i < len(chain.jobs):
                 ui.say(jb.render(chain.jobs[i], Path(s.jobs_dir), chain.name))
             continue
+        if act == "w":  # to submit by hand, one at a time
+            folder = chain.write(Path(s.jobs_dir))
+            ui.say(f"Scripts written, nothing submitted: {folder}")
+            for i, j in enumerate(chain.jobs, 1):
+                ui.say(f"  sbatch {chain.script_path(i, j)}")
+            ui.say(
+                "Each needs the one before to have finished: submit the next"
+                " once it has, and check it (seff <jobid>)."
+            )
+            return chain
         if act == "s":
             folder = chain.write(Path(s.jobs_dir))
             if not c.slurm and sbatch is None:
