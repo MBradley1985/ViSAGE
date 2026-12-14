@@ -261,6 +261,9 @@ class _SnapshotCache:
 # returning a finished snapshot (with its crowding and the columns the
 # view is using); the snapshot on screen is still read in-process.
 
+# Snapshots this big are loaded by a reader process that then exits (its
+# memory returned), not one kept for the next.
+RECYCLE_SNAPSHOT_BYTES = 256 * 1024**2
 # A worker's own cost (the interpreter and its imports): a first guess,
 # replaced by what the readers are measured to need.
 READER_BASE_BYTES = 128 * 1024**2
@@ -816,11 +819,19 @@ class SnapshotLoader:
             # all of them without crowding each other out.
             cores = system.cpu_count()
             share = max(1, (cores if budget.hpc_mode() else cores - 1) // n)
+            # A reader that has loaded a big snapshot keeps its peak memory
+            # (Python rarely hands freed memory back): five idle readers
+            # held ~35 GB on OzSTAR (miniUchuu, 2 GB snapshots), leaving the
+            # cache room for one.  For big snapshots each reader therefore
+            # loads one and exits, returning it all (a new one starts in
+            # ~1 s, against ~80 s a load); small ones keep their readers.
+            recycle = snap >= RECYCLE_SNAPSHOT_BYTES
             self._pool = pool = ProcessPoolExecutor(
                 max_workers=n,
                 mp_context=mp.get_context("spawn"),
                 initializer=_reader_init,
                 initargs=(os.getpid(), share),
+                max_tasks_per_child=1 if recycle else None,
             )
             # Released however the loader ends: shutdown, ViSAGE closing,
             # or the loader simply dropped.
