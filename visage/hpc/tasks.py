@@ -309,7 +309,7 @@ def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
         setup=setup_lines(s),
         account=s.account,
         partition=s.partition,
-        note="halo index (tree files read in parallel)",
+        note="halo index + galaxy cache: built once, fast loads after",
     )
     return Chain(Path(par).stem + "_index", [job])
 

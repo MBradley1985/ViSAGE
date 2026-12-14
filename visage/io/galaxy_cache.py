@@ -1,0 +1,151 @@
+"""A per-snapshot cache of the galaxy columns ViSAGE reads to load a box.
+
+SAGE26 writes its HDF5 output in chunks of 8,192 rows (32 KB a column
+before compression), so reading a snapshot's columns from a run's rank
+files is tens of thousands of small reads: on a parallel filesystem
+(Lustre) that waits on the storage, not the CPU (miniUchuu on OzSTAR: a
+core or less, 15-30 MB/s).  Like the halo index, this keeps one file per
+snapshot beside the run (``visage_index/galaxies/``) holding just the
+columns ViSAGE reads to load it, each stored whole and uncompressed (the
+filesystem compresses), so loading is a few large sequential reads.  The
+values are those in SAGE26's files, so every cut and everything after is
+unchanged.  It is built by ``visage --index``; a snapshot without a
+current cache file is read from the run's files as before, and a run whose
+files change is read from them until the cache is rebuilt.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+VERSION = 1
+# What loading a snapshot reads (galaxy_reader.load_galaxy_snapshot); the
+# columns read later on demand (colour by a property) still come from the
+# run's own files.
+COLUMNS = (
+    "Mvir",
+    "Type",
+    "StellarMass",
+    "Posx",
+    "Posy",
+    "Posz",
+    "Rvir",
+    "GalaxyIndex",
+    "CentralGalaxyIndex",
+)
+
+
+def cache_dir(first: str | Path) -> Path:
+    return Path(first).parent / "visage_index" / "galaxies"
+
+
+def snap_path(first: str | Path, snap: int) -> Path:
+    return cache_dir(first) / f"snap_{int(snap):03d}.h5"
+
+
+_SOURCES: dict = {}  # first -> (time looked, sources)
+
+
+def sources(first: str | Path) -> list:
+    """The run's rank files as [name, size, mtime]: a cache file is current
+    while they match (looked up at most every few seconds)."""
+    from visage.io.sage_files import galaxy_files
+
+    key = str(first)
+    now = time.monotonic()
+    got = _SOURCES.get(key)
+    if got is not None and now - got[0] < 10.0:
+        return got[1]
+    out = []
+    for p in galaxy_files(first):
+        st = Path(p).stat()
+        out.append([Path(p).name, int(st.st_size), int(st.st_mtime_ns)])
+    _SOURCES[key] = (now, out)
+    return out
+
+
+def is_current(path: Path, srcs: list) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        with h5py.File(path, "r") as f:
+            return (
+                int(f.attrs.get("version", 0)) == VERSION
+                and json.loads(f.attrs["sources"]) == srcs
+            )
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+@contextmanager
+def open_cached(first: str | Path, snap: int):
+    """The snapshot's cache group if it is current, else None."""
+    path = snap_path(first, snap)
+    if not path.is_file():
+        yield None
+        return
+    try:
+        f = h5py.File(path, "r")
+    except OSError:
+        yield None
+        return
+    try:
+        current = int(f.attrs.get("version", 0)) == VERSION and json.loads(
+            f.attrs["sources"]
+        ) == sources(first)
+        yield f if current else None
+    except (KeyError, ValueError, OSError):
+        yield None
+    finally:
+        f.close()
+
+
+def build_snapshot(first: str | Path, snap: int) -> Path | None:
+    """Write one snapshot's cache file (atomically); None for a snapshot
+    the run didn't write."""
+    from visage.io.galaxy_reader import _read_columns
+    from visage.io.sage_files import open_snapshot
+
+    path = snap_path(first, snap)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open_snapshot(first, snap) as grp:
+        if grp is None:
+            return None
+        names = [n for n in COLUMNS if n in grp]
+        cols = _read_columns(grp, names)
+    tmp = path.with_suffix(f".building.{os.getpid()}.h5")
+    try:
+        with h5py.File(tmp, "w") as f:
+            for n in names:
+                f.create_dataset(n, data=np.ascontiguousarray(cols[n]))
+            f.attrs["version"] = VERSION
+            f.attrs["snap"] = int(snap)
+            f.attrs["sources"] = json.dumps(sources(first))
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def build(first: str | Path, snaps, progress=None) -> int:
+    """Build every snapshot's cache file that isn't current; the number
+    built.  `progress(done, total, snap, built)` after each."""
+    srcs = sources(first)
+    snaps = list(snaps)
+    built = 0
+    for i, s in enumerate(snaps):
+        made = False
+        if not is_current(snap_path(first, s), srcs):
+            made = build_snapshot(first, s) is not None
+            built += made
+        if progress is not None:
+            progress(i + 1, len(snaps), s, made)
+    return built

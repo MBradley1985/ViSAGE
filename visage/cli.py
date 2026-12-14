@@ -339,7 +339,8 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _build_index(par: str) -> None:
-    """Build (or confirm) the halo index of the run in `par`."""
+    """Build (or confirm) the halo index and the galaxy snapshot cache of
+    the run in `par`."""
     import time
 
     from visage.io import halo_index, halo_reader
@@ -359,7 +360,47 @@ def _build_index(par: str) -> None:
     path = halo_index.index_path(cfg.output_dir)
     if halo_index.is_current(path, files, getattr(cfg, "tree_type", "")):
         print(f"Halo index is up to date: {path}")
-        return
+    else:
+        _build_halo_index(cfg, files, path)
+    _build_galaxy_cache(cfg)
+
+
+def _build_galaxy_cache(cfg) -> None:
+    """The galaxy snapshot cache: each written snapshot's columns ViSAGE
+    reads to load it, in one file of large sequential reads."""
+    import time
+
+    from visage.io import galaxy_cache, galaxy_reader
+    from visage.io.sage_files import written_snapshots
+
+    galaxy_reader.VERBOSE = False
+    snaps = written_snapshots(cfg.hdf5_path)
+    t = time.perf_counter()
+
+    def progress(done, total, snap, built):
+        if built:
+            print(
+                f"  galaxy cache: snapshot {snap} ({done}/{total}, "
+                f"{time.perf_counter() - t:.0f} s)",
+                flush=True,
+            )
+
+    built = galaxy_cache.build(cfg.hdf5_path, snaps, progress)
+    where = galaxy_cache.cache_dir(cfg.hdf5_path)
+    if built:
+        print(
+            f"Galaxy cache written: {where} ({built} snapshots, "
+            f"{time.perf_counter() - t:.0f} s)"
+        )
+    else:
+        print(f"Galaxy cache is up to date: {where}")
+
+
+def _build_halo_index(cfg, files, path) -> None:
+    import time
+
+    from visage.io import halo_index, halo_reader
+
     t = time.perf_counter()
 
     def progress(done, total):

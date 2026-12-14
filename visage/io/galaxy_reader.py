@@ -999,7 +999,12 @@ def load_galaxy_snapshot(
         )
         print(f"  Galaxies: reading {which} / {group_key}...")
     f = 1.0e10 / hubble_h
-    with open_snapshot(hdf5_path, snap_num) as grp:
+    from visage.io import galaxy_cache
+
+    with (
+        open_snapshot(hdf5_path, snap_num) as grp,
+        galaxy_cache.open_cached(hdf5_path, snap_num) as cached,
+    ):
         if grp is None:
             if VERBOSE:
                 print(
@@ -1020,7 +1025,18 @@ def load_galaxy_snapshot(
         whole = ["Mvir", "Type"] + (
             ["StellarMass"] if "StellarMass" in grp else []
         )
-        cols = _read_columns(grp, whole)
+
+        def columns(names, rows=None):
+            # From the snapshot cache when it has them (a few large reads),
+            # else from the run's files: the same values.
+            if cached is not None and all(n in cached for n in names):
+                return {
+                    n: cached[n][()] if rows is None else cached[n][()][rows]
+                    for n in names
+                }
+            return _read_columns(grp, names, rows)
+
+        cols = columns(whole)
         mvir_raw = cols["Mvir"]
         gal_type = cols["Type"].astype(np.int32)
         n_all = len(mvir_raw)
@@ -1074,8 +1090,7 @@ def load_galaxy_snapshot(
         if VERBOSE:
             print(f"  Galaxies: {len(indices):,} loaded")
         # The kept galaxies' other columns, read together.
-        picked = _read_columns(
-            grp,
+        picked = columns(
             [
                 n
                 for n in (
