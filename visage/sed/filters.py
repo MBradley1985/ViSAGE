@@ -147,6 +147,31 @@ def available_bands() -> list[str]:
     return list(fsps.list_filters()) + list(BUNDLED_FILTERS)
 
 
+def expand_bands(text: str) -> tuple[tuple[str, ...], list[str]]:
+    """A comma list of bands and/or survey keys (SDSS, KiDS, ...) as filter
+    names, in order without repeats, and the names that are neither."""
+    known = set(BUNDLED_FILTERS) | set(EFFECTIVE_WAVELENGTH_A)
+    known |= {f for _, _, fs, _ in SURVEYS for f in fs}
+    try:
+        known |= set(available_bands())
+    except ImportError:  # no FSPS here: the names ViSAGE ships with
+        pass
+    surveys = {k.upper(): fs for k, _, fs, _ in SURVEYS}
+    out, unknown = [], []
+    for name in (n.strip() for n in text.split(",")):
+        if not name:
+            continue
+        if name.upper() in surveys:
+            got = surveys[name.upper()]
+        elif name.lower() in known:
+            got = (name.lower(),)
+        else:
+            unknown.append(name)
+            continue
+        out += [f for f in got if f not in out]
+    return tuple(out), unknown
+
+
 def filter_transmission(name: str) -> tuple[np.ndarray, np.ndarray]:
     """(wavelength [Angstrom], transmission) for a named FSPS filter, or one
     of BUNDLED_FILTERS."""

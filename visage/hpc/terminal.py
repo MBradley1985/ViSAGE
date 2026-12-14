@@ -332,7 +332,7 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
             ui.number("Dec to (deg)", dec[1]),
         )
     z = (ui.number("z from", z[0]), ui.number("z to", z[1]))
-    bands = ui.ask("Photometry bands", bands)
+    bands = ask_bands(ui, bands)
     cores = int(
         ui.number(
             "Cores for the cone and photometry",
@@ -372,7 +372,31 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         report=ui.yes("Validation report?", True),
         cores=cores,
     )
+    ui.say(
+        "Measuring the snapshots the cone needs, for the KD-tree's scratch"
+        " (a minute or two on a large run)..."
+    )
     return review(ui, tk.lightcone_chain(plan, s), s, c, sbatch)
+
+
+def ask_bands(ui: UI, default: str) -> str:
+    """Bands and/or survey names (SDSS, KiDS, ...), checked now rather than
+    hours into the photometry."""
+    from visage.sed.filters import SURVEYS, expand_bands
+
+    while True:
+        bands, unknown = expand_bands(ui.ask("Photometry bands", default))
+        if bands and not unknown:
+            return ",".join(bands)
+        ui.say(
+            (
+                f"Not a band or survey: {', '.join(unknown)}. "
+                if unknown
+                else ""
+            )
+            + "Give bands (e.g. sdss_r) or surveys: "
+            + ", ".join(k for k, *_ in SURVEYS)
+        )
 
 
 def do_sage26(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):

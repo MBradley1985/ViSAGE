@@ -578,3 +578,19 @@ def test_review_can_write_without_submitting(tmp_path):
         chain.folder / "2_b.sh"
     ).is_file()
     assert any("sbatch" in x and "1_a.sh" in x for x in said)
+
+
+def test_bands_take_survey_names_and_refuse_unknown_ones():
+    from visage.hpc import terminal as t
+    from visage.sed.filters import expand_bands
+
+    bands, unknown = expand_bands("SDSS, kids_r, sdss_r, gama")
+    assert bands[:5] == ("sdss_u", "sdss_g", "sdss_r", "sdss_i", "sdss_z")
+    assert bands[5:] == ("kids_r",)  # no repeats
+    assert unknown == ["gama"]
+    answers = iter(["gama", "galex,KiDS"])
+    said = []
+    ui = t.UI(ask=lambda p: next(answers), say=said.append)
+    got = t.ask_bands(ui, "sdss_r")
+    assert got == "galex_fuv,galex_nuv,kids_u,kids_g,kids_r,kids_i"
+    assert any("gama" in x and "SDSS" in x for x in said)
