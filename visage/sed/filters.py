@@ -144,7 +144,7 @@ BUNDLED_FILTERS = {
 def available_bands() -> list[str]:
     import fsps
 
-    return list(fsps.list_filters()) + list(BUNDLED_FILTERS)
+    return list(fsps.filters.list_filters()) + list(BUNDLED_FILTERS)
 
 
 def expand_bands(text: str) -> tuple[tuple[str, ...], list[str]]:
@@ -154,7 +154,7 @@ def expand_bands(text: str) -> tuple[tuple[str, ...], list[str]]:
     known |= {f for _, _, fs, _ in SURVEYS for f in fs}
     try:
         known |= set(available_bands())
-    except ImportError:  # no FSPS here: the names ViSAGE ships with
+    except Exception:  # no (usable) FSPS here: the names ViSAGE knows
         pass
     surveys = {k.upper(): fs for k, _, fs, _ in SURVEYS}
     out, unknown = [], []

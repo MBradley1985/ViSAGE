@@ -594,3 +594,16 @@ def test_bands_take_survey_names_and_refuse_unknown_ones():
     got = t.ask_bands(ui, "sdss_r")
     assert got == "galex_fuv,galex_nuv,kids_u,kids_g,kids_r,kids_i"
     assert any("gama" in x and "SDSS" in x for x in said)
+
+
+def test_bands_check_survives_an_fsps_without_list_filters(monkeypatch):
+    import sys
+    import types
+
+    from visage.sed.filters import expand_bands
+
+    monkeypatch.setitem(sys.modules, "fsps", types.ModuleType("fsps"))
+    assert expand_bands("SDSS,kids_r") == (
+        ("sdss_u", "sdss_g", "sdss_r", "sdss_i", "sdss_z", "kids_r"),
+        [],
+    )
