@@ -115,6 +115,7 @@ def test_prepare_and_lightcone_are_submitted(setup):
         "",  # bands
         "",  # cores
         str(work / "cone"),  # where the cone goes
+        "",  # files of 3.5 GB by redshift
         "",  # MPI
         "",  # compress
         "",  # leave out the disc columns

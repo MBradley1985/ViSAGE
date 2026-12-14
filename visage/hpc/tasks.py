@@ -149,15 +149,23 @@ class ConePlan:
     # DarkSAGE run's KD-tree and cone, unused by photometry and validation
     # (the histories are kept).  Needs the LightSAGE fork's --exclude.
     no_disc: bool = True
+    # Several sky fields from one KD-tree: [(name, (ra0, ra1), (dec0, dec1))]
+    # (e.g. GAMA's G09, G12, G15); empty = one field, this plan's ra/dec.
+    fields: list = field(default_factory=list)
+    # The cone in files of about this many GB by observed redshift, with an
+    # index opening them as one (visage.io.cone_split); 0 = one file.
+    split_gb: float = 3.5
     photometry: bool = True
     report: bool = True
     cores: int = 16
 
 
 def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
+    """KD-tree -> per field: cone -> split by redshift -> photometry ->
+    index -> validation report.  One KD-tree serves every field; it and
+    its intermediate files go once the last field's cone is cut."""
     ls = Path(s.lightsage_dir)
     out = Path(plan.out_dir)
-    cone = out / f"{plan.name}.h5"
     kd = out / f"{plan.name}-kdtree.h5"
     flags = " --compress" if plan.compress else ""
     kd_flags = flags + (" --exclude 'Disc*'" if plan.no_disc else "")
@@ -194,66 +202,110 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         else "unset LIGHTCONE_MPIRUN"
     )
     base = out / plan.name
-    jobs.append(
-        Job(
-            "cone",
-            [
-                mpirun,
-                f"{_q(ls / 'scripts' / 'lightcone.sh')} -d {_q(kd)}"
-                f" --ramin {plan.ra[0]:g} --ramax {plan.ra[1]:g}"
-                f" --decmin {plan.dec[0]:g} --decmax {plan.dec[1]:g}"
-                f" --zmin {plan.z[0]:g} --zmax {plan.z[1]:g}"
-                f" --outdir {_q(out)} -o {_q(cone.name)}{flags}",
-                # The KD-tree and its intermediate files, as big as the run.
+    fields = plan.fields or [(plan.name, plan.ra, plan.dec)]
+    many = len(fields) > 1
+    for k, (fname, ra, dec) in enumerate(fields):
+        name = f"{plan.name}_{fname}" if many else plan.name
+        cone = out / f"{name}.h5"
+        tag = f"-{fname}" if many else ""
+        cmds = [
+            mpirun,
+            f"{_q(ls / 'scripts' / 'lightcone.sh')} -d {_q(kd)}"
+            f" --ramin {ra[0]:g} --ramax {ra[1]:g}"
+            f" --decmin {dec[0]:g} --decmax {dec[1]:g}"
+            f" --zmin {plan.z[0]:g} --zmax {plan.z[1]:g}"
+            f" --outdir {_q(out)} -o {_q(cone.name)}{flags}",
+        ]
+        if k == len(fields) - 1:
+            # The last field: the KD-tree and its intermediate files (as
+            # big as the run) go.
+            cmds.append(
                 f"rm -f {_q(kd)} {_q(str(base) + '-bysnap.h5')}"
                 f" {_q(str(base) + '-depthfirstordered.h5')}"
-                f" {_q(out / ('out_' + plan.name + '-depthfirstordered.h5'))}",
-            ],
-            cpus=plan.cores if plan.mpi else 1,
-            mpi=plan.mpi,
-            setup=module_lines(s, "lightsage"),
-            memory_gb=64,
-            hours=4,
-            note=(
-                f"the cone over {plan.cores} MPI ranks"
-                if plan.mpi
-                else "the cone (one process)"
-            ),
-        )
-    )
-    if plan.photometry:
+                f" {_q(out / ('out_' + plan.name + '-depthfirstordered.h5'))}"
+            )
         jobs.append(
             Job(
-                "photometry",
-                [
-                    f"python -m visage.sed.photometry --input {_q(cone)}"
-                    f" --bands {plan.bands} --frame both"
-                    " --dust-model charlot_fall --dust-emission"
-                    f" --alist {_q(plan.alist)} --workers $SLURM_CPUS_PER_TASK",
-                ],
-                cpus=plan.cores,
-                memory_gb=max(16, int(plan.cores * 1.5) + 4),
-                hours=6,
-                setup=setup_lines(s),
-                note=f"photometry on {plan.cores} cores (FSPS grids cached)",
+                "cone" + tag,
+                cmds,
+                cpus=plan.cores if plan.mpi else 1,
+                mpi=plan.mpi,
+                setup=module_lines(s, "lightsage"),
+                memory_gb=64,
+                hours=4,
+                note=(
+                    f"{fname}: the cone over {plan.cores} MPI ranks"
+                    if plan.mpi
+                    else f"{fname}: the cone (one process)"
+                ),
             )
         )
-    if plan.report:
-        jobs.append(
-            Job(
-                "report",
-                [
-                    f"python -m visage --validate --par {_q(plan.par)}"
-                    f" --validate-cone {_q(cone)}"
-                    f" --validate-out {_q(out / (plan.name + '_validation.pdf'))}",
-                ],
-                cpus=4,
-                memory_gb=32,
-                hours=1,
-                setup=setup_lines(s),
-                note="validation report (PDF + numbers)",
+        split = plan.split_gb > 0
+        if split:
+            jobs.append(
+                Job(
+                    "split" + tag,
+                    [
+                        f"python -m visage.io.cone_split {_q(cone)}"
+                        f" --gb {plan.split_gb:g}"
+                    ],
+                    cpus=1,
+                    memory_gb=32,
+                    hours=3,
+                    setup=setup_lines(s),
+                    note=(
+                        f"{fname}: files of ~{plan.split_gb:g} GB by observed"
+                        " redshift, and an index"
+                    ),
+                )
             )
-        )
+        if plan.photometry:
+            phot = (
+                " --bands " + plan.bands + " --frame both"
+                " --dust-model charlot_fall --dust-emission"
+                f" --alist {_q(plan.alist)} --workers $SLURM_CPUS_PER_TASK"
+            )
+            if split:
+                pieces = _q(str(out / name)) + "_z*-*.h5"
+                cmds = [
+                    # Each redshift file in turn, each over every core.
+                    f"for f in {pieces}; do",
+                    f'  python -m visage.sed.photometry --input "$f"{phot}',
+                    "done",
+                    # The index again, with the magnitudes.
+                    f"python -m visage.io.cone_split --index {_q(cone)}",
+                ]
+            else:
+                cmds = [
+                    f"python -m visage.sed.photometry --input {_q(cone)}{phot}"
+                ]
+            jobs.append(
+                Job(
+                    "photometry" + tag,
+                    cmds,
+                    cpus=plan.cores,
+                    memory_gb=max(16, int(plan.cores * 1.5) + 4),
+                    hours=6,
+                    setup=setup_lines(s),
+                    note=f"{fname}: photometry on {plan.cores} cores",
+                )
+            )
+        if plan.report:
+            jobs.append(
+                Job(
+                    "report" + tag,
+                    [
+                        f"python -m visage --validate --par {_q(plan.par)}"
+                        f" --validate-cone {_q(cone)}"
+                        f" --validate-out {_q(out / (name + '_validation.pdf'))}",
+                    ],
+                    cpus=4,
+                    memory_gb=32,
+                    hours=1,
+                    setup=setup_lines(s),
+                    note=f"{fname}: validation report (PDF + numbers)",
+                )
+            )
     return Chain(plan.name, jobs)
 
 

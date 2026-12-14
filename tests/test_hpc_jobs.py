@@ -125,8 +125,8 @@ def test_lightcone_chain(tmp_path):
     )
     chain = lightcone_chain(plan, _settings(tmp_path))
     names = [j.name for j in chain.jobs]
-    assert names == ["kdtree", "cone", "photometry", "report"]
-    kd, cone, phot, rep = chain.jobs
+    assert names == ["kdtree", "cone", "split", "photometry", "report"]
+    kd, cone, split, phot, rep = chain.jobs
     text = "\n".join(kd.commands)
     assert "--zmax 0.6" in text and "--compress" in text
     assert "visage.io.sage_files" in text  # stale rank files checked first
@@ -134,11 +134,20 @@ def test_lightcone_chain(tmp_path):
     ctext = "\n".join(cone.commands)
     assert "LIGHTCONE_MPIRUN" in ctext and "--ramax 12" in ctext
     assert "rm -f" in ctext and "bysnap" in ctext  # the KD-tree is removed
-    assert "--workers $SLURM_CPUS_PER_TASK" in phot.commands[0]
+    # Split by observed redshift; photometry file by file; then the index.
+    assert "visage.io.cone_split" in split.commands[0]
+    assert "--gb 3.5" in split.commands[0]
+    ptext = "\n".join(phot.commands)
+    assert "for f in" in ptext and "_z*-*.h5" in ptext
+    assert "--workers $SLURM_CPUS_PER_TASK" in ptext
+    assert ptext.splitlines()[-1].endswith(
+        "--index " + str(tmp_path / "cones" / "gama.h5")
+    )
     assert "--validate-cone" in rep.commands[0]
     assert any("module load python/3.13.1" in line for line in phot.setup)
 
     plan.mpi = plan.compress = plan.photometry = plan.report = False
+    plan.split_gb = 0
     chain = lightcone_chain(plan, _settings(tmp_path))
     assert [j.name for j in chain.jobs] == ["kdtree", "cone"]
     assert "unset LIGHTCONE_MPIRUN" in chain.jobs[1].commands[0]
@@ -226,6 +235,7 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             "",  # bands
             "8",  # cores
             "",  # where
+            "",  # file size: 3.5 GB
             "",
             "",
             "",
@@ -238,12 +248,13 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
     out = []
     t.main([], t.UI(ask=lambda p: next(answers), say=out.append))
     text = "\n".join(map(str, out))
-    assert "Submitted: 501 -> 502 -> 503 -> 504" in text
+    assert "Submitted: 501 -> 502 -> 503 -> 504 -> 505" in text
     assert "--dependency=afterok:501" in submitted[1]
     chain = jobs.chains(tmp_path / "jobs")[0]
     assert [j["name"] for j in chain["jobs"]] == [
         "kdtree",
         "cone",
+        "split",
         "photometry",
         "report",
     ]
@@ -453,3 +464,75 @@ def test_cone_kdtree_leaves_out_disc_columns_when_asked(tmp_path):
     plan.no_disc = False
     kd = lightcone_chain(plan, s).jobs[0].commands[-1]
     assert "--exclude" not in kd
+
+
+def test_three_fields_from_one_kdtree(tmp_path):
+    from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    plan = ConePlan(
+        par="/r.par",
+        output_dir="/o",
+        alist="/a",
+        out_dir=str(tmp_path),
+        name="gama",
+        fields=[
+            ("G09", (129, 141), (-2, 3)),
+            ("G12", (174, 186), (-3, 2)),
+            ("G15", (211.5, 223.5), (-2, 3)),
+        ],
+    )
+    jobs = lightcone_chain(plan, _settings(tmp_path)).jobs
+    names = [j.name for j in jobs]
+    assert names.count("kdtree") == 1 and names[0] == "kdtree"
+    for f in ("G09", "G12", "G15"):
+        for stage in ("cone", "split", "photometry", "report"):
+            assert f"{stage}-{f}" in names
+    cones = [j for j in jobs if j.name.startswith("cone-")]
+    # The KD-tree goes only after the last field's cone.
+    assert ["rm -f" in "\n".join(c.commands) for c in cones] == [
+        False,
+        False,
+        True,
+    ]
+    g12 = "\n".join(next(j for j in jobs if j.name == "cone-G12").commands)
+    assert "--ramin 174 --ramax 186" in g12
+    assert "--decmin -3 --decmax 2" in g12
+    assert "-o gama_G12.h5" in g12
+
+
+def test_terminal_gama_three_fields(tmp_path, monkeypatch, mini_par_path):
+    """The GAMA preset with three fields: one KD-tree, then each field's
+    cone, split, photometry and report, at GAMA's own positions."""
+    from visage.hpc import terminal as t
+    from visage.hpc.tasks import Settings
+
+    s = Settings(
+        sage26_dir=str(tmp_path),
+        lightsage_dir=str(tmp_path / "L"),
+        jobs_dir=str(tmp_path / "jobs"),
+        runs=[str(mini_par_path)],
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    answers = iter(
+        [
+            "1",  # the run
+            str(len(t.PRESETS) + 1),  # GAMA's three fields
+            "",  # z from
+            "",  # z to
+            "",  # bands
+            "16",  # cores
+            "",  # where
+            "",  # file size
+            *[""] * 5,  # MPI, compress, no disc, photometry, report
+            "b",  # back: nothing submitted
+        ]
+    )
+    shown = []
+    ui = t.UI(ask=lambda p: next(answers), say=shown.append)
+    assert t.do_lightcone(ui, s, cluster.Cluster()) is None
+    text = "\n".join(shown)
+    assert "G09: RA 129-141" in text and "G15: RA 211.5-223.5" in text
+    assert "cone-G12" in text and "split-G15" in text
+    import re
+
+    assert len(re.findall(r"^\s+\d+\s+kdtree\s", text, re.M)) == 1

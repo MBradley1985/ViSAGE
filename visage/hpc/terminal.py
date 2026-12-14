@@ -55,6 +55,17 @@ PRESETS = (
 )
 
 
+# GAMA's three equatorial fields (Driver et al. 2011, MNRAS 413, 971;
+# Liske et al. 2015, MNRAS 452, 2087): 12 x 5 deg each, at their real
+# positions, every one cut from the same KD-tree.
+GAMA_FIELDS = [
+    ("G09", (129.0, 141.0), (-2.0, 3.0)),
+    ("G12", (174.0, 186.0), (-3.0, 2.0)),
+    ("G15", (211.5, 223.5), (-2.0, 3.0)),
+]
+GAMA3 = "GAMA G09 + G12 + G15 (three fields, their real positions)"
+
+
 class UI:
     """Prompts and output (input/print by default; replaceable)."""
 
@@ -274,9 +285,23 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     par = choose_par(ui, s)
     cfg = parse_par(par)
     ui.say("Survey preset?")
-    i = ui.choose("Preset", [p[1] for p in PRESETS] + ["my own"], 1)
+    i = ui.choose("Preset", [p[1] for p in PRESETS] + [GAMA3, "my own"], 1)
+    fields = []
     if i <= len(PRESETS):
         key, _, ra, dec, z, bands = PRESETS[i - 1]
+    elif i == len(PRESETS) + 1:  # GAMA's three fields
+        key, ra, dec, z, bands = (
+            "gama3",
+            (0, 0),
+            (0, 0),
+            (0, 0.6),
+            PRESETS[0][5],
+        )
+        fields = list(GAMA_FIELDS)
+        for name, fra, fdec in fields:
+            ui.say(
+                f"  {name}: RA {fra[0]:g}-{fra[1]:g}, Dec {fdec[0]:g}-{fdec[1]:g}"
+            )
     else:
         key, ra, dec, z, bands = (
             "cone",
@@ -285,11 +310,15 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
             (0, 0.5),
             PRESETS[0][5],
         )
-    ra = (ui.number("RA from (deg)", ra[0]), ui.number("RA to (deg)", ra[1]))
-    dec = (
-        ui.number("Dec from (deg)", dec[0]),
-        ui.number("Dec to (deg)", dec[1]),
-    )
+    if not fields:
+        ra = (
+            ui.number("RA from (deg)", ra[0]),
+            ui.number("RA to (deg)", ra[1]),
+        )
+        dec = (
+            ui.number("Dec from (deg)", dec[0]),
+            ui.number("Dec to (deg)", dec[1]),
+        )
     z = (ui.number("z from", z[0]), ui.number("z to", z[1]))
     bands = ui.ask("Photometry bands", bands)
     cores = int(
@@ -316,6 +345,10 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         dec=dec,
         z=z,
         bands=bands,
+        fields=fields,
+        split_gb=ui.number(
+            "Files of about how many GB, by redshift (0: one file)", 3.5
+        ),
         mpi=ui.yes("Use MPI for the cone?", True),
         compress=ui.yes("Compress the cone and KD-tree?", True),
         no_disc=ui.yes(
