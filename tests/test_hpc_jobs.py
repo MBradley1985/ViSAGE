@@ -536,3 +536,27 @@ def test_terminal_gama_three_fields(tmp_path, monkeypatch, mini_par_path):
     import re
 
     assert len(re.findall(r"^\s+\d+\s+kdtree\s", text, re.M)) == 1
+
+
+def test_kdtree_scratch_counts_only_what_the_cone_keeps(tmp_path):
+    import h5py
+    import numpy as np
+
+    from visage.hpc import tasks
+
+    alist = tmp_path / "a_list"
+    a = 1.0 / (1.0 + np.array([3.0, 1.0, 0.7, 0.5, 0.2, 0.0]))
+    alist.write_text("\n".join(f"{x:.6f}" for x in a))
+    assert tasks.cone_snapshots(alist, 0.6) == {2, 3, 4, 5}  # + next above
+    out = tmp_path / "out"
+    out.mkdir()
+    for rank in range(2):
+        with h5py.File(out / f"model_{rank}.hdf5", "w") as f:
+            for s in range(6):
+                g = f.create_group(f"Snap_{s}")
+                g["StellarMass"] = np.ones(1000, "f4")  # 4 kB
+                g["DiscGas"] = np.ones((1000, 30), "f4")  # 120 kB
+    every = tasks.kdtree_bytes(out, alist, 0.6)
+    no_disc = tasks.kdtree_bytes(out, alist, 0.6, ("Disc*",))
+    assert every == int(2 * 4 * 124_000 * tasks.KDTREE_PER_BYTE)
+    assert no_disc == int(2 * 4 * 4_000 * tasks.KDTREE_PER_BYTE)

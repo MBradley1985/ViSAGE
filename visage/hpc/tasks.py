@@ -108,6 +108,57 @@ def run_bytes(output_dir) -> int:
     return total
 
 
+# The KD-tree against the snapshots it holds (micro-Uchuu rehearsal: 10.7 GB
+# from 9.5 GB of compressed rank files), and sage2kdtree's scratch: three
+# intermediate files about as big as the KD-tree, with room.
+KDTREE_PER_BYTE = 1.15
+KDTREE_SCRATCH = 3.6
+
+
+def cone_snapshots(alist, zmax: float) -> set[int]:
+    """The snapshots sage2kdtree --zmax keeps: z <= zmax and the next above."""
+    import numpy as np
+
+    a = np.atleast_1d(np.loadtxt(alist, usecols=0))
+    z = 1.0 / a - 1.0
+    keep = {int(i) for i in np.flatnonzero(z <= zmax)}
+    above = np.flatnonzero(z > zmax)
+    if above.size:
+        keep.add(int(above.max()))
+    return keep
+
+
+def kdtree_bytes(output_dir, alist, zmax: float, exclude=()) -> int:
+    """About how big a cone's KD-tree will be: the stored bytes of the
+    snapshots it keeps in the run's rank files, without the columns it
+    leaves out (fnmatch patterns).  Sizes only, nothing read."""
+    import fnmatch
+
+    import h5py
+
+    try:
+        keep = cone_snapshots(alist, zmax)
+    except (OSError, ValueError):
+        keep = None  # no snapshot list: every snapshot counts
+    total = 0
+    for f in sorted(Path(output_dir).glob("*_[0-9]*.hdf5")):
+        try:
+            with h5py.File(f, "r") as h:
+                for key in h:
+                    if not key.startswith("Snap_") or not key[5:].isdigit():
+                        continue
+                    if keep is not None and int(key[5:]) not in keep:
+                        continue
+                    for name, d in h[key].items():
+                        if isinstance(d, h5py.Dataset) and not any(
+                            fnmatch.fnmatch(name, p) for p in exclude
+                        ):
+                            total += d.id.get_storage_size()
+        except OSError:
+            continue
+    return int(total * KDTREE_PER_BYTE)
+
+
 def tree_bytes(par) -> int:
     """The size of a run's merger tree files (0 if unknown)."""
     try:
@@ -173,7 +224,21 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     # on node-local disk where the site has it; only the KD-tree on the
     # shared filesystem.
     tmpdir = f' --tmpdir "${s.jobfs}"' if s.jobfs else ""
-    tmp_gb = _gb(3 * run_bytes(plan.output_dir)) if s.jobfs else 0
+    # Only the snapshots the cone reaches, without the columns left out
+    # (the whole run would ask for several TB).
+    tmp_gb = (
+        _gb(
+            KDTREE_SCRATCH
+            * kdtree_bytes(
+                plan.output_dir,
+                plan.alist,
+                plan.z[1],
+                ("Disc*",) if plan.no_disc else (),
+            )
+        )
+        if s.jobfs
+        else 0
+    )
     jobs = [
         Job(
             "kdtree",
