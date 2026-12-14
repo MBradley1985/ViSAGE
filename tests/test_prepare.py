@@ -83,3 +83,25 @@ def test_workers_fit_the_memory():
     assert workers_for(300_000, 16, 54 * gb) == 16
     assert workers_for(38_000_000, 16, 20 * gb) == 7
     assert workers_for(38_000_000, 16, 2 * gb) == 1
+
+
+def test_prepare_exits_when_done(mini_par_path, tmp_path):
+    """visage --prepare on a run with nothing built yet finishes and exits
+    by itself (it once waited forever at exit for a worker its pool had
+    just started)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    par = _own_run(mini_par_path, tmp_path)
+    repo = Path(__file__).resolve().parents[1]
+    p = subprocess.run(
+        [sys.executable, "-m", "visage", "--prepare", "--par", str(par)],
+        env={**os.environ, "PYTHONPATH": str(repo), "MPLBACKEND": "Agg"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert "Prepared" in p.stdout

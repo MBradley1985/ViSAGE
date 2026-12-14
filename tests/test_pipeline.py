@@ -1,7 +1,8 @@
 """The whole pipeline, end to end: merger trees -> SAGE26 (2 MPI ranks) ->
 a LightSAGE lightcone -> synthetic photometry (SDSS ugriz) -> ViSAGE reads
 the box and the cone -> the provenance checks pass -> the numbers match
-the stored reference exactly.
+the stored reference exactly; and the run prepared (visage --prepare)
+reads exactly the same, and its validation report is written.
 
 Slow and needs the tools built, so it is opt-in (run before releases):
 
@@ -79,9 +80,15 @@ class SimpleTools:
         )
 
 
-def _run(cmd, **kw):
+def _run(cmd, timeout=1200, **kw):
+    # A stage that hangs fails the test instead of stalling it.
     p = subprocess.run(
-        cmd, capture_output=True, text=True, errors="replace", **kw
+        cmd,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+        **kw,
     )
     assert (
         p.returncode == 0
@@ -279,3 +286,79 @@ def test_numbers_match_the_reference(pipeline):
         "the pipeline's numbers changed; if the model changed on purpose, "
         "rerun with VISAGE_PIPELINE_UPDATE=1"
     )
+
+
+def test_prepared_run_reads_the_same(pipeline):
+    """visage --prepare (halo index, galaxy cache, stored crowding): the
+    cache holds exactly SAGE26's values, and the stored crowding is exactly
+    what loading would work out."""
+    from visage.bench import _cuts
+    from visage.io import galaxy_cache, galaxy_reader, halo_reader
+    from visage.io.galaxy_reader import _read_columns
+    from visage.io.par_reader import parse_par
+    from visage.io.sage_files import open_snapshot, written_snapshots
+    from visage.io.snapshot_table import SnapshotTable
+    from visage.parallel.loader import SnapshotLoader
+    from visage.utils.sizing import galaxy_world_radii_rvir, glow_crowding
+
+    par_path, box, cone = pipeline
+    _run(
+        [sys.executable, "-m", "visage", "--prepare", "--par", str(par_path)],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO), "MPLBACKEND": "Agg"},
+    )
+    galaxy_reader.VERBOSE = halo_reader.VERBOSE = False
+    snaps = written_snapshots(box)
+    assert snaps
+    for s in snaps:
+        with galaxy_cache.open_cached(box, s) as cached:
+            assert cached is not None, f"snapshot {s} not cached"
+            with open_snapshot(box, s) as grp:
+                names = [n for n in galaxy_cache.COLUMNS if n in grp]
+                want = _read_columns(grp, names)
+            for n in names:
+                np.testing.assert_array_equal(cached[n][()], want[n])
+
+    cfg = parse_par(par_path)
+    loader = SnapshotLoader(
+        cfg, SnapshotTable(cfg.snap_list_path), processes=0, **_cuts()
+    )
+    try:
+        for s in snaps:
+            assert galaxy_cache.crowding_path(
+                box, s, loader.cut_key()
+            ).is_file(), f"snapshot {s}: no stored crowding"
+            _, gals = loader.get(s)
+            if not gals.count:
+                continue
+            fresh = glow_crowding(
+                gals.positions, galaxy_world_radii_rvir(gals.rvir, gals.mvir)
+            )
+            np.testing.assert_array_equal(gals.crowding, fresh)
+    finally:
+        loader.shutdown()
+
+
+def test_validation_report(pipeline, tmp_path):
+    """The validation report of the box and the cone is written."""
+    par_path, box, cone = pipeline
+    pdf = tmp_path / "report.pdf"
+    _run(
+        [
+            sys.executable,
+            "-m",
+            "visage",
+            "--validate",
+            "--par",
+            str(par_path),
+            "--validate-cone",
+            str(cone),
+            "--validate-out",
+            str(pdf),
+        ],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO), "MPLBACKEND": "Agg"},
+    )
+    assert pdf.is_file() and pdf.stat().st_size > 10_000
+    numbers = list(tmp_path.glob("*.json"))
+    assert numbers and json.loads(numbers[0].read_text())

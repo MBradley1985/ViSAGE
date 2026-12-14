@@ -106,3 +106,4 @@ nav:
   - Project:
       - Changelog: project/changelog.md
       - Contributing: project/contributing.md
+      - Testing each mode: project/testing.md

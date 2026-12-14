@@ -168,8 +168,14 @@ def prepare(par: str, progress=print) -> dict:
                 f"  snapshot {snap}: {gal:,} galaxies in {dt:.0f} s "
                 f"({done}/{len(todo)}, {time.perf_counter() - t0:.0f} s)"
             )
-    finally:
+    except BaseException:  # cancelled or failed: its workers end now
         procs.stop_pool(pool)
+        raise
+    # All done: closed the ordinary way, which tells every worker to stop,
+    # including one just started to replace a finished one (each worker
+    # does one snapshot).  Ending them by force instead could miss that
+    # one, and ViSAGE then waited for it forever at exit.
+    pool.shutdown(wait=True)
     wall = time.perf_counter() - t0
     cpu1 = os.times()
     cpu = (cpu1.children_user - cpu0.children_user) + (
