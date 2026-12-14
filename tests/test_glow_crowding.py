@@ -186,3 +186,21 @@ def test_slabs_in_worker_processes_match(monkeypatch):
     finally:
         rank_reads.stop()
     np.testing.assert_array_equal(here, there)
+
+
+def test_slabs_from_one_sort_match_the_scan():
+    """The slab lists from one sort equal those from scanning every
+    galaxy per slab, galaxies on a cut included."""
+    from visage.utils.sizing import _Slabs, _slab_bounds
+
+    rng = np.random.default_rng(3)
+    coord = rng.uniform(0, 100, 200_000).astype(np.float32)
+    coord[:500] = np.float32(50.0)
+    cuts = np.quantile(coord, np.linspace(0, 1, 9))
+    cuts[4] = 50.0
+    slabs = _Slabs(coord, cuts, 2.5)
+    for s in range(8):
+        for a, b in zip(
+            _slab_bounds(coord, cuts, s, 2.5), slabs(s), strict=True
+        ):
+            np.testing.assert_array_equal(a, b)

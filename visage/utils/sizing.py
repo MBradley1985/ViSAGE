@@ -104,7 +104,7 @@ _CROWD_REACH = 8.0
 # allow; a slab's chunks run on threads.  Every pair is
 # counted once, as in one search over the whole box, and each galaxy's sum
 # is added up in the same order however many workers there are.
-_CROWD_SLAB = 1_000_000
+_CROWD_SLAB = 500_000
 _CROWD_PAIRS = 1_000_000
 _CROWD_THREAD_BYTES = 128 * 1024**2
 # A chunk is at most this fraction of a band's galaxies (enough chunks to
@@ -186,11 +186,35 @@ def _slab_sums(
 
 
 def _slab_bounds(coord, cuts, s_, margin):
+    """Slab s_'s own galaxies and those whose glow can reach it (indices,
+    ascending), by scanning every galaxy: see _Slabs for many slabs."""
     lo_, hi_ = cuts[s_], cuts[s_ + 1]
     last = s_ == len(cuts) - 2
     inside = (coord >= lo_) & ((coord <= hi_) if last else (coord < hi_))
     near = (coord >= lo_ - margin) & (coord <= hi_ + margin)
     return np.flatnonzero(inside), np.flatnonzero(near)
+
+
+class _Slabs:
+    """_slab_bounds for every slab from one sort of the coordinate, not a
+    scan of every galaxy per slab (21 scans of 20 M galaxies were seconds
+    on one core): the same indices, in the same order.  Compared in
+    float64, as the scan compares them."""
+
+    def __init__(self, coord, cuts, margin) -> None:
+        self.order = np.argsort(coord, kind="stable")
+        self.sorted = np.asarray(coord[self.order], dtype=np.float64)
+        self.cuts, self.margin = cuts, margin
+
+    def __call__(self, s_):
+        lo_, hi_ = float(self.cuts[s_]), float(self.cuts[s_ + 1])
+        last = s_ == len(self.cuts) - 2
+        cs = self.sorted
+        a = np.searchsorted(cs, lo_, side="left")
+        b = np.searchsorted(cs, hi_, side="right" if last else "left")
+        a2 = np.searchsorted(cs, lo_ - self.margin, side="left")
+        b2 = np.searchsorted(cs, hi_ + self.margin, side="right")
+        return np.sort(self.order[a:b]), np.sort(self.order[a2:b2])
 
 
 def _slab_task(pos, sig_in, band, targets, bands, reach_of, density, threads):
@@ -276,9 +300,11 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
 
     from visage.io import rank_reads
 
+    slabs = _Slabs(coord, cuts, margin)
+
     def here():  # in this process, slab by slab
         for s_ in range(k):
-            targets, sources = _slab_bounds(coord, cuts, s_, margin)
+            targets, sources = slabs(s_)
             out[targets] = _slab_sums(
                 pos,
                 sig_in,
@@ -306,7 +332,7 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     threads = max(1, parallel // max(1, min(k, at_once)))
 
     def submit(s_):
-        targets, sources = _slab_bounds(coord, cuts, s_, margin)
+        targets, sources = slabs(s_)
         local = np.searchsorted(sources, targets)
         return targets, pool.submit(
             _slab_task,
