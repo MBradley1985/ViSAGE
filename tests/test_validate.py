@@ -88,9 +88,18 @@ def test_numbers_read_back_from_a_plot():
     assert got["Data B"]["model"] == "Stellar disk"
 
 
-def test_small_boxes_are_flagged(tmp_path):
+def test_box_note_counts_the_massive_end(tmp_path):
+    """The note says what the box holds at its massive end, counted from
+    the run itself; nothing without its snapshots."""
+    import numpy as np
+
+    from visage.plots.catalogue import Sample
+
     run = report.cone_run(_cone(tmp_path / "cone.h5"))
     run.box_size = 62.5
-    assert "62.5 Mpc/h" in checks.gama_nz(run).notes[-1]
-    run.box_size = 500.0
-    assert not checks.box_note(run)
+    assert not checks.box_note(run)  # no snapshots read
+    mass = np.array([1e9, 2e11, 5e11, 1e12]) / 1e10 * 0.7  # SAGE26 units
+    run.snapshots[0.0] = Sample(lambda name: mass, np.arange(4), 0.7, 0.0, 1e6)
+    note = checks.box_note(run)[0]
+    assert "62.5 Mpc/h" in note and "3 galaxies above 10^11" in note
+    assert "2 above 10^11.5" in note

@@ -1,0 +1,38 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: logM, unit: dex(solMass), datatype: float64}
+# - {name: logphi_z020_030, datatype: float64}
+# - {name: err_z020_030, datatype: float64}
+# - {name: logphi_z030_040, datatype: float64}
+# - {name: err_z030_040, datatype: float64}
+# - {name: logphi_z040_050, datatype: float64}
+# - {name: err_z040_050, datatype: float64}
+# meta:
+#   source: Moustakas et al. 2013, ApJ 767, 50 (PRIMUS), Table 4, all galaxies
+#   imf: Chabrier (0.1-100 Msun)
+#   cosmology: H0 = 70 km/s/Mpc (h70 = 1), Omega_m = 0.3, Omega_L = 0.7
+#   units: logphi in log10(Mpc^-3 dex^-1), 0.1 dex bins; err = mean of the +/- errors
+#   rows: from log M = 9.6, where all three bins are complete in the table; nan = not tabulated
+#   note: transcribed from the arXiv v2 HTML of the published paper; to be checked against the ApJ table
+logM logphi_z020_030 err_z020_030 logphi_z030_040 err_z030_040 logphi_z040_050 err_z040_050
+9.6 -2.124 0.0345 -2.282 0.031 -2.292 0.0675
+9.7 -2.2 0.0355 -2.258 0.029 -2.347 0.03
+9.8 -2.212 0.0325 -2.235 0.0365 -2.289 0.029
+9.9 -2.242 0.033 -2.241 0.028 -2.308 0.038
+10.0 -2.215 0.0365 -2.208 0.03 -2.325 0.0275
+10.1 -2.32 0.0355 -2.288 0.0315 -2.253 0.08
+10.2 -2.285 0.034 -2.241 0.025 -2.342 0.029
+10.3 -2.33 0.0365 -2.233 0.026 -2.372 0.026
+10.4 -2.35 0.0365 -2.29 0.026 -2.327 0.0345
+10.5 -2.38 0.0375 -2.283 0.026 -2.332 0.029
+10.6 -2.396 0.039 -2.332 0.0275 -2.384 0.027
+10.7 -2.422 0.041 -2.407 0.03 -2.36 0.032
+10.8 -2.542 0.0495 -2.472 0.033 -2.493 0.0285
+10.9 -2.642 0.059 -2.579 0.0405 -2.644 0.0375
+11.0 -2.784 0.082 -2.709 0.044 -2.734 0.0375
+11.1 -2.83 0.092 -2.819 0.0495 -2.978 0.0495
+11.2 -3.17 0.3 -3.109 0.0705 -3.114 0.0615
+11.3 -3.54 0.25 -3.34 0.093 -3.46 0.0915
+11.4 nan nan -3.58 0.15 -3.67 0.1
+11.5 nan nan -4.34 0.3 -4.12 0.25

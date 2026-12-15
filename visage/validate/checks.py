@@ -17,21 +17,25 @@ from visage.validate.compare import quantify
 
 CHECKS: dict = {}
 
-# A box smaller than this misses the rarest, most massive haloes, so the
-# massive end of the mass function and the bright end of a cone (e.g. GAMA's
-# n(z) beyond z ~ 0.2) come out short: SAGE26 is calibrated on 400-500 Mpc/h
-# boxes (Paper I).  The report says so; it doesn't judge.
-BIG_BOX_MPCH = 300.0
-
 
 def box_note(run) -> list[str]:
-    if 0 < run.box_size < BIG_BOX_MPCH:
-        return [
-            f"This box is {run.box_size:g} Mpc/h: too small for the rarest, "
-            "most massive galaxies, so the massive / bright end here falls "
-            "short of a 400-500 Mpc/h box (SAGE26 Paper I)."
-        ]
-    return []
+    """What the box holds at its massive end, counted from the run itself:
+    where a mass function rests on few galaxies, the reader sees it."""
+    if not run.box_size or not run.snapshots:
+        return []
+    s = run.snapshots[min(run.snapshots)]
+    try:
+        m = np.asarray(s("StellarMass"), float)  # Msun (the sample's)
+    except KeyError:
+        return []
+    n11 = int((m > 1e11).sum())
+    n115 = int((m > 10**11.5).sum())
+    return [
+        f"This box is {run.box_size:g} Mpc/h ({s.volume:.3g} Mpc^3): at "
+        f"z = {s.z:.2f} it holds {n11:,} galaxies above 10^11 Msun and "
+        f"{n115:,} above 10^11.5 Msun; mass functions and bright counts "
+        "there rest on that many."
+    ]
 
 
 def check(key: str, title: str, needs: str, group: str):
@@ -326,6 +330,69 @@ def lf_z0(run: Run):
         f"Model: cone galaxies at z < {DRIVER12_ZMAX} in "
         f"{volume:.3g} Mpc^3; its faint end is set by the box's resolution.",
     ]
+    return Result(fig, numbers, notes + box_note(run))
+
+
+@check(
+    "smf_primus",
+    "Stellar mass function at 0.2 < z < 0.5 (PRIMUS)",
+    "box",
+    "Box across redshift",
+)
+def smf_primus(run: Run):
+    """The box's stellar mass function at the snapshot nearest each PRIMUS
+    redshift bin's middle, against Moustakas et al. (2013, ApJ 767, 50):
+    the galaxies a GAMA-depth cone sees at z ~ 0.2-0.5."""
+    d = _ecsv("moustakas13_smf_primus.ecsv")
+    zs = sorted(run.snapshots)
+    if not zs:
+        run.skipped["smf_primus"] = "no snapshots read"
+        return None
+    bins = (
+        (0.2, 0.3, "020_030"),
+        (0.3, 0.4, "030_040"),
+        (0.4, 0.5, "040_050"),
+    )
+    edges = np.arange(8.95, 12.06, 0.1)
+    centres = 0.5 * (edges[1:] + edges[:-1])
+    fig, ax = style.new_figure(False)
+    colours = style.plasma(len(bins), False)
+    numbers, notes = {}, []
+    for (lo, hi, key), colour in zip(bins, colours, strict=True):
+        z = min(zs, key=lambda x: abs(x - (lo + hi) / 2))
+        if not lo - 0.05 <= z <= hi + 0.05:
+            continue
+        s = run.snapshots[z]
+        lm = np.log10(np.asarray(s("StellarMass"), float) + 1e-30)  # Msun
+        n = np.histogram(lm, edges)[0]
+        phi = n / s.volume / 0.1
+        keep = n >= 10  # bins of fewer galaxies left out
+        label = f"{lo:g}<z<{hi:g}"
+        ax.plot(centres[keep], phi[keep], color=colour, label=f"z = {z:.2f}")
+        # h70 = 1 in the table: masses to this run's h (M ~ h^-2), and
+        # densities (Phi ~ h^3).
+        ok = np.isfinite(d[f"logphi_z{key}"])
+        ox = d["logM"][ok] + 2 * np.log10(0.7 / s.h)
+        oy = 10 ** d[f"logphi_z{key}"][ok] * (s.h / 0.7) ** 3
+        oe = oy * np.log(10) * d[f"err_z{key}"][ok]
+        style.observed(ax, ox, oy, f"PRIMUS {label}", yerr=oe, colour=colour)
+        numbers[label] = quantify(centres[keep], phi[keep], ox, oy, oe)
+        # The massive end alone: what a GAMA-depth cone sees at these z.
+        big = ox >= 10.7
+        numbers[f"{label}, log M > 10.7"] = quantify(
+            centres[keep], phi[keep], ox[big], oy[big], oe[big]
+        )
+    if not numbers:
+        run.skipped["smf_primus"] = "no snapshot at 0.2 < z < 0.5"
+        return None
+    ax.set(yscale="log", xlim=(9.4, 12), ylim=(1e-6, 1e-1))
+    ax.set_xlabel(r"log$_{10}$ M$_*$ (M$_\odot$)")
+    ax.set_ylabel(r"$\phi$ (Mpc$^{-3}$ dex$^{-1}$)")
+    style.legends(ax, "upper right", "lower left")
+    notes.append(
+        "Bins with fewer than 10 model galaxies are left out.  Data: "
+        "Moustakas et al. 2013, Table 4 (Chabrier IMF, as the photometry)."
+    )
     return Result(fig, numbers, notes + box_note(run))
 
 
