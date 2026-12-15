@@ -142,8 +142,9 @@ def cone_snapshot_bytes(
 # OzSTAR one compressed process wrote ~24 GB/h in its first step, about
 # half its work; uncompressed is ~4.5x faster (micro-Uchuu, 466 s vs 103 s).
 # OzSTAR, miniUchuu (2026-12-15): 15.3-15.8 GB a build process for
-# snapshots of ~15.6 GB stored: ~1x, with room.
-KDTREE_MEM_PER_BYTE = 1.1
+# snapshots of ~15.6 GB stored; 14.7-15.0 GB for ~16.1 GB (8 at once on a
+# node, 111 GB peak): ~1x, with a little room.
+KDTREE_MEM_PER_BYTE = 1.05
 KDTREE_MEM_BASE_GB = 0.5
 # The KD-tree's two jobs (sage2kdtree --stage read / build), per process:
 # reading ~0.45 GB and ~28 GB of a run's stored snapshot an hour on OzSTAR
@@ -154,13 +155,15 @@ KD_READ_GB = 0.6
 # 0.61 GB a process, 75% CPU, 1.0 h; three a core fills the cores.
 KD_READ_PER_CORE = 3
 KD_READ_GB_PER_HOUR = 21.0
-KD_BUILD_GB_PER_HOUR = 20.0
+# Building, measured (OzSTAR, miniUchuu, 2026-12-15): 1,050-1,100 s a part
+# for ~16.1 GB stored, the same alone or 8 on a node: ~53 GB/h.
+KD_BUILD_GB_PER_HOUR = 53.0
 
 
-def _kd_hours(gb: float, per_hour: float) -> float:
+def _kd_hours(gb: float, per_hour: float, room: float = 2.0) -> float:
     """A time limit, in quarter hours, for `gb` of stored snapshots at
-    `per_hour`, with room (x2)."""
-    h = 2.0 * gb / per_hour
+    `per_hour`, with `room` (x2, or less once measured)."""
+    h = room * gb / per_hour
     return max(0.5, -(-h // 0.25) * 0.25)
 
 
@@ -497,7 +500,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             ],
             cpus=at_once,
             memory_gb=_gb_for(BASE_GB + at_once * per),
-            hours=_kd_hours(waves * biggest, KD_BUILD_GB_PER_HOUR),
+            hours=_kd_hours(waves * biggest, KD_BUILD_GB_PER_HOUR, room=1.5),
             setup=setup_lines(s),
             note=(
                 f"KD-tree, building: {len(todo)} of {n} parts, {at_once} at a"

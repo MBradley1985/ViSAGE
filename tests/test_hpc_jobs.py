@@ -723,9 +723,9 @@ def test_kdtree_read_and_build_jobs_fit_the_node(monkeypatch):
     # Reading: 13 parts, three a core, little memory.
     assert read.cpus == 5 and read.memory_gb <= 10
     assert sum("--stage read" in c for c in read.commands) == 13
-    # Building: as many at once as 250 GB holds (~17.7 GB each, measured
-    # ~15.8 on OzSTAR), in even waves: 7 then 6.
-    assert build.cpus == 7 and build.memory_gb == 125
+    # Building: as many at once as 250 GB holds (~16.9 GB each, measured
+    # on OzSTAR): all 13 in one wave.
+    assert build.cpus == 13 and build.memory_gb == 220
     assert sum("--stage build" in c for c in build.commands) == 13
     assert "visage.io.kdtree_join" in build.commands[-1]
 
