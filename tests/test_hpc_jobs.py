@@ -696,8 +696,8 @@ def test_kdtree_read_and_build_jobs_fit_the_node(monkeypatch):
     read, build = tasks.lightcone_chain(
         plan, tasks.Settings(lightsage_dir="/L")
     ).jobs[:2]
-    # Reading: 13 parts, two a core, little memory.
-    assert read.cpus == 7 and read.memory_gb <= 10
+    # Reading: 13 parts, three a core, little memory.
+    assert read.cpus == 5 and read.memory_gb <= 10
     assert sum("--stage read" in c for c in read.commands) == 13
     # Building: as many at once as 250 GB holds (~23.5 GB each), in even
     # waves: 7 then 6.
@@ -762,3 +762,35 @@ def test_kdtree_join_matches_one_process(tmp_path):
         )
         for k in names:
             assert np.array_equal(a[k][()], b[k][()]), k
+
+
+def test_photometry_on_a_gpu(tmp_path, monkeypatch):
+    """With a GPU: one GPU, four workers feeding it, CUDA loaded,
+    VISAGE_GPU=1; no partition line (OzSTAR routes GPU jobs itself)."""
+    from visage.hpc import cluster as cl
+    from visage.hpc import tasks
+    from visage.hpc.jobs import render
+
+    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
+    s = _settings(tmp_path)
+    s.modules = dict(cl.SITES[0][1].modules)
+    plan = tasks.ConePlan(
+        par="/r.par",
+        output_dir="/o",
+        alist="/a",
+        out_dir=str(tmp_path / "c"),
+        nodes=[(64, 250, 0)],
+        gpu=True,
+    )
+    tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
+    tables.mkdir(parents=True)
+    (tables / "made.npz").write_bytes(b"x")
+    phot = next(
+        j
+        for j in tasks.lightcone_chain(plan, s).jobs
+        if j.name == "photometry"
+    )
+    assert phot.gpus == 1 and phot.cpus == 4
+    text = render(phot, tmp_path, "c")
+    assert "#SBATCH --gres=gpu:1" in text and "--partition" not in text
+    assert "cuda/12.6.0" in text and "export VISAGE_GPU=1" in text

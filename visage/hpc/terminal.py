@@ -373,7 +373,12 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
             " photometry and validation don't use them)",
             True,
         ),
-        photometry=ui.yes("Photometry?", True),
+        photometry=(photometry := ui.yes("Photometry?", True)),
+        gpu=bool(
+            photometry
+            and c.gpu_partitions()
+            and ui.yes("Use a GPU for photometry?", True)
+        ),
         report=ui.yes("Validation report?", True),
         cores=cores,
         nodes=c.cpu_nodes(),

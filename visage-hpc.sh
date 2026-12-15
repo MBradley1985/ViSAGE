@@ -79,6 +79,11 @@ install_env() {  # make (or reuse) the venv at $1 and install ViSAGE into it
   echo "Installing ViSAGE from $HERE (editable: git pull updates it) ..."
   # astropy: photometry, the cones' FITS files and their cosmology.
   pip install --quiet -e "$HERE" astropy
+  # CuPy (photometry on a GPU) where the cluster has GPUs.
+  if command -v sinfo >/dev/null 2>&1 && sinfo -h -o %G 2>/dev/null | grep -q gpu; then
+    echo "GPUs here: installing CuPy for photometry on a GPU ..."
+    pip install --quiet cupy-cuda12x
+  fi
   if ! command -v ffmpeg >/dev/null 2>&1; then
     echo "(ffmpeg not found: recordings as MOV need it; e.g. module load ffmpeg)"
   fi

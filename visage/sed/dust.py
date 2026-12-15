@@ -67,6 +67,8 @@ import hashlib
 
 import numpy as np
 
+from visage.sed.xp import module
+
 COND_EFFICIENCY = 0.2  # Popping et al. 2017; Dusty-SAGE delta_SN, delta_AGB
 ETA_SN = 0.1  # Asano et al. 2013; Dusty-SAGE
 TAU_ACC_MYR = 20.0  # Asano et al. 2013; Dusty-SAGE
@@ -280,9 +282,11 @@ def cos_inclination(spin, los) -> np.ndarray:
 
 
 def ism_transmission(wave, tau_ism, eta_ism) -> np.ndarray:
-    """(n, n_wave) transmission of the diffuse ISM screen."""
-    x = np.asarray(wave, float)[None, :] / 5500.0
-    return np.exp(-np.asarray(tau_ism)[:, None] * x ** eta_ism[:, None])
+    """(n, n_wave) transmission of the diffuse ISM screen (on the GPU if
+    `tau_ism` is)."""
+    xp = module(tau_ism)
+    x = xp.asarray(wave, float)[None, :] / 5500.0
+    return xp.exp(-xp.asarray(tau_ism)[:, None] * x ** eta_ism[:, None])
 
 
 def annulus_tau(disc_dust, edges_kpc, cos_i) -> tuple:
@@ -367,9 +371,11 @@ def annulus_band_shares(
 
 
 def bc_transmission(wave, tau_birth) -> np.ndarray:
-    """(n, n_wave) birth-cloud transmission (a screen)."""
-    return np.exp(
-        -np.outer(tau_birth, (np.asarray(wave, float) / 5500.0) ** -N_BC)
+    """(n, n_wave) birth-cloud transmission (a screen; on the GPU if
+    `tau_birth` is)."""
+    xp = module(tau_birth)
+    return xp.exp(
+        -xp.outer(tau_birth, (xp.asarray(wave, float) / 5500.0) ** -N_BC)
     )
 
 
@@ -380,9 +386,10 @@ def umin_from_luminosity(l_dust, m_dust) -> np.ndarray:
     """Draine & Li (2007) U_min of dust of mass `m_dust` (Msun) re-emitting
     `l_dust` (Lsun): L_dust = P0 <U> M_dust (Magdis et al. 2012, ApJ 760, 6),
     within the models' range."""
-    m_dust = np.maximum(np.asarray(m_dust, float), 1e-30)
-    u = np.asarray(l_dust, float) / (P0_LSUN_MSUN * m_dust * MEAN_U_PER_UMIN)
-    return np.clip(u, U_MIN_NODES[0], U_MIN_NODES[-1])
+    xp = module(l_dust)
+    m_dust = xp.maximum(xp.asarray(m_dust, float), 1e-30)
+    u = xp.asarray(l_dust, float) / (P0_LSUN_MSUN * m_dust * MEAN_U_PER_UMIN)
+    return xp.clip(u, U_MIN_NODES[0], U_MIN_NODES[-1])
 
 
 def emission_templates(wave: np.ndarray) -> np.ndarray:
@@ -434,10 +441,11 @@ def emission_templates(wave: np.ndarray) -> np.ndarray:
 def emission_spectra(wave: np.ndarray, u_min) -> np.ndarray:
     """(n, n_wave) emission_templates at each galaxy's `u_min`, linear in
     log U."""
-    t = emission_templates(wave)
-    lx = np.log(U_MIN_NODES)
-    lu = np.log(np.asarray(u_min, float))
-    j = np.clip(np.searchsorted(lx, lu) - 1, 0, len(lx) - 2)
+    xp = module(u_min)
+    t = xp.asarray(emission_templates(wave))
+    lx = xp.asarray(np.log(U_MIN_NODES))
+    lu = xp.log(xp.asarray(u_min, float))
+    j = xp.clip(xp.searchsorted(lx, lu) - 1, 0, len(lx) - 2)
     f = ((lu - lx[j]) / (lx[j + 1] - lx[j]))[:, None]
     return (1 - f) * t[j] + f * t[j + 1]
 

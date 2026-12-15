@@ -79,9 +79,9 @@ def module_lines(s: Settings, tool: str) -> list[str]:
     return out
 
 
-def setup_lines(s: Settings) -> list[str]:
-    """Shell lines that give a job ViSAGE's Python."""
-    out = module_lines(s, "visage")
+def setup_lines(s: Settings, gpu: bool = False) -> list[str]:
+    """Shell lines that give a job ViSAGE's Python (and CUDA, for `gpu`)."""
+    out = (gpu and module_lines(s, "visage-gpu")) or module_lines(s, "visage")
     if s.venv:
         out.append(
             f"source {shlex.quote(str(Path(s.venv) / 'bin' / 'activate'))}"
@@ -148,7 +148,10 @@ KDTREE_MEM_BASE_GB = 0.15
 # (miniUchuu, 2026-12-15); building is CPU-bound (~57 GB/h on a laptop
 # core, compressed): limits with room.
 KD_READ_GB = 0.6
-KD_READ_GB_PER_HOUR = 25.0
+# Measured (OzSTAR, miniUchuu, 13 snapshots, two processes a core): 0.45-
+# 0.61 GB a process, 75% CPU, 1.0 h; three a core fills the cores.
+KD_READ_PER_CORE = 3
+KD_READ_GB_PER_HOUR = 21.0
 KD_BUILD_GB_PER_HOUR = 20.0
 
 
@@ -193,6 +196,9 @@ PHOT_TAIL_S = 10.0
 PHOT_GB_PER_WORKER = 3.0
 PHOT_MAIN_GB = 1.5  # the main process: 4.5 GB in all with one worker
 PHOT_GALAXIES_PER_WORKER = 30_000
+# On a GPU: a few CPU workers keep it busy (time limits as on the CPU until
+# a GPU job is measured).
+PHOT_GPU_WORKERS = 4
 # The SSP tables, made once (kept in photometry_tables/): 23 independent
 # steps, ~25 min on one core; the first photometry job makes them with up
 # to this many workers when they aren't there yet.
@@ -365,6 +371,7 @@ class ConePlan:
     # index opening them as one (visage.io.cone_split); 0 = one file.
     split_gb: float = 3.5
     photometry: bool = True
+    gpu: bool = False  # photometry on one GPU (visage.sed.xp: CuPy)
     report: bool = True
     cores: int = 16
     # The cluster's CPU node types, [(cores, memory GB, local disk GB)], for
@@ -422,7 +429,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         )
 
     lightsage = ["(", *module_lines(s, "lightsage")]  # in a subshell
-    read_cores = max(1, min(cpus, -(-n // 2)))
+    read_cores = max(1, min(cpus, -(-n // KD_READ_PER_CORE)))
     per = KDTREE_MEM_PER_BYTE * biggest + KDTREE_MEM_BASE_GB
     most = max(1, min(n, cpus, int(NODE_MEM_SHARE * mem_gb // per)))
     waves = -(-n // most)
@@ -451,8 +458,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             hours=_kd_hours(biggest, KD_READ_GB_PER_HOUR),
             setup=setup_lines(s),
             note=(
-                f"KD-tree, reading: {n} snapshots, two processes a core,"
-                " each its by-snapshot file"
+                f"KD-tree, reading: {n} snapshots, {KD_READ_PER_CORE} processes"
+                " a core, each its by-snapshot file"
             ),
         ),
         Job(
@@ -599,6 +606,10 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 workers = max(
                     workers, min(SSP_TABLE_STEPS, node_cpus, max(1, fit))
                 )
+            if plan.gpu:  # the GPU does the arithmetic: a few workers feed it
+                workers = PHOT_GPU_WORKERS
+                if build:
+                    workers = max(workers, min(SSP_TABLE_STEPS, node_cpus))
             # Split pieces are done one after another (workers kept).
             files = 1
             if plan.split_gb > 0:
@@ -634,6 +645,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                     f"python -m visage.sed.photometry --input {_q(cone)}{phot}"
                 ]
             cmds.insert(0, f"export VISAGE_CACHE={_q(cache)}")
+            if plan.gpu:
+                cmds.insert(1, "export VISAGE_GPU=1")
             jobs.append(
                 Job(
                     "photometry" + tag,
@@ -643,9 +656,11 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                         PHOT_MAIN_GB + workers * PHOT_GB_PER_WORKER, 2
                     ),
                     hours=_hours(phot_s),
-                    setup=setup_lines(s),
+                    gpus=1 if plan.gpu else 0,
+                    setup=setup_lines(s, gpu=plan.gpu),
                     note=f"{fname}: photometry, {workers} worker"
-                    f"{'s' if workers > 1 else ''}",
+                    f"{'s' if workers > 1 else ''}"
+                    + (" sharing a GPU" if plan.gpu else ""),
                 )
             )
         if plan.report:

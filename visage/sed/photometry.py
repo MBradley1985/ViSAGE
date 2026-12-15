@@ -50,6 +50,8 @@ from collections.abc import Callable
 import h5py
 import numpy as np
 
+from visage.sed import xp as xpm
+
 from visage.io.galaxy_reader import sfh_step_offset
 from visage.system import native_path
 from visage.sed.cosmology import (
@@ -144,7 +146,7 @@ class _FilterProjector:
         # an independent computation) — suppressed rather than left as
         # alarming noise on every run.
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            return spectra @ weights / self._denom
+            return spectra @ xpm.module(spectra).asarray(weights) / self._denom
 
 
 @functools.lru_cache(maxsize=8)
@@ -224,12 +226,13 @@ def _stars(wts_in, sfr, spec, last, dt_y):
     """Rest-frame light (chunk, n_wave, L_sun/Hz) of stars formed as
     `wts_in` (Msun per bin), the youngest of bin `last` (if any) from the
     current SFR `sfr`: that outside the birth clouds, and that inside."""
+    xp = xpm.module(wts_in)
     wts = wts_in.copy()
-    m_young = np.zeros(len(wts))
-    m_rest = np.zeros(len(wts))
+    m_young = xp.zeros(len(wts))
+    m_rest = xp.zeros(len(wts))
     if last is not None:
         m_last = wts[:, last]
-        m_young = np.minimum(sfr * dt_y * 1e9, m_last)
+        m_young = xp.minimum(sfr * dt_y * 1e9, m_last)
         m_rest = m_last - m_young
         wts[:, last] = 0.0
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
@@ -574,7 +577,9 @@ def compute_photometry(
         def screens(w, gals):
             """Transmission (old stars, new stars) of galaxies `gals`."""
             if annuli is None:
-                t = dm.ism_transmission(w, tau_v[gals], eta_v[gals])
+                t = dm.ism_transmission(
+                    w, X.asarray(tau_v[gals]), X.asarray(eta_v[gals])
+                )
                 return t, t
             tau_a, eta_a, old, new = annuli
             return tuple(
@@ -738,6 +743,11 @@ def compute_photometry(
     libraries = grid.libraries
     projectors = {b: _FilterProjector(b, wave) for b in bands}
     nu_w = dm.frequency_weights(wave) if re_emit else None
+    # The heavy arrays on a GPU where one is asked for (visage.sed.xp), on
+    # numpy otherwise; the annulus light and kept spectra stay on numpy.
+    cp = xpm.gpu() if annuli is None and spectra_out is None else None
+    X = cp if cp is not None else np
+    nu_x = X.asarray(nu_w) if nu_w is not None else None
 
     for k_done, snap in enumerate(unique_snaps, len(used_nodes) + 1):
         idx = np.where(has_light & (snapnum == snap))[0]
@@ -766,7 +776,12 @@ def compute_photometry(
             else 0.0
         )
         specs = {
-            zi: _bin_spectra(g, age_lo, age_hi, dt_y, width, bc_age)
+            zi: {
+                k: X.asarray(v)
+                for k, v in _bin_spectra(
+                    g, age_lo, age_hi, dt_y, width, bc_age
+                ).items()
+            }
             for zi, g in grids.items()
         }
         z_lo, z_hi = shell_z[int(snap)]
@@ -779,11 +794,11 @@ def compute_photometry(
         for start in range(0, len(idx), step):
             ci = idx[start : start + step]
             parts = {}
-            recent = np.zeros((len(ci), len(wave)))
+            recent = X.zeros((len(ci), len(wave)))
             ring_part = "disk_" if disk_bulge else ""
             for pre, (mass, sfr, log_z_c) in components.items():
-                older = np.zeros((len(ci), len(wave)))
-                young = np.zeros_like(older) if cf else None
+                older = X.zeros((len(ci), len(wave)))
+                young = X.zeros_like(older) if cf else None
                 lz = log_z_c[ci]
                 for zi in used_nodes:
                     share = np.broadcast_to(
@@ -793,15 +808,19 @@ def compute_photometry(
                     if len(use) == 0:
                         continue
                     o, y = _stars(
-                        mass[ci[use]] * share[use],
-                        sfr[ci[use]] * (share[use, last] if has_last else 0),
+                        X.asarray(mass[ci[use]] * share[use]),
+                        X.asarray(
+                            sfr[ci[use]]
+                            * (share[use, last] if has_last else 0)
+                        ),
                         specs[zi],
                         last if has_last else None,
                         dt_y,
                     )
-                    older[use] += o
+                    uix = X.asarray(use)
+                    older[uix] += o
                     if cf:
-                        young[use] += y
+                        young[uix] += y
                     if annuli is not None and pre == ring_part:
                         # The stars DiscSFR places: under RECENT_GYR old.
                         recent[use] += _stars(
@@ -817,7 +836,7 @@ def compute_photometry(
                 parts[pre] = (older, young)
             if cf:
                 t_old, t_new = screens(wave, ci)
-                t_bc = dm.bc_transmission(wave, tau_birth[ci])
+                t_bc = dm.bc_transmission(wave, X.asarray(tau_birth[ci]))
                 spectra = {
                     pre: t_old * o + t_new * y * t_bc
                     for pre, (o, y) in parts.items()
@@ -850,13 +869,15 @@ def compute_photometry(
                     over="ignore", invalid="ignore", divide="ignore"
                 ):
                     absorbed = {
-                        pre: (unseen[pre] - spectra[pre]) @ nu_w
+                        pre: (unseen[pre] - spectra[pre]) @ nu_x
                         for pre in parts
                     }
                 total = sum(absorbed.values())
-                u_min = dm.umin_from_luminosity(total, dust_mass[ci])
-                l_dust[ci] = total
-                dust_umin[ci] = u_min
+                u_min = dm.umin_from_luminosity(
+                    total, X.asarray(dust_mass[ci])
+                )
+                l_dust[ci] = xpm.host(total)
+                dust_umin[ci] = xpm.host(u_min)
                 ir = dm.emission_spectra(wave, u_min)
                 for pre, lum in absorbed.items():
                     spectra[pre] = spectra[pre] + lum[:, None] * ir
@@ -875,7 +896,7 @@ def compute_photometry(
                 if cf:
                     seen = (
                         intr
-                        * screens(line_wave, ci)[1]
+                        * xpm.host(screens(line_wave, ci)[1])
                         * dm.bc_transmission(line_wave, tau_birth[ci])
                     )
                 line_intr[ci] = intr
@@ -889,7 +910,7 @@ def compute_photometry(
                     proj = projectors[band]
                     if want_rest:
                         f_nu = (
-                            proj.project(composite, 0.0)
+                            xpm.host(proj.project(composite, 0.0))
                             * L_SUN_ERG_S
                             / (4 * np.pi * d10_cm**2)
                         )
@@ -898,7 +919,8 @@ def compute_photometry(
                         # K-correction shape at each galaxy's own z_obs.
                         fk = np.stack(
                             [
-                                (1.0 + z) * proj.project(composite, z)
+                                (1.0 + z)
+                                * xpm.host(proj.project(composite, z))
                                 for z in kz
                             ]
                         )  # (n_kz, chunk)
@@ -1468,6 +1490,15 @@ def main(argv: list[str] | None = None) -> None:
         help="Scale-factor list (a_list). Overrides the path recorded in the "
         "lightcone header, which may be relative and fail to resolve.",
     )
+    p.add_argument(
+        "--check-gpu",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Compute N galaxies of the first file on the CPU and on the GPU "
+        "(VISAGE_GPU=1 with CuPy), print the largest difference and the "
+        "speed-up, and stop (writes nothing).",
+    )
     args = p.parse_args(argv)
     # The wizard's LightSAGE run calls this from bash; inside WSL on Windows
     # that hands a Windows python /mnt/c/... paths.
@@ -1506,6 +1537,9 @@ def main(argv: list[str] | None = None) -> None:
         f"metallicity: {_zdesc}  dust: {_ddesc}"
     )
     workers = args.workers or photometry_workers()
+    if args.check_gpu:
+        _check_gpu(inputs[0], args, bands, args.check_gpu)
+        return
     print(f"  workers: {workers} process(es)")
     try:
         for path in inputs:
@@ -1514,11 +1548,8 @@ def main(argv: list[str] | None = None) -> None:
         stop_pool()
 
 
-def _one_file(path, args, bands, workers, _progress) -> None:
-    print(f"Computing synthetic photometry for {path} ...", flush=True)
-    results = compute_photometry_parallel(
-        path,
-        workers=workers,
+def _kwargs(args, bands) -> dict:
+    return dict(
         bands=bands,
         frame=args.frame,
         use_metallicity=args.metallicity,
@@ -1526,12 +1557,55 @@ def _one_file(path, args, bands, workers, _progress) -> None:
         dust2=args.dust2,
         dust_emission=args.dust_emission,
         alist=args.alist,
-        progress_cb=_progress,
-        keep_workers=True,
         dust_model=args.dust_model,
         disk_bulge=args.disk_bulge,
         lines=args.lines,
         metal_history=args.metal_history,
+    )
+
+
+def _check_gpu(path, args, bands, n) -> None:
+    """The same `n` galaxies on the CPU and on the GPU: the largest
+    difference in magnitude and the speed-up."""
+    import time
+
+    if xpm.gpu() is None:
+        print("No GPU: set VISAGE_GPU=1 on a GPU node with CuPy installed.")
+        sys.exit(1)
+    rows = np.arange(n)
+    kw = _kwargs(args, bands)
+    compute_photometry(path, rows=rows[:200], **kw)  # tables, imports
+    times, res = {}, {}
+    for where in ("CPU", "GPU"):
+        os.environ["VISAGE_GPU"] = "1" if where == "GPU" else "0"
+        t0 = time.perf_counter()
+        res[where] = compute_photometry(path, rows=rows, **kw)
+        times[where] = time.perf_counter() - t0
+    os.environ["VISAGE_GPU"] = "1"
+    worst = 0.0
+    for k, a in res["CPU"].items():
+        if "mag_" in k and not k.startswith("_"):
+            b = res["GPU"][k]
+            ok = np.isfinite(a) & np.isfinite(b)
+            if (np.isfinite(a) != np.isfinite(b)).any():
+                worst = np.inf
+            elif ok.any():
+                worst = max(worst, float(np.abs(a[ok] - b[ok]).max()))
+    print(
+        f"{n:,} galaxies: CPU {times['CPU']:.1f} s, GPU {times['GPU']:.1f} s"
+        f" ({times['CPU'] / max(times['GPU'], 1e-9):.1f}x); largest"
+        f" magnitude difference {worst:.2e}"
+    )
+
+
+def _one_file(path, args, bands, workers, _progress) -> None:
+    print(f"Computing synthetic photometry for {path} ...", flush=True)
+    results = compute_photometry_parallel(
+        path,
+        workers=workers,
+        progress_cb=_progress,
+        keep_workers=True,
+        **_kwargs(args, bands),
     )
     write_photometry(path, results)
     from visage.sed.components import add_components
