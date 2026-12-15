@@ -26,10 +26,12 @@ import h5py
 import numpy as np
 
 
-def snapshot_bytes(output_dir, keep=None, exclude=()) -> dict[int, int]:
-    """Stored bytes of each snapshot over the run's rank files, without
-    the columns left out (fnmatch patterns); only `keep` if given.  Sizes
-    only, nothing read."""
+def snapshot_bytes(
+    output_dir, keep=None, exclude=(), raw=False
+) -> dict[int, int]:
+    """Stored bytes of each snapshot over the run's rank files (`raw`: as
+    numbers, uncompressed), without the columns left out (fnmatch
+    patterns); only `keep` if given.  Sizes only, nothing read."""
     import fnmatch
 
     sizes: dict[int, int] = {}
@@ -46,8 +48,10 @@ def snapshot_bytes(output_dir, keep=None, exclude=()) -> dict[int, int]:
                         if isinstance(d, h5py.Dataset) and not any(
                             fnmatch.fnmatch(name, p) for p in exclude
                         ):
-                            sizes[s] = (
-                                sizes.get(s, 0) + d.id.get_storage_size()
+                            sizes[s] = sizes.get(s, 0) + (
+                                d.size * d.dtype.itemsize
+                                if raw
+                                else d.id.get_storage_size()
                             )
         except OSError:
             continue

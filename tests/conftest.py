@@ -220,7 +220,6 @@ def _fresh_budget():
         # reader reserves and any cap a test set.
         budget.forget_snapshots()
         budget.set_hd_open(False)
-        budget._readers.clear()
         budget.set_cap_gb(None)
 
     reset()
@@ -228,7 +227,6 @@ def _fresh_budget():
     for left in list(ld._LOADERS):
         try:
             left._executor.shutdown(wait=True, cancel_futures=True)
-            left._stop_pool()
         except Exception:
             pass
     reset()

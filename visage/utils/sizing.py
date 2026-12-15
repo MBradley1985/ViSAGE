@@ -217,26 +217,9 @@ class _Slabs:
         return np.sort(self.order[a:b]), np.sort(self.order[a2:b2])
 
 
-def _slab_task(pos, sig_in, band, targets, bands, reach_of, density, threads):
-    """Worker process: one slab's sums from its own galaxies (those whose
-    glow can reach it), indexed locally; `targets` are the slab's own,
-    as positions in these arrays."""
-    return _slab_sums(
-        pos,
-        sig_in,
-        band,
-        targets,
-        np.arange(len(pos)),
-        bands,
-        reach_of,
-        density,
-        threads,
-    )
-
-
 def _crowd_parallel() -> int:
-    """How many slabs at once: the cores (all but the view's on a desktop),
-    as many as the memory still free under the cap holds."""
+    """Threads for the neighbour searches: the cores (all but the view's on
+    a desktop), as many as the memory still free under the cap holds."""
     from visage import system
     from visage.utils import budget
 
@@ -298,63 +281,20 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
             parallel,
         )
 
-    from visage.io import rank_reads
-
     slabs = _Slabs(coord, cuts, margin)
-
-    def here():  # in this process, slab by slab
-        for s_ in range(k):
-            targets, sources = slabs(s_)
-            out[targets] = _slab_sums(
-                pos,
-                sig_in,
-                band,
-                targets,
-                sources,
-                bands,
-                reach_of,
-                density,
-                parallel,
-            )
-        return out
-
-    pool = rank_reads.pool() if parallel > 1 else None
-    if pool is None:
-        return here()
-
-    # Slabs in worker processes, as SAGE's MPI ranks share a box: each is
-    # sent its own galaxies (the slab's and those whose glow reaches it)
-    # and works through them on its own.  Local indices keep the order of
-    # the global ones, so each sum is added up exactly as here.
-    from itertools import islice
-
-    at_once = min(parallel, rank_reads.pool_size())
-    threads = max(1, parallel // max(1, min(k, at_once)))
-
-    def submit(s_):
+    for s_ in range(k):  # slab by slab, each over the threads
         targets, sources = slabs(s_)
-        local = np.searchsorted(sources, targets)
-        return targets, pool.submit(
-            _slab_task,
-            np.ascontiguousarray(pos[sources]),
-            np.ascontiguousarray(sig_in[sources]),
-            band[sources],
-            local,
+        out[targets] = _slab_sums(
+            pos,
+            sig_in,
+            band,
+            targets,
+            sources,
             bands,
             reach_of,
             density,
-            threads,
+            parallel,
         )
-
-    todo = iter(range(k))
-    running = [submit(s_) for s_ in islice(todo, at_once)]
-    while running:
-        targets, fut = running.pop(0)
-        sums = fut.result()
-        nxt = next(todo, None)
-        if nxt is not None:
-            running.append(submit(nxt))
-        out[targets] = sums
     return out
 
 

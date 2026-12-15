@@ -49,3 +49,26 @@ def test_nfw_integrates_to_one_inside_the_virial_radius():
 def test_missing_concentration_uses_the_mass_relation():
     c = mi._concentration(np.array([0.0, 7.0]), np.array([2e12, 2e12]))
     assert c[0] == pytest.approx(5.71) and c[1] == 7
+
+
+def test_ics_grid_matches_each_galaxys_own_integral():
+    """The intracluster light from the templates' redshift grid agrees
+    with integrating each galaxy's spectrum (within 0.003 mag)."""
+    pytest.importorskip("fsps")
+    import numpy as np
+
+    from visage.sed import components as c
+
+    rng = np.random.default_rng(3)
+    n = 60
+    formed = 10 ** rng.uniform(7, 11, n)
+    iz = rng.integers(0, len(c.LOGZSOL_NODES), n)
+    ia = rng.integers(0, len(c.AGE_NODES), n)
+    z = rng.uniform(0.005, 1.2, n)
+    d_l = 10 ** rng.uniform(26, 28.5, n)  # cm
+    bands = ("galex_fuv", "sdss_r", "kids_i")
+    exact = c._ics_mags(formed, iz, ia, z, d_l, bands)
+    grid = c._ics_mags_grid(formed, iz, ia, z, d_l, bands)
+    assert (np.isfinite(exact) == np.isfinite(grid)).all()
+    ok = np.isfinite(exact)
+    assert np.abs(exact - grid)[ok].max() < 0.003

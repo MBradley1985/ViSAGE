@@ -44,7 +44,7 @@ def test_prepared_crowding_is_used_and_the_same(
     snaps = written_snapshots(cfg.hdf5_path)
     galaxy_cache.build(cfg.hdf5_path, snaps)
 
-    plain = ld.SnapshotLoader(cfg, table, processes=0, **_cuts())
+    plain = ld.SnapshotLoader(cfg, table, **_cuts())
     want = {s: plain._load(s)[1].crowding for s in snaps}
     plain.shutdown()
 
@@ -58,7 +58,7 @@ def test_prepared_crowding_is_used_and_the_same(
     monkeypatch.setattr(
         ld, "glow_crowding", lambda *a, **k: called.append(1) or real(*a, **k)
     )
-    after = ld.SnapshotLoader(cfg, table, processes=0, **_cuts())
+    after = ld.SnapshotLoader(cfg, table, **_cuts())
     for s in snaps:
         got = after._load(s)[1].crowding
         if want[s] is not None and len(want[s]):
@@ -67,7 +67,7 @@ def test_prepared_crowding_is_used_and_the_same(
     assert not called
 
     # Other cuts: not used, worked out as before.
-    other = ld.SnapshotLoader(cfg, table, processes=0, min_particles=50)
+    other = ld.SnapshotLoader(cfg, table, min_particles=50)
     other._load(snaps[-1])
     other.shutdown()
     assert called

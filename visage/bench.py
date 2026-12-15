@@ -259,21 +259,12 @@ def _preload(par: str, n_jobs: int | None) -> dict:
             for f in futures:
                 f.result()
         t2 = time.perf_counter()
-        pool = loader._pool
         return dict(
             snapshots=len(futures),
             first_s=t1 - t0,
             rest_s=t2 - t1,
-            readers=int(getattr(pool, "_max_workers", 0) or 0),
             held=len(loader._cached_load._items),
             evictions=loader._cached_load.evictions,
-            reader_need_gb=round(loader._reader_need / 1024**3, 2),
-            # Inside the reader processes: each stage's mean time a load.
-            stages_s={
-                k: round(sum(v) / len(v), 2)
-                for k, v in loader.stage_times.items()
-                if v
-            },
         )
     finally:
         loader.shutdown()
@@ -509,9 +500,7 @@ def _too_big(par: str, n_jobs: int | None) -> dict | None:
     from visage.utils import budget
 
     cfg = parse_par(par)
-    loader = SnapshotLoader(
-        cfg, SnapshotTable(cfg.snap_list_path), processes=0, **_cuts()
-    )
+    loader = SnapshotLoader(cfg, SnapshotTable(cfg.snap_list_path), **_cuts())
     try:
         points = biggest_snapshot_points(loader)
     finally:
@@ -766,20 +755,11 @@ def run(
             print(
                 f"   {got['snapshots']} snapshots: the first in "
                 f"{got['first_s']:.1f} s, the other "
-                f"{got['snapshots'] - 1} in {got['rest_s']:.1f} s by "
-                f"{got['readers']} reader processes; {got['held']} held, "
+                f"{got['snapshots'] - 1} in {got['rest_s']:.1f} s; "
+                f"{got['held']} held, "
                 f"{got['evictions']} evicted",
                 flush=True,
             )
-            if got.get("stages_s"):
-                print(
-                    "   in a reader, per load: "
-                    + ", ".join(
-                        f"{k} {v:.1f} s" for k, v in got["stages_s"].items()
-                    )
-                    + f"; each needed {got['reader_need_gb']:.1f} GB",
-                    flush=True,
-                )
         use = got.get("usage")
         if use and use["series"]:
             print(

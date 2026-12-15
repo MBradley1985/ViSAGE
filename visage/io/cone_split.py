@@ -103,10 +103,11 @@ def split(
     name = path.stem
     folder = path.parent
     sage = rel.sage_columns(sage_dir)
+    size = path.stat().st_size
     with h5py.File(path, "r", locking=False) as f:
         n = _rows(f)
         z = f[KEY][()].astype(float)
-        per_gal = path.stat().st_size / max(n, 1) * growth
+        per_gal = size / max(n, 1) * growth
         per_piece = max(1, int(gb * 1024**3 / per_gal))
         edges = edges_for(z, per_piece)
         masks = []
@@ -119,7 +120,7 @@ def split(
             for lo, hi in zip(edges[:-1], edges[1:], strict=True)
         ]
         progress(
-            f"Splitting {path.name} ({n:,} galaxies, {path.stat().st_size / 1e9:.1f} GB)"
+            f"Splitting {path.name} ({n:,} galaxies, {size / 1e9:.1f} GB)"
             f" into {len(paths)} files by {KEY}: "
             + ", ".join(
                 f"{lo:.2f}-{hi:.2f}"

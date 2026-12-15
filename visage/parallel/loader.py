@@ -108,12 +108,7 @@ def held_bytes() -> int:
 
 def trim_caches() -> None:
     """Drop snapshots until every cache is within the budget again (each
-    keeps the one it served last).  While HD is open the loaders' reader
-    processes stop too, so HD gets their memory (they start again at the
-    next background load after it closes)."""
-    if budget.hd_open():
-        for loader in list(_LOADERS):
-            loader._stop_pool()
+    keeps the one it served last)."""
     for cache in list(_CACHES):
         cache.trim()
 
@@ -261,97 +256,6 @@ class _SnapshotCache:
 # returning a finished snapshot (with its crowding and the columns the
 # view is using); the snapshot on screen is still read in-process.
 
-# Snapshots this big load one at a time in this process, every core on the
-# load (rank files read in parallel, crowding in worker processes), not side
-# by side in reader processes: a reader on its own reads its 64 rank files
-# in turn (142 s, miniUchuu on OzSTAR) and keeps the memory it peaked at
-# (6-8 GB); one load at a time with every core took ~35 s and held only the
-# cache and that one load.  Smaller snapshots load side by side in readers.
-BIG_SNAPSHOT_BYTES = 256 * 1024**2
-# A worker's own cost (the interpreter and its imports): a first guess,
-# replaced by what the readers are measured to need.
-READER_BASE_BYTES = 128 * 1024**2
-
-_reader_loaders: dict = {}
-
-
-def _read_in_worker(spec: tuple, snap_num: int, columns: tuple) -> tuple:
-    """Worker process: one snapshot, as SnapshotLoader._load reads it;
-    returns it, this process's peak memory and each stage's time."""
-    from visage.io import galaxy_reader as gr, halo_reader as hr
-
-    gr.VERBOSE = hr.VERBOSE = False
-    key = repr(spec)
-    loader = _reader_loaders.get(key)
-    if loader is None:
-        cfg, table, kw = spec
-        _reader_loaders.clear()
-        loader = _reader_loaders[key] = SnapshotLoader(
-            cfg, table, n_jobs=1, processes=0, **kw
-        )
-    t0 = time.perf_counter()
-    halos = loader.load_halos(snap_num)
-    t1 = time.perf_counter()
-    galaxies = loader.load_galaxies(snap_num)
-    t2 = time.perf_counter()
-    loader.derive(snap_num, halos, galaxies)
-    t3 = time.perf_counter()
-    loader._hot_columns = columns
-    loader._warm(galaxies)
-    t4 = time.perf_counter()
-    times = dict(halos=t1 - t0, galaxies=t2 - t1, derive=t3 - t2, warm=t4 - t3)
-    return halos, galaxies, _peak_rss(), times
-
-
-def _peak_rss() -> int:
-    """The most memory this reader has held, with what the workers it
-    started hold now (still running, they aren't in its own peak) or held
-    at their peak (those that have ended)."""
-    import resource
-
-    total = 0
-    for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN):
-        r = resource.getrusage(who).ru_maxrss
-        total += r if sys.platform == "darwin" else r * 1024
-    try:
-        import psutil
-
-        for child in psutil.Process().children(recursive=True):
-            try:
-                total += child.memory_info().rss
-            except psutil.Error:
-                pass
-    except ImportError:
-        pass
-    return total
-
-
-def reader_need(snapshot_bytes_: int) -> int:
-    """A first guess at what reading one snapshot of this size takes in a
-    reader process (it peaks at LOAD_PEAK_FACTOR times the snapshot, and
-    one more copy is handed over); replaced by what readers are measured
-    to need once one has run."""
-    return READER_BASE_BYTES + int(
-        (budget.LOAD_PEAK_FACTOR + 1.0) * max(0, int(snapshot_bytes_))
-    )
-
-
-def reader_count(snapshot_bytes_: int) -> int:
-    """Reader processes for snapshots of about this size: one per core
-    (less one for the view on a desktop), as many as the memory left once
-    drawing and loading the snapshot on screen are set aside could run at
-    once.  How many actually run at once is decided as they start, from
-    the memory in use then (SnapshotLoader._admit)."""
-    room = (
-        budget.cap_bytes()
-        - budget.OVERHEAD_BYTES
-        - budget.draw_reserve()
-        - budget.load_reserve()
-    ) // max(reader_need(snapshot_bytes_), 1)
-    cores = system.cpu_count()
-    most = cores if budget.hpc_mode() else cores - 1
-    return max(0, min(most, int(room)))
-
 
 def _note(halos, galaxies) -> None:
     """Tell the budget how big a loaded snapshot is."""
@@ -435,14 +339,6 @@ def biggest_snapshot_points(loader) -> int:
     return best
 
 
-def _end_pool(pool, owner: int) -> None:
-    """Stop a loader's reader processes and release their memory."""
-    from visage import procs
-
-    procs.stop_pool(pool)
-    budget.set_reader_reserve(owner, 0)
-
-
 class SnapshotLoader:
     """Prefetch and cache haloes + galaxies around the current snapshot.
 
@@ -478,27 +374,8 @@ class SnapshotLoader:
         max_galaxies: int | None = None,
         cache_bytes: int | None = None,
         min_particles: int | None = None,
-        processes: int | None = None,
     ) -> None:
         self._cfg = config
-        # Background reader processes: None = as many as suit the cores and
-        # the memory cap (chosen at the first background load), 0 = none
-        # (background loads on threads, as in a worker itself).
-        self._processes = processes
-        self._pool = None
-        self._pool_lock = Lock()
-        self._spec = (
-            config,
-            snap_table,
-            dict(
-                min_halo_mass=min_halo_mass,
-                min_stellar_mass=min_stellar_mass,
-                max_halos=max_halos,
-                max_galaxies=max_galaxies,
-                min_particles=min_particles,
-                cache_bytes=budget.MIN_CACHE_BYTES,
-            ),
-        )
         self._snap_table = snap_table
         self._n_jobs = (
             n_jobs if n_jobs is not None else system.default_workers()
@@ -520,18 +397,9 @@ class SnapshotLoader:
         self._executor = ThreadPoolExecutor(
             max_workers=max(2, prefetch_radius * 2, system.cpu_count())
         )
-        # Background loads at once: on threads as before; with reader
-        # processes, one per reader (set when the pool starts).
-        self._thread_slots = BoundedSemaphore(max(2, prefetch_radius * 2))
-        self._bg_slots = None
-        self._pool_sized = False
-        # Background loads in flight, and what each reader needs (memory).
-        self._one_slot = Lock()  # big snapshots: one background load
-        self._admit_cv = Condition()
-        self._in_flight = 0
-        self._reader_need = 0
-        self.stage_times: dict = {}  # stage -> seconds, per reader load
-        self._stopper = None
+        # One background load at a time: loading itself uses the cores
+        # (rank files read in parallel); several at once only compete.
+        self._one_slot = Lock()
         _LOADERS.add(self)
         self._futures: dict[int, Future] = {}
         self._lock = Lock()
@@ -737,14 +605,9 @@ class SnapshotLoader:
         )
         return future
 
-    def _big(self) -> bool:
-        return max(self._cached_load._sizes.values(), default=0) >= (
-            BIG_SNAPSHOT_BYTES
-        )
-
     def _still_fits(self, snap_num: int) -> bool:
         """Whether a preload of snap_num can still be kept without evicting
-        another (the cache's room shrinks once readers are measured)."""
+        another."""
         cache = self._cached_load
         if cache.peek(snap_num) is not None:
             return True
@@ -753,135 +616,14 @@ class SnapshotLoader:
 
     def _background_load(self, snap_num: int, preload: bool = False):
         _wait_until_quiet()
-        if preload and not self._still_fits(snap_num):
-            return None  # loading it would only evict another: skipped
-        pool = self._reader_pool()
-        if pool is None:
-            # Big snapshots: one at a time, with every core on it.
-            slots = self._one_slot if self._big() else self._thread_slots
-            with slots:
-                if preload and not self._still_fits(snap_num):
-                    return None  # the room went while it waited
-                result = self._cached_load(snap_num)
-                if self._hot_columns:
-                    _wait_until_quiet()
-                    self._warm(result[1])
-            return result
-        with self._bg_slots, self._admit():
+        with self._one_slot:
             if preload and not self._still_fits(snap_num):
-                return None  # the room went while it waited
-            return self._cached_load.get(
-                snap_num, load=lambda s: self._load_in_reader(pool, s)
-            )
-
-    @contextmanager
-    def _admit(self):
-        """Start a background load when it can run without crowding out
-        anything: the first always (the load reserve is kept for it), more
-        while there is free memory for another reader's need and the cache
-        has room to keep what they all bring back.  So while the cache
-        fills, many load side by side; once it's full, one at a time (and
-        nothing just loaded is evicted to make room for loading)."""
-        with self._admit_cv:
-            while self._in_flight and not self._room_for_another():
-                self._admit_cv.wait(0.25)
-            self._in_flight += 1
-        try:
-            yield
-        finally:
-            with self._admit_cv:
-                self._in_flight -= 1
-                self._admit_cv.notify_all()
-
-    def _room_for_another(self) -> bool:
-        cache = self._cached_load
-        snap = max(cache._sizes.values(), default=0)
-        if cache.limit() - cache.nbytes < (self._in_flight + 1) * snap:
-            return False  # what they bring back wouldn't fit
-        used = budget.used_bytes()
-        if not used:  # can't be measured: as many as the pool has
-            return True
-        free = budget.cap_bytes() - used - budget.draw_reserve()
-        return free >= self._reader_need + snap  # and its hand-back copy
-
-    def _load_in_reader(self, pool, snap_num: int) -> tuple:
-        """Read a snapshot in a reader process (in-process if it fails)."""
-        try:
-            halos, galaxies, peak, times = pool.submit(
-                _read_in_worker, self._spec, snap_num, self._hot_columns
-            ).result()
-        except Exception:
-            return self._load(snap_num)
-        # What readers need, measured (each reader's peak so far), and how
-        # long each stage took (the bench reports them).
-        with self._admit_cv:
-            self._reader_need = max(self._reader_need, int(peak))
-            for k, v in times.items():
-                self.stage_times.setdefault(k, []).append(v)
-        budget.note_reader_need(self._reader_need)
-        _note(halos, galaxies)
-        galaxies.set_on_load(
-            lambda nbytes, s=snap_num: self._cached_load.grow(s, nbytes)
-        )
-        return halos, galaxies
-
-    def _reader_pool(self):
-        """The reader processes, started at the first background load
-        (sized from the snapshots read so far); None for none."""
-        if self._processes == 0 or budget.hd_open():
-            return None
-        with self._pool_lock:
-            if self._pool_sized:
-                return self._pool
-            self._pool_sized = True
-            import multiprocessing as mp
-            from concurrent.futures import ProcessPoolExecutor
-
-            from visage import procs
-
-            sizes = self._cached_load._sizes.values()
-            snap = max(sizes, default=0)
-            if snap >= BIG_SNAPSHOT_BYTES:
-                return None  # big: loaded here, one at a time
-            n = self._processes
-            if n is None and os.environ.get("VISAGE_READERS"):
-                try:
-                    n = max(0, int(os.environ["VISAGE_READERS"]))
-                except ValueError:
-                    n = None
-            n = reader_count(snap) if n is None else n
-            if n < 1:
-                return None
-            self._bg_slots = BoundedSemaphore(n)
-            self._reader_need = max(self._reader_need, reader_need(snap))
-            # Each reader process works (reads rank files, works out the
-            # crowding) with its share of the cores, so together they use
-            # all of them without crowding each other out.
-            cores = system.cpu_count()
-            share = max(1, (cores if budget.hpc_mode() else cores - 1) // n)
-            self._pool = pool = ProcessPoolExecutor(
-                max_workers=n,
-                mp_context=mp.get_context("spawn"),
-                initializer=_reader_init,
-                initargs=(os.getpid(), share),
-            )
-            # Released however the loader ends: shutdown, ViSAGE closing,
-            # or the loader simply dropped.
-            owner = id(self)
-            self._stopper = weakref.finalize(self, _end_pool, pool, owner)
-            procs.add_cleanup(self._stopper)
-            return self._pool
-
-    def _stop_pool(self) -> None:
-        from visage import procs
-
-        with self._pool_lock:
-            stopper, self._stopper = getattr(self, "_stopper", None), None
-            self._pool = None
-            self._pool_sized = False  # sized afresh if they start again
-        if stopper is not None:
-            stopper()  # once only (a finalizer)
-            procs.remove_cleanup(stopper)
+                return None  # loading it would only evict another: skipped
+            result = self._cached_load(snap_num)
+            if self._hot_columns:
+                _wait_until_quiet()
+                self._warm(result[1])
+        return result
 
     def _prefetch_neighbours(self, current: int) -> None:
         n = self._snap_table.count
@@ -893,18 +635,3 @@ class SnapshotLoader:
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
-        self._stop_pool()
-
-
-def _reader_init(parent_pid: int, cores: int) -> None:
-    """A reader process: ends with ViSAGE; works alone with its share of
-    the cores (crowding on threads), starting no workers of its own: each
-    Python worker costs ~100-150 MB before it reads anything, and pools
-    within pools (16 in the main process, 3 in each of 5 readers on
-    OzSTAR) ran a job out of memory.  Readers side by side are the
-    parallelism, as SAGE's MPI ranks are."""
-    from visage import procs
-
-    os.environ["VISAGE_CPUS"] = str(max(1, cores))
-    os.environ["VISAGE_RANK_READERS"] = "0"
-    procs.watch_parent(parent_pid)

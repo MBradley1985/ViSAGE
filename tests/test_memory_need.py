@@ -14,9 +14,7 @@ from visage.utils import budget
 def test_estimate_counts_what_loading_keeps(mini_par_path):
     cfg = parse_par(mini_par_path)
     table = SnapshotTable(cfg.snap_list_path)
-    L = ld.SnapshotLoader(
-        cfg, table, min_particles=20, min_stellar_mass=0.0, processes=0
-    )
+    L = ld.SnapshotLoader(cfg, table, min_particles=20, min_stellar_mass=0.0)
     try:
         n = table.count
         loaded = []
@@ -64,7 +62,7 @@ def test_a_model_over_the_cap_is_refused(mini_par_path):
     pl = pv.Plotter(off_screen=True)
     try:
         with pytest.raises(budget.TooBig) as err:
-            Model(mini_par_path, pl, dict(min_particles=20, processes=0))
+            Model(mini_par_path, pl, dict(min_particles=20))
         assert err.value.need_gb > 0.5
         assert "--memory-gb" in str(err.value)
     finally:

@@ -129,7 +129,9 @@ def cone_snapshots(alist, zmax: float) -> set[int]:
     return keep
 
 
-def cone_snapshot_bytes(output_dir, alist, zmax: float, exclude=()) -> dict:
+def cone_snapshot_bytes(
+    output_dir, alist, zmax: float, exclude=(), raw=False
+) -> dict:
     """{snapshot: stored bytes in the run's rank files} for the snapshots a
     cone keeps, without the columns it leaves out (fnmatch patterns).
     Sizes only, nothing read."""
@@ -139,7 +141,7 @@ def cone_snapshot_bytes(output_dir, alist, zmax: float, exclude=()) -> dict:
         keep = cone_snapshots(alist, zmax)
     except (OSError, ValueError):
         keep = None  # no snapshot list: every snapshot counts
-    return snapshot_bytes(output_dir, keep, exclude)
+    return snapshot_bytes(output_dir, keep, exclude, raw)
 
 
 def kdtree_bytes(output_dir, alist, zmax: float, exclude=()) -> int:
@@ -148,13 +150,13 @@ def kdtree_bytes(output_dir, alist, zmax: float, exclude=()) -> int:
     return int(sum(sizes.values()) * KDTREE_PER_BYTE)
 
 
-# A sage2kdtree process holds one snapshot at a time: up to about twice its
-# stored size (micro-Uchuu, 2026-12-15: 0.33-0.61 GB a process for 0.27 GB
-# snapshots), plus room.  Its speed per process, KD-tree bytes an hour: on
+# A sage2kdtree process holds one snapshot at a time: ~1.5x its stored size
+# (micro-Uchuu, 2026-12-15: 0.33-0.61 GB a process for 0.27-0.3 GB
+# snapshots; 0.44 GB in the local end-to-end run).  Its speed per process, KD-tree bytes an hour: on
 # OzSTAR one compressed process wrote ~24 GB/h in its first step, about
 # half its work; uncompressed is ~4.5x faster (micro-Uchuu, 466 s vs 103 s).
-KDTREE_MEM_PER_BYTE = 2.0
-KDTREE_MEM_BASE_GB = 0.5
+KDTREE_MEM_PER_BYTE = 1.5
+KDTREE_MEM_BASE_GB = 0.15
 KDTREE_GB_PER_HOUR = {True: 12.0, False: 50.0}  # compressed or not
 NODE_MEM_SHARE = 0.9  # of a node's memory a job may plan to use
 
@@ -184,6 +186,131 @@ def kdtree_parts(sizes: dict, cpus: int, mem_gb: float) -> list:
         if longest(bl) <= best * 1.02:
             return bl
     return options[-1]
+
+
+# ── Sizing the other lightcone jobs (measured, micro-Uchuu, 2026-12-15) ──
+#
+# Costs below are measured on a laptop; a job's time limit is that times one
+# generous margin (HPC cores and shared filesystems are slower), in quarter
+# hours.  To refine from seff once real jobs have run.
+TIME_MARGIN = 10.0
+# Cone (cli_lightcone, compressed): 826,748 galaxies in 102 s on one rank,
+# 49 s on four: ~31% doesn't spread over ranks (rank 0 joins their files),
+# so past four ranks mostly wait.  Under 1 GB a rank (uncompressed
+# KD-tree).  A rank is worth its start only with ~100k galaxies to cut.
+CONE_S_PER_GALAXY = 1.23e-4
+CONE_SERIAL = 0.31
+CONE_MAX_RANKS = 4
+CONE_GALAXIES_PER_RANK = 100_000
+CONE_GB_PER_RANK = 1.5
+CONE_GB_PER_RANK_COMPRESSED_KD = 4.0  # 3.4 GB measured on one rank
+# Split (one process): 16.5 s and 0.91 GB for 826,748 galaxies.
+SPLIT_S_PER_GALAXY = 2.0e-5
+SPLIT_BYTES_PER_GALAXY = 800
+# A finished piece on disk, compressed, with magnitudes (micro-Uchuu,
+# disc columns left out): ~700 bytes a galaxy.
+PIECE_BYTES_PER_GALAXY = 700
+# Photometry (4 workers, 194,824 galaxies): ~12 s to start each file's
+# workers, 0.74 ms a galaxy on a core, ~7 s of AGN and intracluster light;
+# up to 2.8 GB a worker.  A worker is worth its start with ~30k galaxies.
+PHOT_START_S = 12.0
+PHOT_S_PER_GALAXY = 7.4e-4
+PHOT_TAIL_S = 10.0
+PHOT_GB_PER_WORKER = 3.0
+PHOT_MAIN_GB = 1.5  # the main process: 4.5 GB in all with one worker
+PHOT_GALAXIES_PER_WORKER = 30_000
+# Report (one process): 5.7 s and 0.46 GB for 826,748 galaxies.
+REPORT_S_PER_GALAXY = 7.0e-6
+REPORT_BYTES_PER_GALAXY = 120
+BASE_GB = 0.5  # a Python process and its libraries
+
+
+def _hours(seconds: float) -> float:
+    """A time limit for work measured at `seconds` on a laptop core."""
+    h = seconds * TIME_MARGIN / 3600.0
+    return max(0.25, -(-h // 0.25) * 0.25)
+
+
+def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
+    """About how many galaxies a cone over (ra, dec, z) will hold: each
+    snapshot's galaxies per volume of the box times its shell's volume in
+    the field (midpoint shells, Kitzbichler & White 2007, as the LightSAGE
+    fork cuts them).  Rank-file metadata only.  On micro-Uchuu: 52,153
+    against 49,151 and 52,955 in two 0.25 deg^2 fields to z = 0.6."""
+    import h5py
+    import numpy as np
+
+    counts: dict[int, int] = {}
+    box = om = None
+    for f in sorted(Path(output_dir).glob("*_[0-9]*.hdf5")):
+        try:
+            with h5py.File(f, "r") as h:
+                if box is None and "Header/Simulation" in h:
+                    box = float(h["Header/Simulation"].attrs["box_size"])
+                    om = float(h["Header/Simulation"].attrs["omega_matter"])
+                for k in h:
+                    if k.startswith("Snap_") and k[5:].isdigit():
+                        g = h[k]
+                        first = next(
+                            (
+                                d
+                                for d in g.values()
+                                if isinstance(d, h5py.Dataset)
+                            ),
+                            None,
+                        )
+                        if first is not None:
+                            s = int(k[5:])
+                            counts[s] = counts.get(s, 0) + first.shape[0]
+        except OSError:
+            continue
+    if not counts or not box:
+        return 0
+    from astropy.cosmology import FlatLambdaCDM
+
+    zs = 1.0 / np.atleast_1d(np.loadtxt(alist, usecols=0)) - 1.0
+    dc = FlatLambdaCDM(H0=100.0, Om0=om).comoving_distance
+    area = np.radians(ra[1] - ra[0]) * abs(
+        np.sin(np.radians(dec[1])) - np.sin(np.radians(dec[0]))
+    )
+    total = 0.0
+    for s, n in counts.items():
+        if s >= len(zs):
+            continue
+        lo = 0.0 if s + 1 >= len(zs) else (zs[s] + zs[s + 1]) / 2
+        hi = zs[s] if s == 0 else (zs[s] + zs[s - 1]) / 2
+        lo, hi = max(lo, z[0]), min(hi, z[1])
+        if hi <= lo:
+            continue
+        vol = area / 3 * (dc(hi).value ** 3 - dc(lo).value ** 3)
+        total += n / box**3 * vol
+    return int(total)
+
+
+def cone_ranks(
+    galaxies: int,
+    cpus: int,
+    mem_gb: float,
+    asked: int,
+    per_rank=CONE_GB_PER_RANK,
+) -> int:
+    """MPI ranks for a cone: no more than are over half busy, than have
+    ~100k galaxies each, than fit the node, or than asked for."""
+    fit = int(NODE_MEM_SHARE * mem_gb // per_rank)
+    work = max(1, galaxies // CONE_GALAXIES_PER_RANK)
+    return max(1, min(CONE_MAX_RANKS, work, cpus, fit, asked))
+
+
+def phot_workers(galaxies: int, cpus: int, mem_gb: float, asked: int) -> int:
+    """Photometry workers: no more than have ~30k galaxies each, than fit
+    the node, or than asked for."""
+    fit = int((NODE_MEM_SHARE * mem_gb - BASE_GB) // PHOT_GB_PER_WORKER)
+    work = max(1, galaxies // PHOT_GALAXIES_PER_WORKER)
+    return max(1, min(work, cpus, fit, asked))
+
+
+def _gb_for(gb: float, least: int = 1) -> int:
+    return max(least, int(-(-gb // 1)))
 
 
 def kdtree_node(plan) -> tuple[int, float]:
@@ -236,7 +363,12 @@ class ConePlan:
         "kids_u,kids_g,kids_r,kids_i,sdss_u,sdss_g,sdss_r,sdss_i,sdss_z,galex_fuv,galex_nuv"
     )
     mpi: bool = True
-    compress: bool = True
+    compress: bool = True  # the cone files (kept)
+    # The KD-tree is temporary (gone after the last cone): uncompressed it
+    # builds ~4.5x faster and the cone reads it in under 1 GB a rank;
+    # compressed it is ~4x smaller on disk but the cone holds ~3-4 GB a
+    # rank of decompressed chunks (micro-Uchuu, 2026-12-15).
+    kd_compress: bool = False
     # Leave out DarkSAGE's per-annulus disc arrays (Disc*): ~70% of a
     # DarkSAGE run's KD-tree and cone, unused by photometry and validation
     # (the histories are kept).  Needs the LightSAGE fork's --exclude.
@@ -264,7 +396,9 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     out = Path(plan.out_dir)
     kd = out / f"{plan.name}-kdtree.h5"
     flags = " --compress" if plan.compress else ""
-    kd_flags = flags + (" --exclude 'Disc*'" if plan.no_disc else "")
+    kd_flags = (" --compress" if plan.kd_compress else "") + (
+        " --exclude 'Disc*'" if plan.no_disc else ""
+    )
     # sage2kdtree's by-snapshot scratch file on node-local disk where the
     # site has it; only the KD-tree on the shared filesystem.
     tmpdir = f' --tmpdir "${s.jobfs}"' if s.jobfs else ""
@@ -277,6 +411,16 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         ("Disc*",) if plan.no_disc else (),
     )
     kd_bytes = sum(sizes.values()) * KDTREE_PER_BYTE
+    if not plan.kd_compress:  # the numbers themselves, uncompressed
+        kd_bytes = KDTREE_PER_BYTE * sum(
+            cone_snapshot_bytes(
+                plan.output_dir,
+                plan.alist,
+                plan.z[1],
+                ("Disc*",) if plan.no_disc else (),
+                raw=True,
+            ).values()
+        )
     plan.kd_tmp_gb = _gb(KDTREE_SCRATCH * kd_bytes) if s.jobfs else 0
     # Built in parts, one process per block of snapshots, as SAGE26 shares
     # forests among its ranks (each writes its own file); then joined.
@@ -293,7 +437,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         * longest
         * KDTREE_PER_BYTE
         / 1024**3
-        / KDTREE_GB_PER_HOUR[bool(plan.compress)],
+        / KDTREE_GB_PER_HOUR[bool(plan.kd_compress)],
     )
     from visage.io.kdtree_join import part_name
 
@@ -318,6 +462,9 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         *(f"tail -n 8 {_q(str(f) + '.log')}" for f in part_files),
         f"python -m visage.io.kdtree_join {_q(kd)} "
         + " ".join(_q(f) for f in part_files),
+        # Without node-local scratch sage2kdtree keeps its by-snapshot
+        # files beside the parts: not needed once they're built.
+        f"rm -f {_q(kd.with_name(kd.stem + '.part'))}*-bysnap.h5",
     ]
     jobs = [
         Job(
@@ -346,13 +493,34 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         if plan.mpi
         else "unset LIGHTCONE_MPIRUN"
     )
-    base = out / plan.name
+    # The node the other jobs plan for: the smallest CPU node type.
+    small = [(m, c) for c, m, _ in (plan.nodes or []) if c and m]
+    node_mem, node_cpus = min(small) if small else (64.0, 8)
     fields = plan.fields or [(plan.name, plan.ra, plan.dec)]
     many = len(fields) > 1
     for k, (fname, ra, dec) in enumerate(fields):
         name = f"{plan.name}_{fname}" if many else plan.name
         cone = out / f"{name}.h5"
         tag = f"-{fname}" if many else ""
+        n_gal = (
+            cone_galaxies(plan.output_dir, plan.alist, plan.z, ra, dec)
+            or CONE_GALAXIES_PER_RANK
+        )
+        per_rank = (
+            CONE_GB_PER_RANK_COMPRESSED_KD
+            if plan.kd_compress
+            else CONE_GB_PER_RANK
+        )
+        ranks = (
+            cone_ranks(n_gal, node_cpus, node_mem, plan.cores, per_rank)
+            if plan.mpi
+            else 1
+        )
+        cone_s = (
+            n_gal
+            * CONE_S_PER_GALAXY
+            * (CONE_SERIAL + (1 - CONE_SERIAL) / ranks)
+        )
         cmds = [
             mpirun,
             f"{_q(ls / 'scripts' / 'lightcone.sh')} -d {_q(kd)}"
@@ -360,29 +528,27 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             f" --decmin {dec[0]:g} --decmax {dec[1]:g}"
             f" --zmin {plan.z[0]:g} --zmax {plan.z[1]:g}"
             f" --outdir {_q(out)} -o {_q(cone.name)}{flags}",
+            # LightSAGE's run logs: kept only when the cone fails (the job
+            # stops before this line).
+            f"rm -rf {_q(out / 'log')}",
         ]
         if k == len(fields) - 1:
-            # The last field: the KD-tree and its intermediate files (as
-            # big as the run) go.
+            # The last field: the KD-tree, its parts and their logs go.
             cmds.append(
                 f"rm -f {_q(kd)} {_q(kd.with_name(kd.stem + '.part'))}*.h5*"
-                f" {_q(str(base) + '-bysnap.h5')}"
-                f" {_q(str(base) + '-depthfirstordered.h5')}"
-                f" {_q(out / ('out_' + plan.name + '-depthfirstordered.h5'))}"
             )
         jobs.append(
             Job(
                 "cone" + tag,
                 cmds,
-                cpus=plan.cores if plan.mpi else 1,
+                cpus=ranks,
                 mpi=plan.mpi,
                 setup=module_lines(s, "lightsage"),
-                memory_gb=64,
-                hours=4,
+                memory_gb=_gb_for(ranks * per_rank, 2),
+                hours=_hours(cone_s),
                 note=(
-                    f"{fname}: the cone over {plan.cores} MPI ranks"
-                    if plan.mpi
-                    else f"{fname}: the cone (one process)"
+                    f"{fname}: ~{n_gal:,} galaxies, the cone over {ranks}"
+                    f" MPI rank{'s' if ranks > 1 else ''}"
                 ),
             )
         )
@@ -404,8 +570,10 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                         *([] if plan.photometry else [finish]),
                     ],
                     cpus=1,
-                    memory_gb=32,
-                    hours=3,
+                    memory_gb=_gb_for(
+                        BASE_GB + n_gal * SPLIT_BYTES_PER_GALAXY / 1e9
+                    ),
+                    hours=_hours(n_gal * SPLIT_S_PER_GALAXY),
                     setup=setup_lines(s),
                     note=(
                         f"{fname}: files of ~{plan.split_gb:g} GB by observed"
@@ -414,10 +582,32 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 )
             )
         if plan.photometry:
+            # The photometry's SSP tables (FSPS, ~25 min to make on a core):
+            # made once, kept in the ViSAGE checkout for every later run
+            # (a set per photometry setting).
+            cache = Path(s.visage_dir or out) / "photometry_tables"
             phot = (
                 " --bands " + plan.bands + " --frame both"
                 " --dust-model charlot_fall --dust-emission"
                 f" --alist {_q(plan.alist)} --workers $SLURM_CPUS_PER_TASK"
+            )
+            workers = phot_workers(n_gal, node_cpus, node_mem, plan.cores)
+            # Split pieces are done one after another, each starting anew.
+            files = 1
+            if plan.split_gb > 0:
+                files = max(
+                    1,
+                    int(
+                        -(
+                            -n_gal
+                            * PIECE_BYTES_PER_GALAXY
+                            // (plan.split_gb * 1e9)
+                        )
+                    ),
+                )
+            phot_s = (
+                files * (PHOT_START_S + PHOT_TAIL_S)
+                + n_gal * PHOT_S_PER_GALAXY / workers
             )
             if split:
                 pieces = _q(str(out / name)) + "_z*-*.h5"
@@ -435,15 +625,19 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 cmds = [
                     f"python -m visage.sed.photometry --input {_q(cone)}{phot}"
                 ]
+            cmds.insert(0, f"export VISAGE_CACHE={_q(cache)}")
             jobs.append(
                 Job(
                     "photometry" + tag,
                     cmds,
-                    cpus=plan.cores,
-                    memory_gb=max(16, int(plan.cores * 1.5) + 4),
-                    hours=6,
+                    cpus=workers,
+                    memory_gb=_gb_for(
+                        PHOT_MAIN_GB + workers * PHOT_GB_PER_WORKER, 2
+                    ),
+                    hours=_hours(phot_s),
                     setup=setup_lines(s),
-                    note=f"{fname}: photometry on {plan.cores} cores",
+                    note=f"{fname}: photometry, {workers} worker"
+                    f"{'s' if workers > 1 else ''}",
                 )
             )
         if plan.report:
@@ -455,9 +649,11 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                         f" --validate-cone {_q(cone)}"
                         f" --validate-out {_q(out / (name + '_validation.pdf'))}",
                     ],
-                    cpus=4,
-                    memory_gb=32,
-                    hours=1,
+                    cpus=1,
+                    memory_gb=_gb_for(
+                        BASE_GB + n_gal * REPORT_BYTES_PER_GALAXY / 1e9
+                    ),
+                    hours=_hours(n_gal * REPORT_S_PER_GALAXY + 60),
                     setup=setup_lines(s),
                     note=f"{fname}: validation report (PDF + numbers)",
                 )

@@ -320,9 +320,7 @@ def test_prepared_run_reads_the_same(pipeline):
                 np.testing.assert_array_equal(cached[n][()], want[n])
 
     cfg = parse_par(par_path)
-    loader = SnapshotLoader(
-        cfg, SnapshotTable(cfg.snap_list_path), processes=0, **_cuts()
-    )
+    loader = SnapshotLoader(cfg, SnapshotTable(cfg.snap_list_path), **_cuts())
     try:
         for s in snaps:
             assert galaxy_cache.crowding_path(

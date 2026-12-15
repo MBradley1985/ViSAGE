@@ -112,8 +112,12 @@ def _settings(tmp_path):
     )
 
 
-def test_lightcone_chain(tmp_path):
+def test_lightcone_chain(tmp_path, monkeypatch):
+    from visage.hpc import tasks
     from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    # A cone of ~5 million galaxies on 64-core, 250 GB nodes.
+    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
 
     plan = ConePlan(
         par="/runs/miniuchuu.par",
@@ -122,25 +126,49 @@ def test_lightcone_chain(tmp_path):
         out_dir=str(tmp_path / "cones"),
         name="gama",
         cores=16,
+        nodes=[(64, 250, 1500)],
     )
     chain = lightcone_chain(plan, _settings(tmp_path))
     names = [j.name for j in chain.jobs]
     assert names == ["kdtree", "cone", "split", "photometry", "report"]
     kd, cone, split, phot, rep = chain.jobs
     text = "\n".join(kd.commands)
-    assert "--zmax 0.6" in text and "--compress" in text
+    # The temporary KD-tree uncompressed by default; the cone compressed.
+    assert "--zmax 0.6" in text and "--compress" not in text
+    assert "--compress" in "\n".join(chain.jobs[1].commands)
     assert "visage.io.sage_files" in text  # stale rank files checked first
-    assert kd.cpus == 1 and cone.cpus == 16
+    # The cone: the four ranks it keeps busy, within the 16 asked;
+    # photometry: the 16 asked (each has ~300k galaxies); the split and
+    # report: one core, as they use.
+    assert kd.cpus == 1 and cone.cpus == 4 and cone.mpi
+    assert phot.cpus == 16 and split.cpus == 1 and rep.cpus == 1
+    assert cone.memory_gb == 6 and phot.memory_gb == 50
+    assert all(j.hours < 24 for j in chain.jobs)
     ctext = "\n".join(cone.commands)
     assert "LIGHTCONE_MPIRUN" in ctext and "--ramax 12" in ctext
-    assert "rm -f" in ctext and "bysnap" in ctext  # the KD-tree is removed
+    # Nothing kept that isn't needed: the KD-tree, its parts and their logs
+    # after the last cone; LightSAGE's run logs after each cone; the
+    # by-snapshot files once the KD-tree is built; the SSP cache at the end.
+    assert "rm -f" in ctext and "kdtree.part" in ctext and "*.h5*" in ctext
+    assert "rm -rf" in ctext and "/log" in ctext
+    assert any(
+        "-bysnap.h5" in c and c.startswith("rm -f") for c in kd.commands
+    )
+    # The SSP tables are kept, in the ViSAGE checkout, for every later run.
+    assert (
+        "VISAGE_CACHE=" in phot.commands[0]
+        and "photometry_tables" in phot.commands[0]
+    )
+    assert not any(
+        "photometry_tables" in c and "rm " in c for c in phot.commands
+    )
     # Split by observed redshift; photometry file by file; then the index.
     assert "visage.io.cone_split" in split.commands[0]
     assert "--gb 3.5" in split.commands[0]
     ptext = "\n".join(phot.commands)
     assert "for f in" in ptext and "_z*-*.h5" in ptext
     assert "--workers $SLURM_CPUS_PER_TASK" in ptext
-    last = ptext.splitlines()[-1]
+    last = next(x for x in ptext.splitlines() if "--index " in x)
     assert "--index " + str(tmp_path / "cones" / "gama.h5") in last
     assert "--sage " in last and "--lightsage " in last  # finished for release
     assert "_histories.h5) continue" in ptext  # never photometry on histories
@@ -193,7 +221,10 @@ def test_settings_are_kept(tmp_path, monkeypatch):
 def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
     """Scripted answers through the menu: a lightcone, reviewed and
     submitted as a chain of four jobs."""
+    from visage.hpc import tasks
     from visage.hpc import terminal as t
+
+    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     monkeypatch.setattr(
@@ -242,7 +273,8 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             "",
             "",
             "",
-            "",  # MPI, compress, no disc columns, photometry, report: yes
+            "",
+            "",  # MPI, compress the cone, (KD-tree: no), no disc, photometry, report
             "s",  # submit
             "q",
         ]
@@ -260,7 +292,7 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
         "photometry",
         "report",
     ]
-    assert chain["jobs"][1]["cpus"] == 8
+    assert chain["jobs"][1]["cpus"] == 4
 
 
 def test_jobfs_for_scratch(tmp_path):
@@ -369,9 +401,12 @@ def test_how_to_open_on_a_cluster(monkeypatch):
     assert "connect it to node42" in lines
 
 
-def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path):
+def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path, monkeypatch):
+    from visage.hpc import tasks
     from visage.hpc.jobs import render
     from visage.hpc.tasks import ConePlan, lightcone_chain
+
+    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
 
     s = _settings(tmp_path)
     plan = ConePlan(
@@ -380,12 +415,11 @@ def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path):
         alist="/runs/a_list",
         out_dir=str(tmp_path / "cone"),
         cores=16,
+        nodes=[(64, 250, 1500)],
     )
     cone = next(j for j in lightcone_chain(plan, s).jobs if j.name == "cone")
     text = render(cone, tmp_path, "c")
-    assert (
-        "#SBATCH --ntasks=16" in text and "#SBATCH --cpus-per-task=1" in text
-    )
+    assert "#SBATCH --ntasks=4" in text and "#SBATCH --cpus-per-task=1" in text
     assert 'LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"' in text
     assert "oversubscribe" not in text
 
@@ -525,7 +559,8 @@ def test_terminal_gama_three_fields(tmp_path, monkeypatch, mini_par_path):
             "16",  # cores
             "",  # where
             "",  # file size
-            *[""] * 5,  # MPI, compress, no disc, photometry, report
+            *[""]
+            * 6,  # MPI, compress cone, KD-tree (no), no disc, photometry, report
             "b",  # back: nothing submitted
         ]
     )

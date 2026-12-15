@@ -134,7 +134,6 @@ def note_snapshot(nbytes: int, points: int) -> None:
 
 def forget_snapshots() -> None:
     _largest["bytes"] = _largest["points"] = 0
-    _reader_need[0] = 0
 
 
 def draw_reserve() -> int:
@@ -143,22 +142,9 @@ def draw_reserve() -> int:
     return max(DRAW_RESERVE_BYTES, DRAW_BYTES_PER_POINT * _largest["points"])
 
 
-_reader_need = [0]  # the most a reader process was measured to need
-
-
-def note_reader_need(nbytes: int) -> None:
-    """A reader process held `nbytes` at its peak (measured)."""
-    _reader_need[0] = max(_reader_need[0], int(nbytes))
-
-
 def load_reserve() -> int:
-    """Kept for loading a snapshot: its peak beyond what it then holds, or,
-    once a reader process has been measured, what one needs plus the copy
-    made handing its snapshot back (if that is more: OzSTAR, miniUchuu,
-    6.3 GB a reader against a 5 GB estimate, and the job ran over)."""
-    guess = int((LOAD_PEAK_FACTOR - 1.0) * _largest["bytes"])
-    measured = _reader_need[0] + _largest["bytes"] if _reader_need[0] else 0
-    return max(guess, measured)
+    """Kept for loading a snapshot: its peak beyond what it then holds."""
+    return int((LOAD_PEAK_FACTOR - 1.0) * _largest["bytes"])
 
 
 def need_bytes(points: int) -> int:
@@ -189,36 +175,15 @@ class TooBig(RuntimeError):
         )
 
 
-# Memory set aside for the background reader processes (the snapshot
-# loader's pool): what they and the snapshots in flight can take.
-_readers: dict[int, int] = {}  # owner id -> bytes
-
-
-def set_reader_reserve(owner: int, nbytes: int) -> None:
-    """Set aside `nbytes` for `owner`'s readers (0 releases it)."""
-    if nbytes > 0:
-        _readers[owner] = int(nbytes)
-    else:
-        _readers.pop(owner, None)
-
-
-def reader_reserve() -> int:
-    return sum(_readers.values())
-
-
 def cache_bytes() -> int:
     """What every snapshot cache together may hold: the cap less the fixed
-    cost, drawing and loading the biggest snapshot, and the background
-    readers (only the snapshot in use while HD is open)."""
+    cost, drawing and loading the biggest snapshot (only the snapshot in
+    use while HD is open)."""
     if _hd_open[0]:
         return MIN_CACHE_BYTES
     return max(
         MIN_CACHE_BYTES,
-        cap_bytes()
-        - OVERHEAD_BYTES
-        - draw_reserve()
-        - load_reserve()
-        - reader_reserve(),
+        cap_bytes() - OVERHEAD_BYTES - draw_reserve() - load_reserve(),
     )
 
 
@@ -232,7 +197,6 @@ def hd_mb() -> int:
         - OVERHEAD_BYTES
         - draw_reserve()
         - load_reserve()
-        - reader_reserve()
         - held_bytes()
     )
     return max(0, int(free // 1024**2))

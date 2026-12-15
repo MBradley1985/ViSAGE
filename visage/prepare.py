@@ -60,7 +60,7 @@ def _prepare_one(par: str, snap: int, cuts: dict) -> tuple:
     t0 = time.perf_counter()
     cfg = parse_par(par)
     loader = SnapshotLoader(
-        cfg, SnapshotTable(cfg.snap_list_path), n_jobs=1, processes=0, **cuts
+        cfg, SnapshotTable(cfg.snap_list_path), n_jobs=1, **cuts
     )
     gals = loader.load_galaxies(snap)
     n = int(gals.count)
@@ -121,7 +121,7 @@ def prepare(par: str, progress=print) -> dict:
     from visage.parallel.loader import SnapshotLoader
 
     probe = SnapshotLoader(
-        cfg, SnapshotTable(cfg.snap_list_path), n_jobs=1, processes=0, **cuts
+        cfg, SnapshotTable(cfg.snap_list_path), n_jobs=1, **cuts
     )
     key = probe.cut_key()
     probe.shutdown()
