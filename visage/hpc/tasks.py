@@ -271,10 +271,18 @@ def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
             continue
     if not counts or not box:
         return 0
-    from astropy.cosmology import FlatLambdaCDM
-
     zs = 1.0 / np.atleast_1d(np.loadtxt(alist, usecols=0)) - 1.0
-    dc = FlatLambdaCDM(H0=100.0, Om0=om).comoving_distance
+    # Comoving distance (Mpc/h), flat LCDM: c/H0 times the integral of
+    # dz/E(z), on a fine grid (no optional packages needed to plan).
+    zg = np.linspace(0.0, max(float(zs.max()), z[1]) + 0.01, 20001)
+    inv_e = 1.0 / np.sqrt(om * (1 + zg) ** 3 + (1 - om))
+    dg = 2997.92458 * np.concatenate(
+        [[0.0], np.cumsum((inv_e[1:] + inv_e[:-1]) / 2 * np.diff(zg))]
+    )
+
+    def dc(x):
+        return np.interp(x, zg, dg)
+
     area = np.radians(ra[1] - ra[0]) * abs(
         np.sin(np.radians(dec[1])) - np.sin(np.radians(dec[0]))
     )
@@ -287,7 +295,7 @@ def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
         lo, hi = max(lo, z[0]), min(hi, z[1])
         if hi <= lo:
             continue
-        vol = area / 3 * (dc(hi).value ** 3 - dc(lo).value ** 3)
+        vol = area / 3 * (dc(hi) ** 3 - dc(lo) ** 3)
         total += n / box**3 * vol
     return int(total)
 
