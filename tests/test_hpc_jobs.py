@@ -169,6 +169,12 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert "rm -rf" in ctext and "/log" in ctext
     # (the build stage removes each part's by-snapshot file once built)
     assert any("--stage build" in c for c in kdb.commands)
+    # Each part starts clean: a half-built one is removed before it's built.
+    assert all(
+        c.startswith("rm -f ") and ".part" in c.split("\n")[0]
+        for c in kdb.commands
+        if "--stage build" in c
+    )
     assert any(
         c.startswith("test -s") and "-bysnap.h5" in c for c in kd.commands
     )

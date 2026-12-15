@@ -482,6 +482,9 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                     for line in (
                         "pids=()",
                         *(
+                            # A half-built part from an interrupted run is
+                            # removed first: each part starts clean.
+                            f"rm -f {_q(part_files[k])}\n"
                             f"{part(k, 'build')}\npids+=($!)"
                             for k in todo[w : w + at_once]
                         ),
