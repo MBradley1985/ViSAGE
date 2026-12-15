@@ -814,3 +814,45 @@ def test_jobs_are_sized_for_the_default_partition():
     plan = tasks.ConePlan(par="/r", output_dir="/o", alist="/a", out_dir="/c")
     plan.nodes = c.cpu_nodes()
     assert tasks.kdtree_node(plan) == (36, 186.0)
+
+
+def test_an_interrupted_kdtree_build_resumes(tmp_path, monkeypatch):
+    """Parts already built aren't built again: written again after an
+    interruption, the build job does only what's left, all at once if it
+    fits."""
+    from visage.hpc import tasks
+    from visage.io.kdtree_join import part_name
+
+    gb = 1024**3
+    monkeypatch.setattr(
+        tasks,
+        "cone_snapshot_bytes",
+        lambda *a, **k: {s: int(15.6 * gb) for s in range(37, 50)},
+    )
+    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
+    out = tmp_path / "c"
+    out.mkdir()
+    plan = tasks.ConePlan(
+        par="/r",
+        output_dir="/o",
+        alist="/a",
+        out_dir=str(out),
+        name="g",
+        nodes=[(36, 186, 0)],
+    )
+    kd = out / "g-kdtree.h5"
+    for k in range(13):
+        part = part_name(kd, k)
+        if k < 4:  # built: its KD-tree there, its by-snapshot file gone
+            part.write_bytes(b"x")
+        else:  # still to build (part 4 was interrupted mid-way)
+            Path(str(part)[:-3] + "-bysnap.h5").write_bytes(b"x")
+            if k == 4:
+                part.write_bytes(b"partial")
+    build = tasks.lightcone_chain(
+        plan, tasks.Settings(lightsage_dir="/L")
+    ).jobs[1]
+    text = "\n".join(build.commands)
+    assert text.count("--stage build") == 9 and "part0.h5 --stage" not in text
+    assert build.cpus == 9  # all nine at once
+    assert all(f"part{k}.h5" in text for k in range(13))  # the join has all

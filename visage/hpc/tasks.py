@@ -432,9 +432,17 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     lightsage = ["(", *module_lines(s, "lightsage")]  # in a subshell
     read_cores = max(1, min(cpus, -(-n // KD_READ_PER_CORE)))
     per = KDTREE_MEM_PER_BYTE * biggest + KDTREE_MEM_BASE_GB
-    most = max(1, min(n, cpus, int(NODE_MEM_SHARE * mem_gb // per)))
-    waves = -(-n // most)
-    at_once = -(-n // waves)
+    # Parts already built (their KD-tree there, their by-snapshot file gone)
+    # aren't built again: an interrupted build is written and sent again.
+    todo = [
+        k
+        for k in range(n)
+        if not part_files[k].exists()
+        or Path(str(part_files[k])[:-3] + "-bysnap.h5").exists()
+    ] or list(range(n))
+    most = max(1, min(len(todo), cpus, int(NODE_MEM_SHARE * mem_gb // per)))
+    waves = -(-len(todo) // most)
+    at_once = -(-len(todo) // waves)
     jobs = [
         Job(
             "kdtree-read",
@@ -470,12 +478,12 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 # Wave by wave: a wave's parts side by side, then the next.
                 *(
                     line
-                    for w in range(0, n, at_once)
+                    for w in range(0, len(todo), at_once)
                     for line in (
                         "pids=()",
                         *(
                             f"{part(k, 'build')}\npids+=($!)"
-                            for k in range(w, min(n, w + at_once))
+                            for k in todo[w : w + at_once]
                         ),
                         'for p in "${pids[@]}"; do wait "$p"; done',
                     )
@@ -489,7 +497,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             hours=_kd_hours(waves * biggest, KD_BUILD_GB_PER_HOUR),
             setup=setup_lines(s),
             note=(
-                f"KD-tree, building: {n} parts, {at_once} at a time"
+                f"KD-tree, building: {len(todo)} of {n} parts, {at_once} at a"
+                " time"
                 f" ({waves} wave{'s' if waves > 1 else ''}), then joined"
             ),
         ),
