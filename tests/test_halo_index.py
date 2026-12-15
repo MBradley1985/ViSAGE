@@ -210,7 +210,7 @@ def test_workers_fit_the_memory_cap(monkeypatch):
 
     from visage.parallel import loader
 
-    monkeypatch.setattr(system, "cpu_count", lambda: 64)
+    monkeypatch.setattr(system, "workers", lambda: 64)  # many cores
     monkeypatch.setattr(loader, "held_bytes", lambda: 0)  # nothing held
     budget.set_cap_gb(4)
     try:
@@ -219,3 +219,20 @@ def test_workers_fit_the_memory_cap(monkeypatch):
         assert halo_index.build_workers(2) == 2
     finally:
         budget.set_cap_gb(None)
+
+
+def test_desktop_uses_at_most_four_cores(monkeypatch):
+    """Everyone's computer stays cool: parallel work on a desktop takes at
+    most four cores (one less on small machines); on HPC, the job's."""
+    from visage import system
+    from visage.utils import budget
+
+    monkeypatch.delenv("VISAGE_CPUS", raising=False)
+    monkeypatch.setattr(system, "cpu_count", lambda: 16)
+    monkeypatch.setattr(budget, "hpc_mode", lambda: False)
+    assert system.workers() == 4
+    monkeypatch.setattr(system, "cpu_count", lambda: 3)
+    assert system.workers() == 2
+    monkeypatch.setattr(system, "cpu_count", lambda: 16)
+    monkeypatch.setattr(budget, "hpc_mode", lambda: True)
+    assert system.workers() == 16

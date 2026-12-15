@@ -187,7 +187,7 @@ def build_workers(n_files: int) -> int:
         held = 0
     free = budget.cap_bytes() - budget.OVERHEAD_BYTES - held
     fit = max(1, int(free // WORKER_BYTES))
-    return max(1, min(system.cpu_count(), n_files, fit))
+    return max(1, min(system.workers(), n_files, fit))
 
 
 def _read_all(tree_files: list[Path], box_size: float, workers):

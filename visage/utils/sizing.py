@@ -218,13 +218,12 @@ class _Slabs:
 
 
 def _crowd_parallel() -> int:
-    """Threads for the neighbour searches: the cores (all but the view's on
-    a desktop), as many as the memory still free under the cap holds."""
+    """Threads for the neighbour searches: system.workers(), as many as the
+    memory still free under the cap holds."""
     from visage import system
     from visage.utils import budget
 
-    cores = system.cpu_count()
-    most = cores if budget.hpc_mode() else max(1, cores - 1)
+    most = system.workers()
     used = budget.used_bytes()
     if used:
         free = max(0, budget.cap_bytes() - used)

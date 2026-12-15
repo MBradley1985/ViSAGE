@@ -140,7 +140,7 @@ def prepare(par: str, progress=print) -> dict:
     if not todo:
         progress("Crowding is up to date for every snapshot.")
         return dict(prepared=0, snapshots=len(snaps))
-    cores = system.cpu_count()
+    cores = system.workers()
     n = workers_for(
         max(_rows(first, s) for s in todo), cores, budget.cap_bytes()
     )

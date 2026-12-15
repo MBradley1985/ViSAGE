@@ -38,8 +38,7 @@ def _init_reader(parent_pid: int) -> None:
 
 
 def readers() -> int:
-    """How many reader processes: every core on HPC (the job's), else all
-    but one; 0 when off."""
+    """How many reader processes: system.workers(); 0 when off."""
     env = os.environ.get("VISAGE_RANK_READERS")
     if env is not None:
         try:
@@ -51,8 +50,7 @@ def readers() -> int:
     from visage import system
     from visage.utils import budget
 
-    cores = system.cpu_count()
-    return cores if budget.hpc_mode() else max(0, cores - 1)
+    return system.workers()
 
 
 def _pool():

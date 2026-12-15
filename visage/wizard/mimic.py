@@ -289,7 +289,9 @@ class MimicMixin:
             self._inline_step(say)
         else:
             self._emit(say, "info")
-        cmd = ["make", f"-j{os.cpu_count() or 4}"]
+        from visage import system
+
+        cmd = ["make", f"-j{system.workers()}"]
         cmd += [f"MODEL={pkg}", f"SIMULATION={sim}"]
         # Homebrew's HDF5 is often the MPI build, whose headers need MPI.
         if shutil.which("mpicc"):

@@ -1116,13 +1116,12 @@ CHUNK_MIN, CHUNK_MAX = 2_000, 40_000
 
 
 def photometry_workers() -> int:
-    """Processes for photometry: every core but one (every core the job
-    was given on HPC), as many as fit in the memory cap."""
+    """Processes for photometry: system.workers(), as many as fit in the
+    memory cap."""
     from visage import system
     from visage.utils import budget
 
-    cores = system.cpu_count()
-    most = cores if budget.hpc_mode() else max(1, cores - 1)
+    most = system.workers()
     fit = max(1, (budget.cap_bytes() - budget.OVERHEAD_BYTES) // WORKER_BYTES)
     return int(max(1, min(most, fit)))
 

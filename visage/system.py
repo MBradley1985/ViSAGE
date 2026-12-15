@@ -216,10 +216,27 @@ def cpu_count() -> int:
     return max(1, n or os.cpu_count() or 1)
 
 
+# On a desktop or laptop, parallel work uses at most this many cores, so the
+# machine stays cool and usable (VISAGE_CPUS overrides it); on HPC, every
+# core the job was given.
+DESKTOP_MAX_WORKERS = 4
+
+
+def workers() -> int:
+    """Cores for ViSAGE's parallel work: on HPC the job's; on a desktop at
+    most DESKTOP_MAX_WORKERS, keeping one for the view; VISAGE_CPUS (if
+    set) chooses."""
+    from visage.utils import budget
+
+    n = cpu_count()
+    if budget.hpc_mode() or os.environ.get("VISAGE_CPUS"):
+        return n
+    return max(1, min(DESKTOP_MAX_WORKERS, n - 1))
+
+
 def default_workers() -> int:
-    """Worker threads for parallel loading: every CPU but one, so the UI
-    and render loop keep a core to themselves."""
-    return max(1, cpu_count() - 1)
+    """Worker threads for parallel loading (workers())."""
+    return workers()
 
 
 def system_summary(

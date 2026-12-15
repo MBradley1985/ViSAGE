@@ -394,8 +394,10 @@ class SnapshotLoader:
                 min_particles * config.part_mass * 1.0e10 / config.hubble_h
             )
 
+        # Background loads run one at a time (_one_slot); a few threads
+        # hold the queue.
         self._executor = ThreadPoolExecutor(
-            max_workers=max(2, prefetch_radius * 2, system.cpu_count())
+            max_workers=max(2, prefetch_radius * 2)
         )
         # One background load at a time: loading itself uses the cores
         # (rank files read in parallel); several at once only compete.
