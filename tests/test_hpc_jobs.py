@@ -26,10 +26,28 @@ def test_partitions_and_accounts(monkeypatch):
     monkeypatch.setattr(cluster, "_run", fake)
     parts = cluster._partitions()
     sky = next(p for p in parts if p.name == "skylake")
-    assert sky.default and sky.cpus == 36 and sky.memory_mb == 380000
+    # Several node types: the smallest, so a job fits any of them.
+    assert sky.default and sky.cpus == 32 and sky.memory_mb == 190000
     gpu = next(p for p in parts if p.name == "gpu")
     assert gpu.gpus == "gpu:a100:4" and not gpu.default
     assert cluster._accounts("me") == ["oz004", "oz100"]
+
+
+# OzSTAR's own sinfo (part): its default partition lists GPUs on some nodes.
+SINFO_OZSTAR = """skylake*|7-00:00:00|36|191000|gpu:p100:2(S:0-1),tmp:230G|235520
+skylake*|7-00:00:00|36|384000+|gpu:p100:2(S:0-1),tmp:1860G|1904640
+skylake*|7-00:00:00|36|191000|tmp:300G|307200
+datamover|1-00:00:00|16|4000|tmp:16G|16384
+trevor|7-00:00:00|12|26000|tmp:175G|179200
+milan|7-00:00:00|128|770000|tmp:2700G|2764800
+"""
+
+
+def test_jobs_size_for_the_default_partition_only(monkeypatch):
+    monkeypatch.setattr(cluster, "_run", lambda cmd: SINFO_OZSTAR)
+    c = cluster.Cluster(slurm=True, partitions=cluster._partitions())
+    # skylake's smallest node; never the data-mover, trevor or milan
+    assert [n[:2] for n in c.cpu_nodes()] == [(36, 186)]
 
 
 def test_ozstar_is_recognised():

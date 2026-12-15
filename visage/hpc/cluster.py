@@ -65,19 +65,15 @@ class Cluster:
         return self.partitions[0] if self.partitions else None
 
     def cpu_nodes(self) -> list:
-        """[(cores, memory GB, local disk GB)] of the CPU node types, for
-        sizing jobs to fit them: the default partition's first (where a job
-        without a partition line goes), then the rest."""
-        nodes = [
-            p
-            for p in self.partitions
-            if "gpu" not in p.gpus.lower()
-            and "gpu" not in p.name.lower()
-            and p.cpus
-            and p.memory_mb
-        ]
-        nodes.sort(key=lambda p: not p.default)
-        return [(p.cpus, p.memory_mb // 1024, p.tmp_mb // 1024) for p in nodes]
+        """[(cores, memory GB, local disk GB)] of the default partition, the
+        one a job without a partition line runs on, for sizing jobs to fit
+        its smallest node.  Only that one: not a data-mover or other special
+        partition, and kept even when some of its nodes have GPUs (OzSTAR's
+        skylake)."""
+        p = self.default_partition
+        if p is None or not (p.cpus and p.memory_mb):
+            return []
+        return [(p.cpus, p.memory_mb // 1024, p.tmp_mb // 1024)]
 
     def gpu_partitions(self) -> list:
         return [p for p in self.partitions if "gpu" in p.gpus.lower()]
@@ -124,9 +120,9 @@ def _partitions() -> list:
                 default,
                 tmp_i,
             )
-        else:  # a partition with several node types: the biggest
-            p.cpus = max(p.cpus, cpus_i)
-            p.memory_mb = max(p.memory_mb, mem_i)
+        else:  # several node types: the smallest, so a job fits any node
+            p.cpus = min(p.cpus, cpus_i) if cpus_i else p.cpus
+            p.memory_mb = min(p.memory_mb, mem_i) if mem_i else p.memory_mb
             p.tmp_mb = max(p.tmp_mb, tmp_i)
             if gres not in ("(null)", "") and not p.gpus:
                 p.gpus = gres
