@@ -699,9 +699,9 @@ def test_kdtree_read_and_build_jobs_fit_the_node(monkeypatch):
     # Reading: 13 parts, three a core, little memory.
     assert read.cpus == 5 and read.memory_gb <= 10
     assert sum("--stage read" in c for c in read.commands) == 13
-    # Building: as many at once as 250 GB holds (~23.5 GB each), in even
-    # waves: 7 then 6.
-    assert build.cpus == 7 and build.memory_gb == 166
+    # Building: as many at once as 250 GB holds (~17.7 GB each, measured
+    # ~15.8 on OzSTAR), in even waves: 7 then 6.
+    assert build.cpus == 7 and build.memory_gb == 125
     assert sum("--stage build" in c for c in build.commands) == 13
     assert "visage.io.kdtree_join" in build.commands[-1]
 
@@ -794,3 +794,23 @@ def test_photometry_on_a_gpu(tmp_path, monkeypatch):
     text = render(phot, tmp_path, "c")
     assert "#SBATCH --gres=gpu:1" in text and "--partition" not in text
     assert "cuda/12.6.0" in text and "export VISAGE_GPU=1" in text
+
+
+def test_jobs_are_sized_for_the_default_partition():
+    """Jobs without a partition line go to the default partition: size for
+    it, not for the smallest node type (OzSTAR's 3 GB data-mover nodes made
+    the KD-tree build run its parts one at a time)."""
+    from visage.hpc import cluster as cl
+    from visage.hpc import tasks
+
+    c = cl.Cluster(
+        partitions=[
+            cl.Partition("datamover", cpus=16, memory_mb=4000),
+            cl.Partition("skylake", cpus=36, memory_mb=191000, default=True),
+            cl.Partition("milan", cpus=64, memory_mb=256500),
+        ]
+    )
+    assert c.cpu_nodes()[0] == (36, 186, 0)
+    plan = tasks.ConePlan(par="/r", output_dir="/o", alist="/a", out_dir="/c")
+    plan.nodes = c.cpu_nodes()
+    assert tasks.kdtree_node(plan) == (36, 186.0)

@@ -66,15 +66,18 @@ class Cluster:
 
     def cpu_nodes(self) -> list:
         """[(cores, memory GB, local disk GB)] of the CPU node types, for
-        sizing jobs to fit them."""
-        return [
-            (p.cpus, p.memory_mb // 1024, p.tmp_mb // 1024)
+        sizing jobs to fit them: the default partition's first (where a job
+        without a partition line goes), then the rest."""
+        nodes = [
+            p
             for p in self.partitions
             if "gpu" not in p.gpus.lower()
             and "gpu" not in p.name.lower()
             and p.cpus
             and p.memory_mb
         ]
+        nodes.sort(key=lambda p: not p.default)
+        return [(p.cpus, p.memory_mb // 1024, p.tmp_mb // 1024) for p in nodes]
 
     def gpu_partitions(self) -> list:
         return [p for p in self.partitions if "gpu" in p.gpus.lower()]

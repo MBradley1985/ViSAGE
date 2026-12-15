@@ -141,8 +141,10 @@ def cone_snapshot_bytes(
 # snapshots; 0.44 GB in the local end-to-end run).  Its speed per process, KD-tree bytes an hour: on
 # OzSTAR one compressed process wrote ~24 GB/h in its first step, about
 # half its work; uncompressed is ~4.5x faster (micro-Uchuu, 466 s vs 103 s).
-KDTREE_MEM_PER_BYTE = 1.5
-KDTREE_MEM_BASE_GB = 0.15
+# OzSTAR, miniUchuu (2026-12-15): 15.3-15.8 GB a build process for
+# snapshots of ~15.6 GB stored: ~1x, with room.
+KDTREE_MEM_PER_BYTE = 1.1
+KDTREE_MEM_BASE_GB = 0.5
 # The KD-tree's two jobs (sage2kdtree --stage read / build), per process:
 # reading ~0.45 GB and ~28 GB of a run's stored snapshot an hour on OzSTAR
 # (miniUchuu, 2026-12-15); building is CPU-bound (~57 GB/h on a laptop
@@ -307,15 +309,14 @@ def _gb_for(gb: float, least: int = 1) -> int:
 
 
 def kdtree_node(plan) -> tuple[int, float]:
-    """(cores, GB) of the node the KD-tree jobs plan for: the smallest CPU
-    node type; a modest node where unknown."""
-    fit = [
-        (mem, cpus) for cpus, mem, tmp in (plan.nodes or []) if cpus and mem
-    ]
-    if not fit:
-        return 8, 64.0
-    mem, cpus = min(fit)
-    return cpus, float(mem)
+    """(cores, GB) of the node the jobs plan for: the default partition's
+    (the first of plan.nodes: where a job without a partition line goes;
+    not the smallest type, e.g. a 3 GB data-mover node); a modest node
+    where unknown."""
+    for cpus, mem, _tmp in plan.nodes or []:
+        if cpus and mem:
+            return cpus, float(mem)
+    return 8, 64.0
 
 
 def tree_bytes(par) -> int:
@@ -499,8 +500,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         else "unset LIGHTCONE_MPIRUN"
     )
     # The node the other jobs plan for: the smallest CPU node type.
-    small = [(m, c) for c, m, _ in (plan.nodes or []) if c and m]
-    node_mem, node_cpus = min(small) if small else (64.0, 8)
+    node_cpus, node_mem = kdtree_node(plan)
     fields = plan.fields or [(plan.name, plan.ra, plan.dec)]
     many = len(fields) > 1
     for k, (fname, ra, dec) in enumerate(fields):
