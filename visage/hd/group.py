@@ -368,8 +368,9 @@ def pool():
 
         from visage import system
 
-        # Every core but the view's (HPC or not).
-        n = max(2, system.cpu_count() - 1)
+        # system.workers(): at most four on a desktop (no faster beyond:
+        # 35 s with nine, 33 s with four, micro-Uchuu), the job's on HPC.
+        n = max(2, system.workers())
         # Workers end with ViSAGE: stopped when it closes, and exiting
         # themselves if it's killed outright.
         _POOL["pool"] = ProcessPoolExecutor(
