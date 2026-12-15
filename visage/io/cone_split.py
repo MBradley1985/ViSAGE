@@ -235,7 +235,7 @@ def index(
         n = sum(counts)
         first = handles[0]
         tmp = index_path.with_name(f".{index_path.name}.{os.getpid()}")
-        with h5py.File(tmp, "w", libver="latest") as out:
+        with h5py.File(tmp, "w", libver=("earliest", "v114")) as out:
             _copy_attrs(first, out)
             for k in (
                 "PieceRedshiftRange",
