@@ -412,11 +412,13 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     )
 
     def part(k, stage):
-        # Into the job's log, each line tagged with its part.
+        # Into the job's log, each line tagged with its part; not the line
+        # it prints for every column.
         return (
             f"({sage2kdtree} --snaps {snaps[k]} -o {_q(part_files[k])}"
             f" --stage {stage} 2>&1"
-            f" | awk '{{print \"[part {k}] \" $0; fflush()}}') &"
+            f" | awk '!/Skipping field|Array field|Copied cosmology/"
+            f' {{print "[part {k}] " $0; fflush()}}\') &'
         )
 
     lightsage = ["(", *module_lines(s, "lightsage")]  # in a subshell
