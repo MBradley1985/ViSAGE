@@ -130,12 +130,19 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     )
     chain = lightcone_chain(plan, _settings(tmp_path))
     names = [j.name for j in chain.jobs]
-    assert names == ["kdtree", "cone", "split", "photometry", "report"]
-    kd, cone, split, phot, rep = chain.jobs
+    assert names == [
+        "kdtree-read",
+        "kdtree-build",
+        "cone",
+        "split",
+        "photometry",
+        "report",
+    ]
+    kd, kdb, cone, split, phot, rep = chain.jobs
     text = "\n".join(kd.commands)
     # The temporary KD-tree and the cone compressed by default.
     assert "--zmax 0.6" in text and "--compress" in text
-    assert "--compress" in "\n".join(chain.jobs[1].commands)
+    assert "--compress" in "\n".join(cone.commands)
     assert "visage.io.sage_files" in text  # stale rank files checked first
     # The cone: the four ranks it keeps busy, within the 16 asked;
     # photometry: the 16 asked (each has ~300k galaxies); the split and
@@ -150,7 +157,7 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
     tables.mkdir(parents=True)
     (tables / "made.npz").write_bytes(b"x")
-    again = lightcone_chain(plan, s).jobs[3]
+    again = lightcone_chain(plan, s).jobs[4]
     assert again.cpus == 16 and again.memory_gb == 50
     assert all(j.hours < 24 for j in chain.jobs)
     ctext = "\n".join(cone.commands)
@@ -160,8 +167,10 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # by-snapshot files once the KD-tree is built; the SSP cache at the end.
     assert "rm -f" in ctext and "kdtree.part" in ctext and "*.h5*" in ctext
     assert "rm -rf" in ctext and "/log" in ctext
+    # (the build stage removes each part's by-snapshot file once built)
+    assert any("--stage build" in c for c in kdb.commands)
     assert any(
-        "-bysnap.h5" in c and c.startswith("rm -f") for c in kd.commands
+        c.startswith("test -s") and "-bysnap.h5" in c for c in kd.commands
     )
     # The SSP tables are kept, in the ViSAGE checkout, for every later run.
     assert (
@@ -190,10 +199,14 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     plan.photometry = plan.report = False
     plan.split_gb = 0
     chain = lightcone_chain(plan, _settings(tmp_path))
-    assert [j.name for j in chain.jobs] == ["kdtree", "cone"]
-    assert "unset LIGHTCONE_MPIRUN" in chain.jobs[1].commands[0]
+    assert [j.name for j in chain.jobs] == [
+        "kdtree-read",
+        "kdtree-build",
+        "cone",
+    ]
+    assert "unset LIGHTCONE_MPIRUN" in chain.jobs[2].commands[0]
     assert "--compress" not in "\n".join(chain.jobs[0].commands)
-    assert chain.jobs[1].cpus == 1
+    assert chain.jobs[2].cpus == 1
 
 
 def test_sage26_and_viewer_jobs(tmp_path):
@@ -293,22 +306,23 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
     out = []
     t.main([], t.UI(ask=lambda p: next(answers), say=out.append))
     text = "\n".join(map(str, out))
-    assert "Submitted: 501 -> 502 -> 503 -> 504 -> 505" in text
+    assert "Submitted: 501 -> 502 -> 503 -> 504 -> 505 -> 506" in text
     assert "--dependency=afterok:501" in submitted[1]
     chain = jobs.chains(tmp_path / "jobs")[0]
     assert [j["name"] for j in chain["jobs"]] == [
-        "kdtree",
+        "kdtree-read",
+        "kdtree-build",
         "cone",
         "split",
         "photometry",
         "report",
     ]
-    assert chain["jobs"][1]["cpus"] == 4
+    assert chain["jobs"][2]["cpus"] == 4
 
 
-def test_jobfs_for_scratch(tmp_path):
-    """Where the site has node-local disk, the KD-tree job puts
-    sage2kdtree's intermediate files there and asks for room."""
+def test_kdtree_needs_no_node_local_scratch(tmp_path):
+    """The KD-tree's read job keeps its by-snapshot files beside the KD-tree
+    for the build job, on the shared filesystem: no --tmp, no --tmpdir."""
     from visage.hpc.tasks import ConePlan, lightcone_chain
 
     out = tmp_path / "out"
@@ -318,12 +332,10 @@ def test_jobfs_for_scratch(tmp_path):
         par="/r.par", output_dir=str(out), alist="/a", out_dir="/c"
     )
     s = _settings(tmp_path)
-    kd = lightcone_chain(plan, s).jobs[0]
-    assert kd.tmp_gb == 0 and "--tmpdir" not in _build_line(kd)
     s.jobfs = "JOBFS"
-    kd = lightcone_chain(plan, s).jobs[0]
-    assert '--tmpdir "$JOBFS"' in _build_line(kd) and kd.tmp_gb >= 10
-    assert "#SBATCH --tmp=" in jobs.render(kd, tmp_path, "x")
+    read, build = lightcone_chain(plan, s).jobs[:2]
+    for j in (read, build):
+        assert j.tmp_gb == 0 and "--tmpdir" not in "\n".join(j.commands)
 
 
 def test_index_scratch_on_jobfs(tmp_path, monkeypatch, mini_par_path):
@@ -474,7 +486,7 @@ def test_each_job_loads_its_tools_modules_alone(tmp_path):
     assert load["lightsage"] in chain["cone"]
     assert "LIGHTSAGE_KEEP_MODULES=1" in chain["cone"]
     # The KD-tree job: ViSAGE's check in ViSAGE's modules, then LightSAGE's.
-    kd = chain["kdtree"]
+    kd = chain["kdtree-read"]
     assert kd.index(load["visage"]) < kd.index("visage.io.sage_files")
     assert kd.index("visage.io.sage_files") < kd.index(load["lightsage"])
     assert kd.index(load["lightsage"]) < kd.index("sage2kdtree.sh")
@@ -530,7 +542,8 @@ def test_three_fields_from_one_kdtree(tmp_path):
     )
     jobs = lightcone_chain(plan, _settings(tmp_path)).jobs
     names = [j.name for j in jobs]
-    assert names.count("kdtree") == 1 and names[0] == "kdtree"
+    assert names[:2] == ["kdtree-read", "kdtree-build"]
+    assert names.count("kdtree-read") == 1 and names.count("kdtree-build") == 1
     for f in ("G09", "G12", "G15"):
         for stage in ("cone", "split", "photometry", "report"):
             assert f"{stage}-{f}" in names
@@ -583,7 +596,7 @@ def test_terminal_gama_three_fields(tmp_path, monkeypatch, mini_par_path):
     assert "cone-G12" in text and "split-G15" in text
     import re
 
-    assert len(re.findall(r"^\s+\d+\s+kdtree\s", text, re.M)) == 1
+    assert len(re.findall(r"^\s+\d+\s+kdtree-read\s", text, re.M)) == 1
 
 
 def test_kdtree_scratch_counts_only_what_the_cone_keeps(tmp_path):
@@ -604,10 +617,11 @@ def test_kdtree_scratch_counts_only_what_the_cone_keeps(tmp_path):
                 g = f.create_group(f"Snap_{s}")
                 g["StellarMass"] = np.ones(1000, "f4")  # 4 kB
                 g["DiscGas"] = np.ones((1000, 30), "f4")  # 120 kB
-    every = tasks.kdtree_bytes(out, alist, 0.6)
-    no_disc = tasks.kdtree_bytes(out, alist, 0.6, ("Disc*",))
-    assert every == int(2 * 4 * 124_000 * tasks.KDTREE_PER_BYTE)
-    assert no_disc == int(2 * 4 * 4_000 * tasks.KDTREE_PER_BYTE)
+    every = tasks.cone_snapshot_bytes(out, alist, 0.6)
+    no_disc = tasks.cone_snapshot_bytes(out, alist, 0.6, ("Disc*",))
+    assert set(every) == {2, 3, 4, 5}
+    assert sum(every.values()) == 2 * 4 * 124_000
+    assert sum(no_disc.values()) == 2 * 4 * 4_000
 
 
 def test_review_can_write_without_submitting(tmp_path):
@@ -662,21 +676,34 @@ def _build_line(job) -> str:
     return next(c for c in job.commands if "sage2kdtree.sh" in c)
 
 
-def test_kdtree_parts_fit_the_node():
+def test_kdtree_read_and_build_jobs_fit_the_node(monkeypatch):
     from visage.hpc import tasks
 
     gb = 1024**3
-    sizes = {s: int(15.6 * gb) for s in range(37, 50)}  # miniUchuu-like
-    # 64 cores, 250 GB: memory allows 7 processes; 7 gives the shortest
-    # time with the fewest (blocks of 2 snapshots).
-    parts = tasks.kdtree_parts(sizes, 64, 250)
-    assert len(parts) == 7 and parts[0] == (37, 38) and parts[-1] == (49, 49)
-    # Cores limit it too; one process when only one fits.
-    assert len(tasks.kdtree_parts(sizes, 4, 2000)) == 4
-    assert tasks.kdtree_parts(sizes, 64, 20) == [(37, 49)]
-    # Blocks cover every snapshot once, in order.
-    got = [s for a, b in parts for s in range(a, b + 1)]
-    assert got == sorted(sizes)
+    monkeypatch.setattr(
+        tasks,
+        "cone_snapshot_bytes",
+        lambda *a, **k: {s: int(15.6 * gb) for s in range(37, 50)},
+    )
+    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
+    plan = tasks.ConePlan(
+        par="/r.par",
+        output_dir="/o",
+        alist="/a",
+        out_dir="/c",
+        nodes=[(64, 250, 0)],
+    )
+    read, build = tasks.lightcone_chain(
+        plan, tasks.Settings(lightsage_dir="/L")
+    ).jobs[:2]
+    # Reading: 13 parts, two a core, little memory.
+    assert read.cpus == 7 and read.memory_gb <= 10
+    assert sum("--stage read" in c for c in read.commands) == 13
+    # Building: as many at once as 250 GB holds (~23.5 GB each), in even
+    # waves: 7 then 6.
+    assert build.cpus == 7 and build.memory_gb == 166
+    assert sum("--stage build" in c for c in build.commands) == 13
+    assert "visage.io.kdtree_join" in build.commands[-1]
 
 
 def test_kdtree_join_matches_one_process(tmp_path):

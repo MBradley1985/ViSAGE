@@ -108,14 +108,6 @@ def run_bytes(output_dir) -> int:
     return total
 
 
-# The KD-tree against the snapshots it holds (micro-Uchuu rehearsal: 10.7 GB
-# from 9.5 GB of compressed rank files), and sage2kdtree's scratch: one
-# by-snapshot file (its "Phase 1 (Direct)"; the older three-file route is
-# gone), compressed like the KD-tree and about its size, with room.
-KDTREE_PER_BYTE = 1.15
-KDTREE_SCRATCH = 1.3
-
-
 def cone_snapshots(alist, zmax: float) -> set[int]:
     """The snapshots sage2kdtree --zmax keeps: z <= zmax and the next above."""
     import numpy as np
@@ -144,12 +136,6 @@ def cone_snapshot_bytes(
     return snapshot_bytes(output_dir, keep, exclude, raw)
 
 
-def kdtree_bytes(output_dir, alist, zmax: float, exclude=()) -> int:
-    """About how big a cone's KD-tree will be."""
-    sizes = cone_snapshot_bytes(output_dir, alist, zmax, exclude)
-    return int(sum(sizes.values()) * KDTREE_PER_BYTE)
-
-
 # A sage2kdtree process holds one snapshot at a time: ~1.5x its stored size
 # (micro-Uchuu, 2026-12-15: 0.33-0.61 GB a process for 0.27-0.3 GB
 # snapshots; 0.44 GB in the local end-to-end run).  Its speed per process, KD-tree bytes an hour: on
@@ -157,35 +143,23 @@ def kdtree_bytes(output_dir, alist, zmax: float, exclude=()) -> int:
 # half its work; uncompressed is ~4.5x faster (micro-Uchuu, 466 s vs 103 s).
 KDTREE_MEM_PER_BYTE = 1.5
 KDTREE_MEM_BASE_GB = 0.15
-KDTREE_GB_PER_HOUR = {True: 12.0, False: 50.0}  # compressed or not
+# The KD-tree's two jobs (sage2kdtree --stage read / build), per process:
+# reading ~0.45 GB and ~28 GB of a run's stored snapshot an hour on OzSTAR
+# (miniUchuu, 2026-12-15); building is CPU-bound (~57 GB/h on a laptop
+# core, compressed): limits with room.
+KD_READ_GB = 0.6
+KD_READ_GB_PER_HOUR = 25.0
+KD_BUILD_GB_PER_HOUR = 20.0
+
+
+def _kd_hours(gb: float, per_hour: float) -> float:
+    """A time limit, in quarter hours, for `gb` of stored snapshots at
+    `per_hour`, with room (x2)."""
+    h = 2.0 * gb / per_hour
+    return max(0.5, -(-h // 0.25) * 0.25)
+
+
 NODE_MEM_SHARE = 0.9  # of a node's memory a job may plan to use
-
-
-def kdtree_parts(sizes: dict, cpus: int, mem_gb: float) -> list:
-    """Snapshot blocks for a KD-tree built in parts, one process each.
-
-    As many processes as the node's cores and memory allow, at most one per
-    snapshot; then the fewest that still give the shortest time (blocks of
-    unequal size leave cores idle)."""
-    from visage.io.kdtree_join import blocks
-
-    if not sizes:
-        return []
-    per = KDTREE_MEM_PER_BYTE * max(sizes.values()) / 1024**3
-    per += KDTREE_MEM_BASE_GB
-    most = max(1, min(len(sizes), cpus, int(NODE_MEM_SHARE * mem_gb // per)))
-
-    def longest(bl):
-        return max(
-            sum(sizes.get(s, 0) for s in range(a, b + 1)) for a, b in bl
-        )
-
-    options = [blocks(sizes, n) for n in range(1, most + 1)]
-    best = min(longest(bl) for bl in options)
-    for bl in options:  # the fewest processes within 2% of the best
-        if longest(bl) <= best * 1.02:
-            return bl
-    return options[-1]
 
 
 # ── Sizing the other lightcone jobs (measured, micro-Uchuu, 2026-12-15) ──
@@ -327,12 +301,10 @@ def _gb_for(gb: float, least: int = 1) -> int:
 
 
 def kdtree_node(plan) -> tuple[int, float]:
-    """(cores, GB) of the node a KD-tree job plans for: the smallest CPU node
-    type with the local disk it needs; a modest node where unknown."""
+    """(cores, GB) of the node the KD-tree jobs plan for: the smallest CPU
+    node type; a modest node where unknown."""
     fit = [
-        (mem, cpus)
-        for cpus, mem, tmp in (plan.nodes or [])
-        if cpus and mem and (tmp >= plan.kd_tmp_gb or not plan.kd_tmp_gb)
+        (mem, cpus) for cpus, mem, tmp in (plan.nodes or []) if cpus and mem
     ]
     if not fit:
         return 8, 64.0
@@ -398,7 +370,6 @@ class ConePlan:
     # The cluster's CPU node types, [(cores, memory GB, local disk GB)], for
     # sizing jobs to fit them (visage.hpc.cluster); empty = unknown.
     nodes: list = field(default_factory=list)
-    kd_tmp_gb: int = 0  # set while planning
 
 
 def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
@@ -412,92 +383,104 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     kd_flags = (" --compress" if plan.kd_compress else "") + (
         " --exclude 'Disc*'" if plan.no_disc else ""
     )
-    # sage2kdtree's by-snapshot scratch file on node-local disk where the
-    # site has it; only the KD-tree on the shared filesystem.
-    tmpdir = f' --tmpdir "${s.jobfs}"' if s.jobfs else ""
-    # Only the snapshots the cone reaches, without the columns left out
-    # (the whole run would ask for several TB).
+    # The KD-tree in two jobs, one part per snapshot the cone reaches (as
+    # SAGE26 shares forests among its ranks, each writing its own file),
+    # then joined (visage.io.kdtree_join):
+    #   read:  each part's by-snapshot file (sage2kdtree --stage read), kept
+    #          on the shared filesystem for the next job.  Reading waits on
+    #          the filesystem (about half a core each on OzSTAR), so two
+    #          processes share a core, in little memory.
+    #   build: each part's KD-tree from it (--stage build), in the memory a
+    #          snapshot needs, as many at once as the node holds, in even
+    #          waves.
     sizes = cone_snapshot_bytes(
         plan.output_dir,
         plan.alist,
         plan.z[1],
         ("Disc*",) if plan.no_disc else (),
     )
-    kd_bytes = sum(sizes.values()) * KDTREE_PER_BYTE
-    if not plan.kd_compress:  # the numbers themselves, uncompressed
-        kd_bytes = KDTREE_PER_BYTE * sum(
-            cone_snapshot_bytes(
-                plan.output_dir,
-                plan.alist,
-                plan.z[1],
-                ("Disc*",) if plan.no_disc else (),
-                raw=True,
-            ).values()
-        )
-    plan.kd_tmp_gb = _gb(KDTREE_SCRATCH * kd_bytes) if s.jobfs else 0
-    # Built in parts, one process per block of snapshots, as SAGE26 shares
-    # forests among its ranks (each writes its own file); then joined.
+    snaps = sorted(x for x in sizes if sizes[x] > 0) or [0]
+    n = len(snaps)
+    biggest = max(sizes.values() or [0]) / 1024**3  # GB, as stored
     cpus, mem_gb = kdtree_node(plan)
-    parts = kdtree_parts(sizes, cpus, mem_gb) or [(0, 10**6)]
-    per_gb = KDTREE_MEM_PER_BYTE * max(sizes.values() or [0]) / 1024**3
-    per_gb += KDTREE_MEM_BASE_GB
-    longest = max(
-        sum(sizes.get(x, 0) for x in range(a, b + 1)) for a, b in parts
-    )
-    hours = max(
-        1.0,
-        1.5
-        * longest
-        * KDTREE_PER_BYTE
-        / 1024**3
-        / KDTREE_GB_PER_HOUR[bool(plan.kd_compress)],
-    )
     from visage.io.kdtree_join import part_name
 
-    part_files = [part_name(kd, k) for k in range(len(parts))]
-    build = [
-        # LightSAGE's environment in a subshell: ViSAGE's stays for the join.
-        "(",
-        *module_lines(s, "lightsage"),
-        "pids=()",
-    ]
-    for k, (a, b) in enumerate(parts):
-        build += [
-            f"({_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
-            f" -p {_q(plan.par)} -a {_q(plan.alist)} -o {_q(part_files[k])}"
-            f" --zmax {plan.z[1]:g} --snaps {a}-{b}{kd_flags}{tmpdir}"
-            # Into the job's log, each line tagged with its part.
-            f" 2>&1 | awk '{{print \"[part {k}] \" $0; fflush()}}') &",
-            "pids+=($!)",
-        ]
-    build += [
-        'for p in "${pids[@]}"; do wait "$p"; done',
-        ")",
-        f"python -m visage.io.kdtree_join {_q(kd)} "
-        + " ".join(_q(f) for f in part_files),
-        # Without node-local scratch sage2kdtree keeps its by-snapshot
-        # files beside the parts: not needed once they're built.
-        f"rm -f {_q(kd.with_name(kd.stem + '.part'))}*-bysnap.h5",
-    ]
+    part_files = [part_name(kd, k) for k in range(n)]
+    sage2kdtree = (
+        f"{_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
+        f" -p {_q(plan.par)} -a {_q(plan.alist)} --zmax {plan.z[1]:g}{kd_flags}"
+    )
+
+    def part(k, stage):
+        # Into the job's log, each line tagged with its part.
+        return (
+            f"({sage2kdtree} --snaps {snaps[k]} -o {_q(part_files[k])}"
+            f" --stage {stage} 2>&1"
+            f" | awk '{{print \"[part {k}] \" $0; fflush()}}') &"
+        )
+
+    lightsage = ["(", *module_lines(s, "lightsage")]  # in a subshell
+    read_cores = max(1, min(cpus, -(-n // 2)))
+    per = KDTREE_MEM_PER_BYTE * biggest + KDTREE_MEM_BASE_GB
+    most = max(1, min(n, cpus, int(NODE_MEM_SHARE * mem_gb // per)))
+    waves = -(-n // most)
+    at_once = -(-n // waves)
     jobs = [
         Job(
-            "kdtree",
+            "kdtree-read",
             [
                 f"mkdir -p {_q(out)}",
                 # Stale rank files from an earlier run with more ranks
                 # would be mixed into the KD-tree: ViSAGE checks first.
                 f"python -W ignore -m visage.io.sage_files {_q(plan.output_dir)}",
-                *build,
+                *lightsage,
+                "pids=()",
+                *(f"{part(k, 'read')}\npids+=($!)" for k in range(n)),
+                'for p in "${pids[@]}"; do wait "$p"; done',
+                ")",
+                # Every part's file there, or the build can't start.
+                *(
+                    f"test -s {_q(str(f)[:-3] + '-bysnap.h5')}"
+                    for f in part_files
+                ),
             ],
-            cpus=len(parts),
-            memory_gb=max(4, int(-(-len(parts) * per_gb // 1))),
-            hours=round(hours + 0.49),
-            tmp_gb=plan.kd_tmp_gb,
+            cpus=read_cores,
+            memory_gb=_gb_for(BASE_GB + n * KD_READ_GB),
+            hours=_kd_hours(biggest, KD_READ_GB_PER_HOUR),
             setup=setup_lines(s),
             note=(
-                f"sage2kdtree in {len(parts)} parts, one core each"
-                f" (snapshots {', '.join(f'{a}-{b}' for a, b in parts)}),"
-                " then joined"
+                f"KD-tree, reading: {n} snapshots, two processes a core,"
+                " each its by-snapshot file"
+            ),
+        ),
+        Job(
+            "kdtree-build",
+            [
+                *lightsage,
+                # Wave by wave: a wave's parts side by side, then the next.
+                *(
+                    line
+                    for w in range(0, n, at_once)
+                    for line in (
+                        "pids=()",
+                        *(
+                            f"{part(k, 'build')}\npids+=($!)"
+                            for k in range(w, min(n, w + at_once))
+                        ),
+                        'for p in "${pids[@]}"; do wait "$p"; done',
+                    )
+                ),
+                ")",
+                f"python -m visage.io.kdtree_join {_q(kd)} "
+                + " ".join(_q(f) for f in part_files),
+            ],
+            cpus=at_once,
+            memory_gb=_gb_for(BASE_GB + at_once * per),
+            hours=_kd_hours(waves * biggest, KD_BUILD_GB_PER_HOUR),
+            setup=setup_lines(s),
+            note=(
+                f"KD-tree, building: {n} parts, {at_once} at a time"
+                f" ({waves} wave{'s' if waves > 1 else ''}), then joined"
             ),
         ),
     ]

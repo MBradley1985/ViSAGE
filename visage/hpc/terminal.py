@@ -379,7 +379,7 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         nodes=c.cpu_nodes(),
     )
     ui.say(
-        "Measuring the snapshots the cone needs, for the KD-tree's scratch"
+        "Measuring the snapshots the cone needs, to size its jobs"
         " (a minute or two on a large run)..."
     )
     return review(ui, tk.lightcone_chain(plan, s), s, c, sbatch)
