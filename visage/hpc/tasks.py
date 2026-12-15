@@ -219,6 +219,11 @@ PHOT_TAIL_S = 10.0
 PHOT_GB_PER_WORKER = 3.0
 PHOT_MAIN_GB = 1.5  # the main process: 4.5 GB in all with one worker
 PHOT_GALAXIES_PER_WORKER = 30_000
+# The SSP tables, made once (kept in photometry_tables/): 23 independent
+# steps, ~25 min on one core; the first photometry job makes them with up
+# to this many workers when they aren't there yet.
+SSP_TABLE_STEPS = 23
+SSP_TABLE_S = 1500.0
 # Report (one process): 5.7 s and 0.46 GB for 826,748 galaxies.
 REPORT_S_PER_GALAXY = 7.0e-6
 REPORT_BYTES_PER_GALAXY = 120
@@ -592,7 +597,16 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 f" --alist {_q(plan.alist)} --workers $SLURM_CPUS_PER_TASK"
             )
             workers = phot_workers(n_gal, node_cpus, node_mem, plan.cores)
-            # Split pieces are done one after another, each starting anew.
+            build = k == 0 and not any((cache / "ssp").glob("*"))
+            if build:  # the first job makes the tables: over the node
+                fit = int(
+                    (NODE_MEM_SHARE * node_mem - PHOT_MAIN_GB)
+                    // PHOT_GB_PER_WORKER
+                )
+                workers = max(
+                    workers, min(SSP_TABLE_STEPS, node_cpus, max(1, fit))
+                )
+            # Split pieces are done one after another (workers kept).
             files = 1
             if plan.split_gb > 0:
                 files = max(
@@ -606,17 +620,18 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                     ),
                 )
             phot_s = (
-                files * (PHOT_START_S + PHOT_TAIL_S)
+                (SSP_TABLE_S / workers if build else 0)
+                + PHOT_START_S
+                + files * PHOT_TAIL_S
                 + n_gal * PHOT_S_PER_GALAXY / workers
             )
             if split:
                 pieces = _q(str(out / name)) + "_z*-*.h5"
                 cmds = [
-                    # Each redshift file in turn, each over every core.
-                    f"for f in {pieces}; do",
-                    '  case "$f" in *_histories.h5) continue;; esac',
-                    f'  python -m visage.sed.photometry --input "$f"{phot}',
-                    "done",
+                    # Every redshift file in one process, sharing its workers
+                    # (not the _histories files, which have no light).
+                    f"files=$(ls {pieces} | grep -v '_histories.h5$')",
+                    f"python -m visage.sed.photometry --input $files{phot}",
                     # Finished for release and indexed again, with the
                     # magnitudes.
                     finish,

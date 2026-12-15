@@ -1178,11 +1178,13 @@ def compute_photometry_parallel(
     path: str | Path,
     workers: int | None = None,
     progress_cb: ProgressCB | None = None,
+    keep_workers: bool = False,
     **kw,
 ) -> dict[str, np.ndarray]:
     """compute_photometry over the whole cone, in `workers` processes (by
     default photometry_workers()); the same results, in the file's row
-    order.  One worker, or a small cone, runs serially."""
+    order.  One worker, or a small cone, runs serially.  `keep_workers`
+    leaves them running for the next file (stop_pool() ends them)."""
     path = Path(path)
     workers = photometry_workers() if workers is None else max(1, workers)
     with h5py.File(path, "r", locking=False) as f:
@@ -1199,14 +1201,7 @@ def compute_photometry_parallel(
     n = len(snaps)
     out: dict[str, np.ndarray] = {}
     settings = None
-    pool = ProcessPoolExecutor(
-        max_workers=min(workers, len(chunks)),
-        mp_context=mp.get_context("spawn"),
-        initializer=procs.watch_parent,
-        initargs=(os.getpid(),),
-    )
-    stop = lambda: procs.stop_pool(pool)  # noqa: E731
-    procs.add_cleanup(stop)
+    pool = _pool(workers)
     try:
         # The SSP grids first, one per worker at a time, onto the disk cache
         # (visage/sed/ssp_grid.py): every chunk then reads them instead of
@@ -1233,12 +1228,49 @@ def compute_photometry_parallel(
                 out[name][rows] = arr
             if progress_cb is not None:
                 progress_cb(done, len(chunks), int(snaps[rows[0]]), -1)
-    finally:
-        procs.stop_pool(pool)
-        procs.remove_cleanup(stop)
+    except BaseException:
+        stop_pool()
+        raise
+    if not keep_workers:
+        stop_pool()
     if settings is not None:
         out["_settings"] = settings
     return out
+
+
+# One pool of workers for the process's life: several files (a cone's
+# pieces) then share the workers and the SSP grids they hold, instead of
+# starting them afresh for each (~13 s a file).
+_POOL: dict = {"pool": None, "n": 0}
+
+
+def _pool(workers: int):
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+
+    from visage import procs
+
+    if _POOL["pool"] is None or _POOL["n"] != workers:
+        stop_pool()
+        _POOL["pool"] = ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=mp.get_context("spawn"),
+            initializer=procs.watch_parent,
+            initargs=(os.getpid(),),
+        )
+        _POOL["n"] = workers
+        procs.add_cleanup(stop_pool)
+    return _POOL["pool"]
+
+
+def stop_pool() -> None:
+    """End the workers (and release their memory)."""
+    from visage import procs
+
+    pool, _POOL["pool"], _POOL["n"] = _POOL["pool"], None, 0
+    if pool is not None:
+        procs.stop_pool(pool)
+        procs.remove_cleanup(stop_pool)
 
 
 def _keep_spectra(store, wave, rows, spectra, intrinsic, n):
@@ -1335,7 +1367,12 @@ def main(argv: list[str] | None = None) -> None:
         description="Synthesize broadband AB magnitudes for a LightSAGE lightcone.",
     )
     p.add_argument(
-        "--input", required=True, metavar="FILE", help="Lightcone HDF5 file"
+        "--input",
+        required=True,
+        nargs="+",
+        metavar="FILE",
+        help="Lightcone HDF5 file(s): several (a cone's pieces) share one"
+        " set of workers",
     )
     p.add_argument(
         "--bands",
@@ -1435,7 +1472,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     # The wizard's LightSAGE run calls this from bash; inside WSL on Windows
     # that hands a Windows python /mnt/c/... paths.
-    args.input = str(native_path(args.input))
+    inputs = [str(native_path(x)) for x in args.input]
 
     bands = tuple(b.strip() for b in args.bands.split(",") if b.strip())
 
@@ -1454,7 +1491,6 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    print(f"Computing synthetic photometry for {args.input} ...")
     _zdesc = "per-galaxy (interpolated)" if args.metallicity else "solar"
     if args.dust_model == "charlot_fall":
         _ddesc = "each galaxy's own (Charlot & Fall)" + (
@@ -1472,8 +1508,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     workers = args.workers or photometry_workers()
     print(f"  workers: {workers} process(es)")
+    try:
+        for path in inputs:
+            _one_file(path, args, bands, workers, _progress)
+    finally:
+        stop_pool()
+
+
+def _one_file(path, args, bands, workers, _progress) -> None:
+    print(f"Computing synthetic photometry for {path} ...", flush=True)
     results = compute_photometry_parallel(
-        args.input,
+        path,
         workers=workers,
         bands=bands,
         frame=args.frame,
@@ -1483,21 +1528,22 @@ def main(argv: list[str] | None = None) -> None:
         dust_emission=args.dust_emission,
         alist=args.alist,
         progress_cb=_progress,
+        keep_workers=True,
         dust_model=args.dust_model,
         disk_bulge=args.disk_bulge,
         lines=args.lines,
         metal_history=args.metal_history,
     )
-    write_photometry(args.input, results)
+    write_photometry(path, results)
     from visage.sed.components import add_components
 
-    add_components(args.input, args.alist)
+    add_components(path, args.alist)
     n_mags = sum(1 for k in results if not k.startswith("_"))
-    print(f"Wrote {n_mags} magnitude datasets into {args.input}")
+    print(f"Wrote {n_mags} magnitude datasets into {path}")
     if args.noise:
         from visage.sed.noise import add_noise
 
-        print(f"Added survey noise in {len(add_noise(args.input))} bands")
+        print(f"Added survey noise in {len(add_noise(path))} bands")
 
 
 if __name__ == "__main__":

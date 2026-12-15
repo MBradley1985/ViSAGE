@@ -1639,6 +1639,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.export_snap_hi = 0
     state.export_count = ""
     state.export_format = "csv"  # csv|hdf5|fits|txt
+    state.export_compress = "on"  # HDF5: gzip, as SAGE26's CompressOutputOn
     state.export_filename = ""  # optional custom stem
     state.export_status = ""  # last result path or error
     state.export_busy = False
@@ -1890,6 +1891,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         sage_indices=sage_idx,
                         out_path=out_path,
                         fmt=fmt,
+                        compress=str(state.export_compress) != "off",
                         hubble_h=cfg.hubble_h,
                         scope_label=_SCOPE_LABELS.get(scope, scope),
                         scope_bounds=scope_bounds,

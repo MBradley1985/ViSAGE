@@ -1391,6 +1391,15 @@ def create_app(
                             "export_format",
                             [(f["title"], f["value"]) for f in _FMT_ITEMS],
                         )
+                        with html.Div(v_show=("export_format === 'hdf5'",)):
+                            html.Div("COMPRESSION", style=sec)
+                            pills(
+                                "export_compress",
+                                [
+                                    ("Compressed", "on"),
+                                    ("Not compressed", "off"),
+                                ],
+                            )
                         html.Div("FILE NAME", style=sec)
                         v3.VTextField(
                             v_model=("export_filename",),

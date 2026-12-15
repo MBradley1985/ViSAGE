@@ -88,3 +88,16 @@ def test_fits_reads_back(run, tmp_path):
         ids = np.concatenate([np.arange(400), np.arange(300) + 1000])[rows]
         np.testing.assert_array_equal(t["GalaxyIndex"], ids)
         assert "SFHMassDisk" not in t.names  # 2-D: HDF5 only, as before
+
+
+def test_hdf5_export_compression_is_a_choice(run, tmp_path):
+    rows = np.array([650, 3, 399, 400, 0])
+    on, off = tmp_path / "on.h5", tmp_path / "off.h5"
+    catalogue.write_catalogue(run, 5, "z=0", rows, on, "hdf5")
+    catalogue.write_catalogue(run, 5, "z=0", rows, off, "hdf5", compress=False)
+    with h5py.File(on) as a, h5py.File(off) as b:
+        assert a["Galaxies/GalaxyIndex"].compression == "gzip"
+        assert b["Galaxies/GalaxyIndex"].compression is None
+        np.testing.assert_array_equal(
+            a["Galaxies/SFHMassDisk"], b["Galaxies/SFHMassDisk"]
+        )

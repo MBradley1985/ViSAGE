@@ -190,8 +190,10 @@ def write_catalogue(
     snap_table: SnapshotTable | None = None,
     flat: bool = False,
     progress=None,
+    compress: bool = True,
 ) -> str:
-    """Export raw SAGE HDF5 galaxy rows to *out_path* in format *fmt*.
+    """Export raw SAGE HDF5 galaxy rows to *out_path* in format *fmt*
+    (HDF5 gzip-compressed unless `compress` is False).
 
     No unit conversion is applied — values are exactly as stored by SAGE26.
     ``flat=True`` reads a flat lightcone file (top-level datasets, no
@@ -238,6 +240,7 @@ def write_catalogue(
             "hdf5": _Hdf5Writer,
             "fits": _FitsWriter,
         }[fmt](out_path, cols, units, meta, len(sage_indices))
+        writer.compress = compress
         with writer:
             n = len(sage_indices)
             for start, chunk in _chunks(grp, cols, sage_indices):
@@ -353,8 +356,11 @@ class _Hdf5Writer(_Writer):
                 name,
                 shape=(self.n, *shape),
                 dtype=dt,
-                compression="gzip",
-                compression_opts=4,
+                **(
+                    dict(compression="gzip", compression_opts=4, shuffle=True)
+                    if getattr(self, "compress", True)
+                    else {}
+                ),
             )
             u = self.units.get(name, "")
             if u:

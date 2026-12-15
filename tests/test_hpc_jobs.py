@@ -141,8 +141,17 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # photometry: the 16 asked (each has ~300k galaxies); the split and
     # report: one core, as they use.
     assert kd.cpus == 1 and cone.cpus == 4 and cone.mpi
-    assert phot.cpus == 16 and split.cpus == 1 and rep.cpus == 1
-    assert cone.memory_gb == 6 and phot.memory_gb == 50
+    # No SSP tables yet: the first photometry job makes them over 23
+    # workers; once they're there, the 16 asked.
+    assert phot.cpus == 23 and split.cpus == 1 and rep.cpus == 1
+    assert cone.memory_gb == 6 and phot.memory_gb == 71
+    tables = tmp_path / "env" / "photometry_tables" / "ssp"
+    s = _settings(tmp_path)
+    tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
+    tables.mkdir(parents=True)
+    (tables / "made.npz").write_bytes(b"x")
+    again = lightcone_chain(plan, s).jobs[3]
+    assert again.cpus == 16 and again.memory_gb == 50
     assert all(j.hours < 24 for j in chain.jobs)
     ctext = "\n".join(cone.commands)
     assert "LIGHTCONE_MPIRUN" in ctext and "--ramax 12" in ctext
@@ -166,12 +175,13 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert "visage.io.cone_split" in split.commands[0]
     assert "--gb 3.5" in split.commands[0]
     ptext = "\n".join(phot.commands)
-    assert "for f in" in ptext and "_z*-*.h5" in ptext
+    assert "_z*-*.h5" in ptext
     assert "--workers $SLURM_CPUS_PER_TASK" in ptext
     last = next(x for x in ptext.splitlines() if "--index " in x)
     assert "--index " + str(tmp_path / "cones" / "gama.h5") in last
     assert "--sage " in last and "--lightsage " in last  # finished for release
-    assert "_histories.h5) continue" in ptext  # never photometry on histories
+    assert "grep -v '_histories.h5$'" in ptext  # never photometry on histories
+    assert ptext.count("visage.sed.photometry") == 1  # one process, all pieces
     assert "--sage " in split.commands[0]  # SAGE26's types at the split
     assert "--validate-cone" in rep.commands[0]
     assert any("module load python/3.13.1" in line for line in phot.setup)
