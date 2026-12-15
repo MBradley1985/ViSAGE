@@ -364,9 +364,9 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         mpi=ui.yes("Use MPI for the cone?", True),
         compress=ui.yes("Compress the cone files?", True),
         kd_compress=ui.yes(
-            "Compress the temporary KD-tree? (~4x smaller, but ~4.5x slower"
-            " to build and ~3-4 GB more memory per cone rank)",
-            False,
+            "Compress the temporary KD-tree? (~4x smaller on disk; no: ~4.5x"
+            " faster to build, suits small runs)",
+            True,
         ),
         no_disc=ui.yes(
             "Leave out DarkSAGE's per-annulus disc columns? (about 3x smaller;"

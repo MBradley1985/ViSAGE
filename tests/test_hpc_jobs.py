@@ -133,8 +133,8 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert names == ["kdtree", "cone", "split", "photometry", "report"]
     kd, cone, split, phot, rep = chain.jobs
     text = "\n".join(kd.commands)
-    # The temporary KD-tree uncompressed by default; the cone compressed.
-    assert "--zmax 0.6" in text and "--compress" not in text
+    # The temporary KD-tree and the cone compressed by default.
+    assert "--zmax 0.6" in text and "--compress" in text
     assert "--compress" in "\n".join(chain.jobs[1].commands)
     assert "visage.io.sage_files" in text  # stale rank files checked first
     # The cone: the four ranks it keeps busy, within the 16 asked;
@@ -144,7 +144,7 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # No SSP tables yet: the first photometry job makes them over 23
     # workers; once they're there, the 16 asked.
     assert phot.cpus == 23 and split.cpus == 1 and rep.cpus == 1
-    assert cone.memory_gb == 6 and phot.memory_gb == 71
+    assert cone.memory_gb == 16 and phot.memory_gb == 71  # 4 GB a cone rank
     tables = tmp_path / "env" / "photometry_tables" / "ssp"
     s = _settings(tmp_path)
     tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
@@ -186,7 +186,8 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert "--validate-cone" in rep.commands[0]
     assert any("module load python/3.13.1" in line for line in phot.setup)
 
-    plan.mpi = plan.compress = plan.photometry = plan.report = False
+    plan.mpi = plan.compress = plan.kd_compress = False
+    plan.photometry = plan.report = False
     plan.split_gb = 0
     chain = lightcone_chain(plan, _settings(tmp_path))
     assert [j.name for j in chain.jobs] == ["kdtree", "cone"]
@@ -284,7 +285,7 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             "",
             "",
             "",
-            "",  # MPI, compress the cone, (KD-tree: no), no disc, photometry, report
+            "",  # MPI, compress the cone, KD-tree, no disc, photometry, report
             "s",  # submit
             "q",
         ]
@@ -570,7 +571,7 @@ def test_terminal_gama_three_fields(tmp_path, monkeypatch, mini_par_path):
             "",  # where
             "",  # file size
             *[""]
-            * 6,  # MPI, compress cone, KD-tree (no), no disc, photometry, report
+            * 6,  # MPI, compress cone, KD-tree, no disc, photometry, report
             "b",  # back: nothing submitted
         ]
     )

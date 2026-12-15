@@ -377,11 +377,11 @@ class ConePlan:
     )
     mpi: bool = True
     compress: bool = True  # the cone files (kept)
-    # The KD-tree is temporary (gone after the last cone): uncompressed it
-    # builds ~4.5x faster and the cone reads it in under 1 GB a rank;
-    # compressed it is ~4x smaller on disk but the cone holds ~3-4 GB a
-    # rank of decompressed chunks (micro-Uchuu, 2026-12-15).
-    kd_compress: bool = False
+    # The temporary KD-tree (gone after the last cone), compressed: ~4x
+    # smaller on disk and scratch (miniUchuu: ~0.3 TB, not ~1.2 TB), but
+    # ~4.5x slower to build and the cone holds ~3-4 GB a rank of
+    # decompressed chunks (sized for).  Uncompressed suits small runs.
+    kd_compress: bool = True
     # Leave out DarkSAGE's per-annulus disc arrays (Disc*): ~70% of a
     # DarkSAGE run's KD-tree and cone, unused by photometry and validation
     # (the histories are kept).  Needs the LightSAGE fork's --exclude.
