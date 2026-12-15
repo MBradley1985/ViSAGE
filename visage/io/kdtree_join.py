@@ -123,7 +123,7 @@ def join(kdtree: str | Path, parts: list[Path]) -> Path:
         rows = counts.sum(1).astype(np.int64)
         start = np.concatenate([[0], np.cumsum(rows)[:-1]]).astype(np.uint64)
         tmp = kdtree.with_name(f".{kdtree.name}.{os.getpid()}")
-        with h5py.File(tmp, "w", libver="latest") as out:
+        with h5py.File(tmp, "w", libver=("earliest", "v114")) as out:
             first = hs[0]
             for k, v in first.attrs.items():
                 out.attrs[k] = v
