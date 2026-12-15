@@ -463,16 +463,16 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
     ]
     for k, (a, b) in enumerate(parts):
         build += [
-            f"{_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
+            f"({_q(ls / 'scripts' / 'sage2kdtree.sh')} -s {_q(plan.output_dir)}"
             f" -p {_q(plan.par)} -a {_q(plan.alist)} -o {_q(part_files[k])}"
             f" --zmax {plan.z[1]:g} --snaps {a}-{b}{kd_flags}{tmpdir}"
-            f" > {_q(str(part_files[k]) + '.log')} 2>&1 &",
+            # Into the job's log, each line tagged with its part.
+            f" 2>&1 | awk '{{print \"[part {k}] \" $0; fflush()}}') &",
             "pids+=($!)",
         ]
     build += [
         'for p in "${pids[@]}"; do wait "$p"; done',
         ")",
-        *(f"tail -n 8 {_q(str(f) + '.log')}" for f in part_files),
         f"python -m visage.io.kdtree_join {_q(kd)} "
         + " ".join(_q(f) for f in part_files),
         # Without node-local scratch sage2kdtree keeps its by-snapshot

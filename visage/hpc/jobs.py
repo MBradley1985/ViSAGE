@@ -42,6 +42,19 @@ class Job:
         return f"{d}-{h:02d}:{m:02d}:00" if d else f"{h:02d}:{m:02d}:00"
 
 
+# What a job is using, in its log once an hour and at the end: the
+# memory and CPU of its processes, and the node-local scratch in use.
+USAGE_LINES = r"""usage() {
+  local u
+  u=$(ps -u "$USER" -o rss=,pcpu= | awk '{m+=$1; c+=$2} END {printf "%.1f GB memory, %.0f%% CPU", m/1048576, c}')
+  if [ -n "${JOBFS:-}" ]; then u="$u, scratch $(du -sh "$JOBFS" 2>/dev/null | cut -f1)"; fi
+  echo "== $(date +%H:%M:%S) usage: $u"
+}
+( while sleep 3600; do usage; done ) &
+_usage=$!
+trap 'kill "$_usage" 2>/dev/null; usage' EXIT""".splitlines()
+
+
 def render(job: Job, folder: Path, chain_name: str) -> str:
     """The sbatch script for `job` (logs to folder/<name>_%j.log)."""
     head = [
@@ -68,6 +81,7 @@ def render(job: Job, folder: Path, chain_name: str) -> str:
         "export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}",
         "unset DISPLAY",
         'echo "== $(date) on $(hostname): ' + job.name + '"',
+        *USAGE_LINES,
         *job.setup,
         *job.commands,
         'echo "== $(date): done"',
