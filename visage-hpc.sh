@@ -77,8 +77,16 @@ install_env() {  # make (or reuse) the venv at $1 and install ViSAGE into it
   source "$venv/bin/activate"
   pip install --quiet --upgrade pip
   echo "Installing ViSAGE from $HERE (editable: git pull updates it) ..."
-  # astropy: photometry, the cones' FITS files and their cosmology.
-  pip install --quiet -e "$HERE" astropy
+  # [sed]: fsps + astropy, for photometry (astropy also writes the cones'
+  # FITS files and gives their cosmology).
+  pip install --quiet -e "$HERE[sed]"
+  # The stellar libraries FSPS reads: $SPS_HOME, or the copy Launch Mode's
+  # Install also puts in ~/.visage/fsps (about 1 GB).
+  if [ ! -d "${SPS_HOME:-$HOME/.visage/fsps}/SPECTRA" ]; then
+    echo "Downloading the FSPS stellar libraries to ~/.visage/fsps (~1 GB) ..."
+    mkdir -p "$HOME/.visage"
+    git clone --quiet --depth 1 https://github.com/cconroy20/fsps "$HOME/.visage/fsps"
+  fi
   # CuPy (photometry on a GPU) where the cluster has GPUs.
   if command -v sinfo >/dev/null 2>&1 && sinfo -h -o %G 2>/dev/null | grep -q gpu; then
     echo "GPUs here: installing CuPy for photometry on a GPU ..."
