@@ -24,7 +24,7 @@ class Job:
     name: str  # short, e.g. "kdtree"
     commands: list  # shell lines, run in order (set -euo pipefail)
     cpus: int = 1
-    memory_gb: int = 4
+    memory_gb: float = 4
     hours: float = 1.0
     gpus: int = 0
     tmp_gb: int = 0  # node-local disk (sbatch --tmp), e.g. $JOBFS
@@ -34,6 +34,11 @@ class Job:
     # each (mpirun counts Slurm's tasks as its slots); else one task with
     # every core.
     mpi: bool = False
+
+    def mem(self) -> str:
+        """Slurm's --mem: whole GB as G, else MB (Slurm's plain unit)."""
+        gb = self.memory_gb
+        return f"{int(gb)}G" if gb == int(gb) else f"{int(round(gb * 1024))}M"
 
     def time_limit(self) -> str:
         minutes = max(1, int(round(self.hours * 60)))
@@ -63,7 +68,7 @@ def render(job: Job, folder: Path, chain_name: str) -> str:
         "#SBATCH --nodes=1",
         f"#SBATCH --ntasks={job.cpus if job.mpi else 1}",
         f"#SBATCH --cpus-per-task={1 if job.mpi else job.cpus}",
-        f"#SBATCH --mem={job.memory_gb}G",
+        f"#SBATCH --mem={job.mem()}",
         f"#SBATCH --time={job.time_limit()}",
         f"#SBATCH --output={folder / (job.name + '_%j.log')}",
     ]

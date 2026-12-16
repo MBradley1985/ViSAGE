@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import glob
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -234,7 +235,7 @@ def review(
             gpu = f", {j.gpus} GPU" if j.gpus else ""
             gpu += f", {j.tmp_gb} GB local disk" if j.tmp_gb else ""
             ui.say(
-                f"  {i}  {j.name:<11} {j.cpus:>3} cores {j.memory_gb:>4} GB "
+                f"  {i}  {j.name:<11} {j.cpus:>3} cores {j.memory_gb:>4g} GB "
                 f"{j.time_limit():>11}{gpu}   {j.note}"
             )
         act = ui.ask(
@@ -250,7 +251,7 @@ def review(
             if 0 <= i < len(chain.jobs):
                 j = chain.jobs[i]
                 j.cpus = int(ui.number("  cores", j.cpus))
-                j.memory_gb = int(ui.number("  memory (GB)", j.memory_gb))
+                j.memory_gb = float(ui.number("  memory (GB)", j.memory_gb))
                 j.hours = ui.number("  hours", j.hours)
                 if j.tmp_gb:
                     j.tmp_gb = int(
@@ -447,8 +448,15 @@ def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     if ui.yes("Run it as a batch job (or no: an interactive session)?", True):
         chain = tk.viewer_chain(par, s, cores, mem, hours, port)
         return review(ui, chain, s, c, sbatch)
-    ui.say("Start an interactive session:")
-    ui.say(f"  salloc -c {cores} --mem={mem}G -t {int(hours)}:00:00")
+    # The site's sinteractive where it has one (OzSTAR's guide asks for it:
+    # sessions limited by core-time, more cores, shorter sessions).
+    cmd = "sinteractive" if shutil.which("sinteractive") else "salloc"
+    ui.say("Start an interactive session (if it's refused, ask for fewer")
+    ui.say("cores or hours, or run it as a batch job):")
+    ui.say(
+        f"  {cmd} --cpus-per-task={cores} --mem={mem}G"
+        f" --time={int(hours)}:00:00"
+    )
     ui.say("then, on the node it gives you:")
     for line in tk.setup_lines(s):
         ui.say(f"  {line}")

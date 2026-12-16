@@ -10,8 +10,16 @@ import os as _os
 from pathlib import Path as _Path
 
 # FSPS reads its stellar libraries from $SPS_HOME when it's imported. When
-# that isn't set, use the copy LightSAGE's Install puts in ~/.visage/fsps.
+# that isn't set: the copy in this Python environment (where visage-hpc.sh
+# puts it, in the venv on the project disk), else the one LightSAGE's
+# Install puts in ~/.visage/fsps.
 if not _os.environ.get("SPS_HOME"):
-    _fsps = _Path.home() / ".visage" / "fsps"
-    if (_fsps / "SPECTRA").is_dir():
-        _os.environ["SPS_HOME"] = str(_fsps)
+    import sys as _sys
+
+    for _fsps in (
+        _Path(_sys.prefix) / "fsps",
+        _Path.home() / ".visage" / "fsps",
+    ):
+        if (_fsps / "SPECTRA").is_dir():
+            _os.environ["SPS_HOME"] = str(_fsps)
+            break

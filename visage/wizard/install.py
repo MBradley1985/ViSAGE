@@ -40,9 +40,14 @@ _LC_BREW = ("cmake", "boost", "hdf5")
 
 
 def fsps_data_dir() -> Path | None:
-    """Where the FSPS stellar libraries are: $SPS_HOME, or the copy
-    LightSAGE's Install puts in ~/.visage/fsps."""
-    for cand in (os.environ.get("SPS_HOME"), Path.home() / ".visage" / "fsps"):
+    """Where the FSPS stellar libraries are: $SPS_HOME, a copy in this
+    Python environment (visage-hpc.sh's), or the copy LightSAGE's Install
+    puts in ~/.visage/fsps."""
+    for cand in (
+        os.environ.get("SPS_HOME"),
+        Path(sys.prefix) / "fsps",
+        Path.home() / ".visage" / "fsps",
+    ):
         if cand and (Path(cand) / "SPECTRA").is_dir():
             if (Path(cand) / "ISOCHRONES").is_dir():
                 return Path(cand)

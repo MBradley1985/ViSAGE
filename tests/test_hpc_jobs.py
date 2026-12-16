@@ -169,14 +169,16 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # No SSP tables yet: the first photometry job makes them over 23
     # workers; once they're there, the 16 asked.
     assert phot.cpus == 23 and split.cpus == 1 and rep.cpus == 1
-    assert cone.memory_gb == 1 and phot.memory_gb == 71  # 1 GB a rank
+    # The cone: 125% of its measured 0.6 GB, written in MB.
+    assert cone.memory_gb == 0.75 and phot.memory_gb == 70.5
+    assert cone.mem() == "768M" and phot.mem() == "72192M"
     tables = tmp_path / "env" / "photometry_tables" / "ssp"
     s = _settings(tmp_path)
     tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
     tables.mkdir(parents=True)
     (tables / "made.npz").write_bytes(b"x")
     again = lightcone_chain(plan, s).jobs[4]
-    assert again.cpus == 16 and again.memory_gb == 50
+    assert again.cpus == 16 and again.memory_gb == 49.5
     assert all(j.hours < 24 for j in chain.jobs)
     ctext = "\n".join(cone.commands)
     assert "LIGHTCONE_MPIRUN" in ctext and "--ramax 12" in ctext
@@ -815,7 +817,7 @@ def test_photometry_on_a_gpu(tmp_path, monkeypatch):
         for j in tasks.lightcone_chain(plan, s).jobs
         if j.name == "photometry"
     )
-    assert phot.gpus == 1 and phot.cpus == 4
+    assert phot.gpus == 1 and phot.cpus == 2  # OzSTAR: at most 2 cores a GPU
     text = render(phot, tmp_path, "c")
     assert "#SBATCH --gres=gpu:1" in text and "--partition" not in text
     assert "cuda/12.6.0" in text and "export VISAGE_GPU=1" in text

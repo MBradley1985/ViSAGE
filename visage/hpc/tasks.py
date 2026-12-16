@@ -181,13 +181,14 @@ TIME_MARGIN = 10.0
 # on one, 4.2 on two, 4.6 on four): rank 0 then copies every rank's file
 # into one alone while the others' cores sit idle, and the ranks' files stay
 # beside it.  (OzSTAR miniUchuu G09 on four ranks, before: 37% CPU busy.)
-# Under 1 GB (0.6 GB measured, micro-Uchuu; 0.44 GB a rank on OzSTAR).
+# 0.6 GB measured (micro-Uchuu; 0.44 GB a rank on OzSTAR): asks 125% of
+# that, as OzSTAR's guide says.
 CONE_S_PER_GALAXY = 1.23e-4
 CONE_SERIAL = 0.31
 CONE_MAX_RANKS = 1
 CONE_GALAXIES_PER_RANK = 100_000
 CONE_GB_PER_RANK = 1.5
-CONE_GB_PER_RANK_COMPRESSED_KD = 1.0
+CONE_GB_PER_RANK_COMPRESSED_KD = 0.75
 # Split (one process): 16.5 s and 0.91 GB for 826,748 galaxies.
 SPLIT_S_PER_GALAXY = 2.0e-5
 SPLIT_BYTES_PER_GALAXY = 800
@@ -203,16 +204,18 @@ PHOT_TAIL_S = 10.0
 PHOT_GB_PER_WORKER = 3.0
 PHOT_MAIN_GB = 1.5  # the main process: 4.5 GB in all with one worker
 PHOT_GALAXIES_PER_WORKER = 30_000
-# On a GPU: a few CPU workers keep it busy (time limits as on the CPU until
-# a GPU job is measured).
-PHOT_GPU_WORKERS = 4
+# On a GPU: two CPU workers feed it (OzSTAR: at most 2 cores a GPU; time
+# limits as on the CPU until a GPU job is measured).
+PHOT_GPU_WORKERS = 2
 # The SSP tables, made once (kept in photometry_tables/): 23 independent
 # steps, ~25 min on one core; the first photometry job makes them with up
 # to this many workers when they aren't there yet.
 SSP_TABLE_STEPS = 23
 SSP_TABLE_S = 1500.0
-# Report (one process): 5.7 s and 0.46 GB for 826,748 galaxies.
+# Report (one process): 5.7 s and 0.46 GB for 826,748 galaxies; but 0.74 GB
+# in all (with its shell) on micro-Uchuu G09: asks 125% of that at least.
 REPORT_S_PER_GALAXY = 7.0e-6
+REPORT_LEAST_GB = 0.93
 REPORT_BYTES_PER_GALAXY = 120
 BASE_GB = 0.5  # a Python process and its libraries
 
@@ -309,8 +312,10 @@ def phot_workers(galaxies: int, cpus: int, mem_gb: float, asked: int) -> int:
     return max(1, min(work, cpus, fit, asked))
 
 
-def _gb_for(gb: float, least: int = 1) -> int:
-    return max(least, int(-(-gb // 1)))
+def _gb_for(gb: float, least: float = 0.5) -> float:
+    """Memory to ask for: `gb` up to the next quarter GB (not a whole GB:
+    a small job asking twice what it uses is flagged as underusing it)."""
+    return -(-max(gb, least) // 0.25) * 0.25
 
 
 def kdtree_node(plan) -> tuple[int, float]:
@@ -623,10 +628,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 workers = max(
                     workers, min(SSP_TABLE_STEPS, node_cpus, max(1, fit))
                 )
-            if plan.gpu:  # the GPU does the arithmetic: a few workers feed it
+            if plan.gpu:  # the GPU does the arithmetic: two workers feed it
                 workers = PHOT_GPU_WORKERS
-                if build:
-                    workers = max(workers, min(SSP_TABLE_STEPS, node_cpus))
             # Split pieces are done one after another (workers kept).
             files = 1
             if plan.split_gb > 0:
@@ -691,7 +694,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                     ],
                     cpus=1,
                     memory_gb=_gb_for(
-                        BASE_GB + n_gal * REPORT_BYTES_PER_GALAXY / 1e9
+                        BASE_GB + n_gal * REPORT_BYTES_PER_GALAXY / 1e9,
+                        REPORT_LEAST_GB,
                     ),
                     hours=_hours(n_gal * REPORT_S_PER_GALAXY + 60),
                     setup=setup_lines(s),
