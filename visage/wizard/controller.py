@@ -275,13 +275,18 @@ _SAGE26_BUILD_SCRIPT = "build_sage26.sh"
 
 _SAGE26_BUILD_SCRIPT_TEMPLATE = """\
 #!/bin/bash
-# ViSAGE-managed build for SAGE26: `make` on every core, falling back to a
-# serial (non-MPI) build when there is no MPI compiler.
+# ViSAGE-managed build for SAGE26: `make` on every core (at most 4 on a
+# cluster login node), falling back to a serial (non-MPI) build when there
+# is no MPI compiler.
 set -e
 
 cd "{sage_dir}"
 
 NJOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+# On a cluster (Slurm): a job's own cores, or at most 4 on a shared login node.
+if command -v sbatch >/dev/null 2>&1; then
+    NJOBS="${{SLURM_CPUS_PER_TASK:-$(( NJOBS < 4 ? NJOBS : 4 ))}}"
+fi
 MAKE_ARGS=""
 # SAGE26's Makefile enables MPI by default, which needs mpicc.
 if ! command -v mpicc >/dev/null 2>&1; then
@@ -444,6 +449,10 @@ else
 fi
 
 NJOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+# On a cluster (Slurm): a job's own cores, or at most 4 on a shared login node.
+if command -v sbatch >/dev/null 2>&1; then
+    NJOBS="${{SLURM_CPUS_PER_TASK:-$(( NJOBS < 4 ? NJOBS : 4 ))}}"
+fi
 # With an MPI compiler and mpirun, build with MPI: the cone is then cut by
 # several ranks (run_lightcone.sh runs it under mpirun; the output is the
 # same as one process's).  bin/visage-mpi records which.
