@@ -162,14 +162,14 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert "--zmax 0.6" in text and "--compress" in text
     assert "--compress" in "\n".join(cone.commands)
     assert "visage.io.sage_files" in text  # stale rank files checked first
-    # The cone: the four ranks it keeps busy, within the 16 asked;
+    # The cone: one rank (more only wait while rank 0 joins their files);
     # photometry: the 16 asked (each has ~300k galaxies); the split and
     # report: one core, as they use.
-    assert kd.cpus == 1 and cone.cpus == 4 and cone.mpi
+    assert kd.cpus == 1 and cone.cpus == 1 and cone.mpi
     # No SSP tables yet: the first photometry job makes them over 23
     # workers; once they're there, the 16 asked.
     assert phot.cpus == 23 and split.cpus == 1 and rep.cpus == 1
-    assert cone.memory_gb == 16 and phot.memory_gb == 71  # 4 GB a cone rank
+    assert cone.memory_gb == 2 and phot.memory_gb == 71  # 1 GB, at least 2
     tables = tmp_path / "env" / "photometry_tables" / "ssp"
     s = _settings(tmp_path)
     tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
@@ -341,7 +341,7 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
         "photometry",
         "report",
     ]
-    assert chain["jobs"][2]["cpus"] == 4
+    assert chain["jobs"][2]["cpus"] == 1  # the cone: one rank
 
 
 def test_kdtree_needs_no_node_local_scratch(tmp_path):
@@ -466,7 +466,8 @@ def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path, monkeypatch):
     )
     cone = next(j for j in lightcone_chain(plan, s).jobs if j.name == "cone")
     text = render(cone, tmp_path, "c")
-    assert "#SBATCH --ntasks=4" in text and "#SBATCH --cpus-per-task=1" in text
+    # One rank: more only wait while rank 0 joins their files.
+    assert "#SBATCH --ntasks=1" in text and "#SBATCH --cpus-per-task=1" in text
     assert 'LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"' in text
     assert "oversubscribe" not in text
 

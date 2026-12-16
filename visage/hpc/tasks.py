@@ -176,16 +176,18 @@ NODE_MEM_SHARE = 0.9  # of a node's memory a job may plan to use
 # generous margin (HPC cores and shared filesystems are slower), in quarter
 # hours.  To refine from seff once real jobs have run.
 TIME_MARGIN = 10.0
-# Cone (cli_lightcone, compressed): 826,748 galaxies in 102 s on one rank,
-# 49 s on four: ~31% doesn't spread over ranks (rank 0 joins their files),
-# so past four ranks mostly wait.  Under 1 GB a rank (uncompressed
-# KD-tree).  A rank is worth its start only with ~100k galaxies to cut.
+# Cone (cli_lightcone, compressed): one rank.  Since LightSAGE stopped
+# flushing its output every batch, more ranks are slower (micro-Uchuu: 3.6 s
+# on one, 4.2 on two, 4.6 on four): rank 0 then copies every rank's file
+# into one alone while the others' cores sit idle, and the ranks' files stay
+# beside it.  (OzSTAR miniUchuu G09 on four ranks, before: 37% CPU busy.)
+# Under 1 GB (0.6 GB measured, micro-Uchuu; 0.44 GB a rank on OzSTAR).
 CONE_S_PER_GALAXY = 1.23e-4
 CONE_SERIAL = 0.31
-CONE_MAX_RANKS = 4
+CONE_MAX_RANKS = 1
 CONE_GALAXIES_PER_RANK = 100_000
 CONE_GB_PER_RANK = 1.5
-CONE_GB_PER_RANK_COMPRESSED_KD = 4.0  # 3.4 GB measured on one rank
+CONE_GB_PER_RANK_COMPRESSED_KD = 1.0
 # Split (one process): 16.5 s and 0.91 GB for 826,748 galaxies.
 SPLIT_S_PER_GALAXY = 2.0e-5
 SPLIT_BYTES_PER_GALAXY = 800
