@@ -566,7 +566,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 cpus=ranks,
                 mpi=plan.mpi,
                 setup=module_lines(s, "lightsage"),
-                memory_gb=_gb_for(ranks * per_rank, 2),
+                memory_gb=_gb_for(ranks * per_rank),
                 hours=_hours(cone_s),
                 note=(
                     f"{fname}: ~{n_gal:,} galaxies, the cone over {ranks}"

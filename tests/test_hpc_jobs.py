@@ -169,7 +169,7 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # No SSP tables yet: the first photometry job makes them over 23
     # workers; once they're there, the 16 asked.
     assert phot.cpus == 23 and split.cpus == 1 and rep.cpus == 1
-    assert cone.memory_gb == 2 and phot.memory_gb == 71  # 1 GB, at least 2
+    assert cone.memory_gb == 1 and phot.memory_gb == 71  # 1 GB a rank
     tables = tmp_path / "env" / "photometry_tables" / "ssp"
     s = _settings(tmp_path)
     tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
