@@ -52,12 +52,18 @@ class Scene:
         self._plotter.set_background("#080b14", top="#000000")
         # FXAA: a post-process pass, so it smooths the splat edges and the
         # box labels without the 4x cost of supersampling — and without
-        # touching the render resolution the remote view ships.
-        try:
-            self._plotter.enable_anti_aliasing("fxaa")
-        except Exception:
-            # Some VTK builds / headless GL stacks have no FXAA pass.
-            pass
+        # touching the render resolution the remote view ships.  Not when
+        # drawing on the CPU (an HPC CPU node's OSMesa): VTK has no FXAA
+        # there and supersamples instead, several times the cost of a frame
+        # that is already the slow part (OzSTAR, miniUchuu: ~1 s a frame).
+        from visage import system
+
+        if not system.software_rendering_likely():
+            try:
+                self._plotter.enable_anti_aliasing("fxaa")
+            except Exception:
+                # Some VTK builds / headless GL stacks have no FXAA pass.
+                pass
         self._plotter.renderer.SetNearClippingPlaneTolerance(0.00001)
 
         # Loader kwargs reused when adding additional models later
