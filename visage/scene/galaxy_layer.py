@@ -122,8 +122,18 @@ ColorMode = Literal[
     "sedstack",
 ]
 
+# Rest-frame colours (SAGE26's magnitudes): (blue band, red band).
+COLOUR_INDICES = {
+    "colour_gr": ("sdss_g", "sdss_r"),
+    "colour_ur": ("sdss_u", "sdss_r"),
+}
+
 _RANGES = {
     "stellar_mass": (8.0, 12.5),  # log10(Msun)
+    # Rest-frame colours, mag: the blue cloud to the red sequence
+    # (Strateva et al. 2001; Baldry et al. 2004).
+    "colour_gr": (0.0, 0.9),
+    "colour_ur": (0.8, 2.8),
     "bulge_mass": (7.0, 12.0),  # log10(Msun)
     "cold_gas": (7.0, 11.5),  # log10(Msun)
     "sfr": (-3.0, 2.0),  # log10(Msun/yr)
@@ -1317,6 +1327,17 @@ class GalaxyLayer:
             return np.clip((ages - vmin) / (vmax - vmin + 1e-10), 0.0, 1.0)
         if m.startswith("extra:"):
             return self._extra_colors(snap, m[len("extra:") :])
+        if m in COLOUR_INDICES:
+            blue, red = (
+                (snap.sed_mags or {}).get(f"mag_rest_{b}")
+                for b in COLOUR_INDICES[m]
+            )
+            if blue is None or red is None or len(red) != snap.count:
+                return np.zeros(snap.count, dtype=np.float32)
+            c = np.asarray(blue, np.float64) - np.asarray(red, np.float64)
+            lo, hi = _RANGES[m]
+            v = np.clip((c - lo) / (hi - lo), 0.0, 1.0)
+            return np.where(np.isfinite(c), v, 0.0).astype(np.float32)
         if m in ("cooling", "heating"):
             # Already log10 erg/s (0: none, drawn at the bottom).
             v = getattr(snap, m).astype(np.float32)

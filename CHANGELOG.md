@@ -16,10 +16,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Viewing a SAGE26 run (a box) shows SAGE26's own magnitudes (`Mag_*` from `model_sed_N.hdf5`) where the run has them.
 - Intracluster stars' light uses Bruzual & Charlot (2003) populations, as Mentari does (BC03's 1 Å optical sampling kept as 5 Å bins, flux conserved: within 0.003 mag).
 - Filter curves are Mentari's (as SAGE26 packs them) wherever Mentari has the band, FSPS's for the rest, and SAGE26's spectra are read in Mentari's L☉, so ViSAGE's rest-frame magnitudes are SAGE26's own `Mag_*`.
+- Galaxy colours (g − r, u − r, ...) are SAGE26's own, from its `Mag_*`: in boxes too, the colour-magnitude and colour-colour plots, the galaxy card's M_r, rest-frame g − r and A_V, and two new Colour-by options, g − r and u − r (rest frame).
 - Rest-frame magnitudes are SAGE26's own `Mag_*` alone: the photometry stage makes observed-frame magnitudes only (`--frame` and the wizard's `SED_FRAME` are gone), and removes the `mag_rest_*` copies older cones had. A lightcone shows SAGE26's `Mag_*` (and colours) without ViSAGE's photometry. Without SAGE26's spectra ViSAGE makes no observed magnitudes, spectra, mock images or spectroscopy, and says why; nothing falls back.
 - Resolved discs place SAGE26's `SpectrumYoung` and `SpectrumOld` (no dust) through Mentari's dust; together they are the dust-free spectrum in the spectrum view.
 - Mock images' colour balance uses a Bruzual & Charlot (2003) old population.
-- HD takes its colours and dust from SAGE26 alone: the galaxy's colour is matched to SAGE26's g, r, i (observed on a lightcone, `Mag_*` in a box), its young and older stars' colours are SAGE26's `SpectrumYoung` and `SpectrumOld`, its dust is SAGE26's `TauV_ISM` and `EtaISM`. Without SAGE26's SED, HD draws the galaxy grey and without dust.
+- HD takes its colours and dust from SAGE26 alone: the galaxy's colour is matched to SAGE26's g, r, i (observed on a lightcone, `Mag_*` in a box), its young and older stars' colours are SAGE26's `SpectrumYoung` and `SpectrumOld`, its dust is SAGE26's `TauV_ISM` and `EtaISM` (none when SAGE26 ran without dust). Without SAGE26's SED, HD keeps its own look: its own colours and its own dust estimate.
 - A box galaxy's spectrum, as SAGE26 wrote it (rest frame, at 10 pc, its `Mag_*` on it), from the Photometry tab of a run with SAGE26's SED files.
 - Released cones keep SAGE26's SED columns with SAGE26's types and units; the spectra go into each piece's `_histories.h5`, and `MentariHeader` holds the spectral grid.
 - The wizard's lightcone script and the HPC photometry job drop the synthesis options (metallicity, dust model, dust emission, disk/bulge) and pass SAGE26's output folder; the wizard's SAGE26 parameters gain `MentariSEDOn` and `MentariOutput`.
@@ -27,7 +28,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
-- ViSAGE's own dust estimates for HD (from `ColdDust`, gas and metallicity, or by annulus).
 - ViSAGE's own SED synthesis (FSPS stellar populations, its dust and infrared re-emission, the disk and bulge magnitudes) and the GPU photometry option.
 - ViSAGE's own AGN light: the quasar continuum (`agn_mag_obs_*`, `AGNObscured`), the AGN narrow-line emission (`LineLumAGN_*`, and its share of `LineLum_*`), and `LAGN`, `EddingtonRatio` and `LogU_AGN`. AGN emission is left to SAGE26 and the tools built on it; anything AGN in ViSAGE now uses what SAGE26 outputs. Making a cone's photometry again removes these columns, and the older synthesis' own (`DustUmin`, `DustMassCold`, `DustToGas`, `LDust`, `disk_mag_*`, `bulge_mag_*`).
 - AGN points in mock images, survey catalogues and fibre spectra, and the AGN rows of a cone galaxy's card.

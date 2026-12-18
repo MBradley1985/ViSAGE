@@ -11,9 +11,10 @@ magnitude) is read when it is first asked for as an array, and kept.
 from __future__ import annotations
 
 import numpy as np
+from numpy.lib.mixins import NDArrayOperatorsMixin
 
 
-class SedColumn:
+class SedColumn(NDArrayOperatorsMixin):
     """Column `name` of snapshot `snap` of the run whose first model file
     is `path`, at the snapshot's rows `rows` (as the box keeps them)."""
 
@@ -44,6 +45,14 @@ class SedColumn:
     def __array__(self, dtype=None, copy=None):
         a = self._full()
         return a if dtype is None else a.astype(dtype)
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        """Arithmetic and comparisons on the column read whole (g - r,
+        tau > 0.5, np.isfinite(...)), as on an array."""
+        args = [
+            np.asarray(x) if isinstance(x, SedColumn) else x for x in inputs
+        ]
+        return getattr(ufunc, method)(*args, **kwargs)
 
     def __getitem__(self, idx):
         if self._data is None and isinstance(idx, (int, np.integer)):

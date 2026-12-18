@@ -140,11 +140,13 @@ def test_hd_and_card_any_photometry(tmp_path, case):
         # SAGE26's dust, whatever the header says.
         assert gal.tau_v_ism == pytest.approx(0.8)
         assert rc.dust_k == pytest.approx(tuple(SED_DUST_K))
-    else:
-        # No dust from SAGE26: HD draws none.
+    elif mags:
+        # SAGE26's light without dust: HD draws none.
         assert gal.tau_v_ism == -1.0 and rc.tau0 == 0
+    else:
+        # No SAGE26 SED: HD's own dust, its usual look.
+        assert rc.tau0 > 0
     assert bool(gal.sed_ratio) == has_gri
-    assert rc.grey == (not mags)  # no light from SAGE26: no colours
 
     prep = HDGalaxyLayer.prepare(gal, "lite", {"spin": None})
     gain = np.asarray(prep["rc"].col_gain)

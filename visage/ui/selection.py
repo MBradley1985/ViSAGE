@@ -756,6 +756,10 @@ def build_selection(server, scene) -> None:
             props.append(("From central", f"{d_kpc:.0f} kpc"))
         if cone:
             props = _cone_props(galaxies, i, props)
+        else:
+            from visage.utils.galaxy_info import box_light_summary
+
+            props = props + box_light_summary(galaxies, i)
         state.sel_props = [{"label": a, "value": b} for a, b in props]
         state.sel_group_props = [
             {"label": a, "value": b}

@@ -1,6 +1,6 @@
 """HD's dust is SAGE26's (its Mentari SED's TauV_ISM), box and lightcone:
-a disc in annuli has its dust map scaled to it; without SAGE26's dust, HD
-draws none."""
+a disc in annuli has its dust map scaled to it; SAGE26's SED without dust
+means none; without SAGE26's SED, HD's own estimate (visage.hd.own_dust)."""
 
 from __future__ import annotations
 
@@ -112,10 +112,11 @@ def test_dust_is_sage26s_or_none():
         extra = {"TauV_ISM": np.array([0.42]), "ColdDust": np.array([1e-3])}
 
     assert _sed_tau(Cone(), 0, 0.7) == np.float32(0.42)
-    # No SAGE26 SED: no dust, whatever DustySAGE's mass.
+    # No SAGE26 SED: HD's own, from DustySAGE's mass.
     cone = Cone()
     cone.extra = {"ColdDust": np.array([1e-3])}
-    assert _sed_tau(cone, 0, 0.7) == -1.0
+    cone.disk_radius = np.array([0.004])
+    assert _sed_tau(cone, 0, 0.7) > 0
 
     class Box:
         extra = {"ColdDust": np.array([1e-3, 1e-3])}
@@ -124,17 +125,29 @@ def test_dust_is_sage26s_or_none():
     assert _sed_tau(Box(), 1, 0.7) == np.float32(0.3)
 
 
-def test_without_sage26s_dust_or_light_hd_draws_neither():
+def test_sage26s_light_without_dust_draws_none_else_hds_own():
     import dataclasses
 
     from visage.hd.model import build_disk_maps, recipe_from_sage
 
     g = dataclasses.replace(_disc_galaxy(0.4), tau_v_ism=-1.0, tau_disc=-1.0)
-    rc = recipe_from_sage(g)
-    assert rc.tau0 == 0 and rc.lane == 0 and rc.grey
-    assert build_disk_maps(rc, n=128).dust.max() == 0.0
+    # SAGE26's SED, run without dust: none drawn.
     lit = recipe_from_sage(dataclasses.replace(g, sage_light=True))
-    assert not lit.grey
+    assert lit.tau0 == 0 and lit.lane == 0
+    assert build_disk_maps(lit, n=128).dust.max() == 0.0
+    # No SAGE26 SED: HD's own dust (from its gas), its usual look.
+    own = recipe_from_sage(g)
+    assert own.tau0 > 0
+    assert build_disk_maps(own, n=128).dust.max() > 0.0
+
+
+def test_hds_own_disc_screen_without_sage26s_sed():
+    from visage.hd.adapter import disc_screen
+
+    p = _prof()
+    with_dust = disc_screen(p, 1e10, 1.0, _gal())
+    from_gas = disc_screen(_prof(dust=False), 1e10, 1.0, _gal())
+    assert with_dust > 0 and from_gas > 0 and with_dust != from_gas
 
 
 def test_young_and_old_colours_are_sage26s():

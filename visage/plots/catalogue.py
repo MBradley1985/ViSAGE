@@ -86,16 +86,33 @@ class Sample:
 
 
 def box_reader(path, snap: int):
-    """A cached reader of one snapshot's fields."""
+    """A cached reader of one snapshot's fields; ``mag_rest_<band>`` are
+    SAGE26's own Mag_<band> from its SED files (MentariSEDOn)."""
     cache: dict = {}
 
     def read(name: str) -> np.ndarray:
         if name not in cache:
-            with open_snapshot(path, snap) as group:
-                cache[name] = np.asarray(group[name])
+            if name.startswith("mag_rest_"):
+                cache[name] = _sed_column(path, snap, name[len("mag_rest_") :])
+            else:
+                with open_snapshot(path, snap) as group:
+                    cache[name] = np.asarray(group[name])
         return cache[name]
 
     return read
+
+
+def _sed_column(path, snap: int, band: str) -> np.ndarray:
+    """SAGE26's Mag_ column for ViSAGE's `band` (KeyError without it)."""
+    from visage.io.sage_files import open_sed_snapshot
+    from visage.sed.filters import mentari_band
+
+    with open_sed_snapshot(path, snap) as group:
+        if group is not None:
+            for k in group:
+                if k.startswith("Mag_") and mentari_band(k[4:]) == band:
+                    return np.asarray(group[k], dtype=np.float32)
+    raise KeyError(f"mag_rest_{band}")
 
 
 def cone_reader(path):

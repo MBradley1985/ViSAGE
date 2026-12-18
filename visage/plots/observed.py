@@ -91,7 +91,6 @@ def _density_panel(p, ax, x, y) -> None:
     "colour_magnitude",
     "Colour-magnitude diagram",
     ("mag_rest_sdss_g", "mag_rest_sdss_r"),
-    modes=("cone",),
 )
 def colour_magnitude(p):
     fig, ax = p.figure()
@@ -109,7 +108,6 @@ def colour_magnitude(p):
     "colour_colour",
     "Colour-colour diagram",
     ("mag_rest_sdss_u", "mag_rest_sdss_r", "mag_rest_2mass_j"),
-    modes=("cone",),
 )
 def colour_colour(p):
     fig, ax = p.figure()

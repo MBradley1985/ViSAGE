@@ -379,7 +379,8 @@ class SageGalaxy:
     # Mvir / d^2 relative to the strongest.
     web: tuple = ()
     # V-band optical depth of its diffuse ISM from SAGE26's SED (Mentari's
-    # TauV_ISM); <0: SAGE26 gives none, and HD draws no dust.
+    # TauV_ISM), or HD's own (adapter._sed_tau); <0: none given, HD
+    # estimates its own (none, with SAGE26's light but no dust).
     tau_v_ism: float = -1.0
     eta_ism: float = -0.7  # its slope, tau ~ lambda^eta (SAGE26's EtaISM)
     # A disc in annuli with SAGE26's dust: the same TauV_ISM, the depth the
@@ -402,7 +403,7 @@ class SageGalaxy:
     # Unit vector from the galaxy to the observer (world frame); () = none.
     los: tuple = ()
     # SAGE26 gives its light (MentariSEDOn: magnitudes in the cone or box);
-    # without it HD shows no colours.
+    # without it HD keeps its own colours and dust.
     sage_light: bool = False
     # (f_I / f_V, f_B / f_V) of its young (< 10 Myr) and older stars, no
     # dust, from SAGE26's SpectrumYoung and SpectrumOld; () = none.
@@ -543,8 +544,6 @@ class GalaxyRecipe:
     # ("ring", "lane", "twisted") and the dust sheet's tilt and its axis
     # (deg).
     subtype: str = ""
-    # No light from SAGE26: drawn without colour (the shader's uGrey).
-    grey: bool = False
     # The young stars' colour (diffuse and in clusters); SAGE26's
     # SpectrumYoung where it has it.
     young_rgb: tuple = tuple(YOUNG_RGB)
@@ -844,16 +843,15 @@ def recipe_from_sage(
     g: SageGalaxy, arm_class: str | None = None
 ) -> GalaxyRecipe:
     """`arm_class` forces a disk's arm class (default: drawn from its
-    SAGE properties). Its colours and dust are SAGE26's (its Mentari SED):
-    without SAGE26's light it is grey, without SAGE26's dust it has none."""
+    SAGE properties). With SAGE26's SED (its Mentari light) its colours and
+    dust are SAGE26's, and SAGE26 without dust means none; without SAGE26's
+    SED HD keeps its own look."""
     import dataclasses
 
     rc = _recipe(g, arm_class)
     new: dict = {}
-    if not (np.isfinite(g.tau_v_ism) and g.tau_v_ism > 0):
+    if g.sage_light and not (np.isfinite(g.tau_v_ism) and g.tau_v_ism > 0):
         new.update(tau0=0.0, tau_star=-1.0, lane=0.0, dust_lane=0.0)
-    if not g.sage_light:
-        new["grey"] = True
     # SAGE26's young and old stars' colours: the young light takes the one,
     # the old light (disc, bulge, their gradients) the other, keeping HD's
     # contrasts between its parts.

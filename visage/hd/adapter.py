@@ -537,14 +537,70 @@ def _radial(snap, i: int, hubble_h: float, redshift: float) -> tuple:
 
 
 def _disc_screen(snap, i: int, hubble_h: float) -> float:
-    """A disc in annuli: SAGE26's own dust depth (TauV_ISM), which HD
-    scales the annuli's dust map to; -1 without annuli or SAGE26's dust."""
+    """A disc in annuli: the depth HD scales the annuli's dust map to.
+    SAGE26's own (TauV_ISM) with its SED; without SAGE26's SED, HD's own
+    estimate from the annuli (disc_screen); -1 without annuli, or when
+    SAGE26's SED has no dust."""
     extra = getattr(snap, "extra", None) or {}
-    if not getattr(snap, "source_path", "") or (
-        "StellarDiscScaleRadius" not in extra
-    ):
+    path = getattr(snap, "source_path", "")
+    if not path or "StellarDiscScaleRadius" not in extra:
         return -1.0
-    return _sed_tau(snap, i, hubble_h)
+    if _has_sed(snap):
+        return _sed_tau(snap, i, hubble_h)
+    from visage.io.family_binary import radial_profiles
+
+    row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
+    p = radial_profiles(path, int(snap.snap_num), row, hubble_h)
+    gal = type("G", (), {})()
+    gal.cold_gas = _field(snap, "cold_gas", i)
+    gal.metals_cold_gas = _field(snap, "metals_cold_gas", i)
+    gal.h2_gas = _field(snap, "h2_mass", i)
+    gal.sfr_disk, gal.sfr_bulge = _sfr_parts(snap, i)
+    return disc_screen(
+        p,
+        _field(snap, "bulge_mass", i),
+        _field(snap, "bulge_radius", i) * 1e3 / hubble_h,
+        gal,
+    )
+
+
+def disc_screen(
+    prof: dict, bulge_mass: float, bulge_r_kpc: float, gal
+) -> float:
+    """HD's own face-on V-band optical depth of a disc in annuli (runs
+    without SAGE26's SED): each annulus a screen of its own dust
+    (DustySAGE's DiscDust, or else the galaxy's dust-to-gas ratio times
+    the annulus's gas; visage.hd.own_dust), weighted by its share of the
+    old stars, bulge included: -ln sum(share e^-tau).  -1 if the disc has
+    no gas or stars to weigh."""
+    from visage.hd import own_dust as od
+    from visage.sed import dust as dm
+
+    edges = np.asarray(prof["edges"][0], float)
+    area = np.pi * np.diff(edges**2) * 1e6  # pc^2
+    stars = np.asarray(prof["stars"][0], float) * area
+    if "dust" in prof:
+        dust = np.asarray(prof["dust"][0], float) * area
+    else:
+        delta = float(
+            od.cold_dust_ratio(
+                np.array([gal.cold_gas]),
+                np.array([gal.metals_cold_gas]),
+                np.array([gal.h2_gas]),
+                np.array([gal.sfr_disk + gal.sfr_bulge]),
+            )[0]
+        )
+        dust = delta * np.asarray(prof["gas"][0], float) * area
+    if stars.sum() + bulge_mass <= 0 or dust.sum() <= 0:
+        return -1.0
+    share = dm.annulus_shares(
+        stars[None],
+        np.array([bulge_mass]),
+        np.array([bulge_r_kpc]),
+        edges[None],
+    )[0]
+    tau = od.annulus_tau(dust[None], edges[None], np.ones(1))[0][0]
+    return float(-np.log(np.sum(share * np.exp(-tau))))
 
 
 def _gas_tilt(snap, i: int) -> float:
@@ -617,11 +673,41 @@ def _young_old(snap, i: int) -> dict:
     return {"sed_young": young, "sed_old": old}
 
 
+def _has_sed(snap) -> bool:
+    """Whether the run behind `snap` has SAGE26's SED (MentariSEDOn)."""
+    extra = getattr(snap, "extra", None) or {}
+    return bool(
+        getattr(snap, "sed_mags", None)
+        or getattr(snap, "sage_sed", None)
+        or "TauV_ISM" in extra
+    )
+
+
 def _sed_tau(snap, i: int, hubble_h: float) -> float:
-    """V-band optical depth of the galaxy's diffuse ISM as SAGE26 has it
-    (Mentari's TauV_ISM); -1 when SAGE26 gives none (HD draws no dust)."""
+    """V-band optical depth of the galaxy's diffuse ISM: SAGE26's own
+    (Mentari's TauV_ISM) with its SED; without SAGE26's SED, HD's own
+    estimate from a cone's ColdDust, else -1 (HD's own from its gas)."""
     tau = _sage_sed(snap, "TauV_ISM", i, -1.0)
-    return tau if tau >= 0 else -1.0
+    if tau >= 0:
+        return tau
+    on_cone = getattr(snap, "snap_nums", None) is not None
+    extra = getattr(snap, "extra", None) or {}
+    if not _has_sed(snap) and on_cone and "ColdDust" in extra:
+        return _dusty_tau(snap, i, hubble_h)
+    return -1.0
+
+
+def _dusty_tau(snap, i: int, h: float) -> float:
+    """HD's own face-on optical depth from DustySAGE's cold dust (runs
+    without SAGE26's SED; visage.hd.own_dust). Masses and radii raw."""
+    from visage.hd import own_dust as od
+
+    m_dust = _extra(snap, "ColdDust", i) * 1e10 / h
+    radius = _field(snap, "disk_radius", i) * 1e3 / h
+    if m_dust <= 0 or radius <= 0:
+        return 0.0
+    tau, _ = od.tau_eta_ism(od.sigma_dust(m_dust, radius, 1.0))
+    return float(tau)
 
 
 def _sage_light(snap, i: int) -> bool:

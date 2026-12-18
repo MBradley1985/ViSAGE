@@ -167,6 +167,37 @@ def cone_summary(galaxies: GalaxySnapshot, i: int) -> list:
     return out
 
 
+def box_light_summary(galaxies: GalaxySnapshot, i: int) -> list:
+    """(label, value) rows for a box galaxy's card from SAGE26's own light
+    (MentariSEDOn): its absolute r magnitude, rest-frame g − r and the
+    dust's A_V; [] without SAGE26's SED."""
+    from visage.sed.filters import band_label
+
+    out = []
+    mags = galaxies.sed_mags or {}
+    for blue, red in _CARD_BANDS:
+        rest, rest_b = f"mag_rest_{red}", f"mag_rest_{blue}"
+        if rest not in mags:
+            continue
+        m_red = float(mags[rest][i])
+        if not np.isfinite(m_red):
+            break
+        name = band_label(red).split()[-1]
+        out.append((f"M_{name}", f"{m_red:.2f} AB"))
+        if rest_b in mags:
+            m_blue = float(mags[rest_b][i])
+            if np.isfinite(m_blue):
+                gb = band_label(blue).split()[-1]
+                out.append((f"{gb} − {name} (rest)", f"{m_blue - m_red:.2f}"))
+        break
+    tau = (getattr(galaxies, "sage_sed", None) or {}).get("TauV_ISM")
+    if out and tau is not None:
+        t = float(tau[i])
+        if np.isfinite(t):
+            out.append(("A_V (dust)", f"{1.086 * t:.2f} mag (diffuse ISM)"))
+    return out
+
+
 def _dust_row(galaxies, i: int) -> str | None:
     """The card's dust line, as the photometry made it (None without
     photometry, or without the values it needs)."""

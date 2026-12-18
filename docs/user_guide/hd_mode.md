@@ -26,7 +26,7 @@ Each galaxy's model follows from its own catalogue row:
 
 Sizes shrink with redshift as in the size–mass relation, and disks at high redshift are thicker and clumpier.
 
-**Colours and dust come from SAGE26.** With SAGE26's SED (`MentariSEDOn`), the galaxy's overall colour is its g, r and i magnitudes (observed on a lightcone, SAGE26's rest-frame `Mag_*` in a box, seen face-on), and its dust is SAGE26's optical depth and attenuation curve. Inside the galaxy, HD shares that colour out by its stars' ages and metallicity (young clusters bluer, an old bulge redder). Without SAGE26's SED, HD draws the galaxy grey and without dust: there are no colours or dust to show.
+**Colours and dust come from SAGE26.** With SAGE26's SED (`MentariSEDOn`), the galaxy's overall colour is its g, r and i magnitudes (observed on a lightcone, SAGE26's rest-frame `Mag_*` in a box, seen face-on), and its dust is SAGE26's optical depth and attenuation curve. Inside the galaxy, HD shares that colour out by its stars' ages and metallicity (young clusters bluer, an old bulge redder). Without SAGE26's SED, HD keeps its own look: colours from its stars' ages and metallicity, and its own estimate of the dust (from DustySAGE's `ColdDust` and the annuli where the run has them, else from the gas and its metals).
 
 On a DarkSAGE run the disc follows the model's own radial profiles, and its dust map takes its shape from the annuli and its depth from SAGE26.
 

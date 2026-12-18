@@ -131,3 +131,49 @@ def test_box_sed_columns_are_read_only_when_used(tmp_path):
     assert a.rows is b.rows  # one copy of the rows for every column
     np.testing.assert_array_equal(np.asarray(a), [-19, -19])
     assert not b.loaded and len(b) == 2
+    # As an array in expressions: arithmetic, comparisons, ufuncs.
+    np.testing.assert_array_equal(col - col, [0, 0, 0])
+    np.testing.assert_array_equal(col > -19.5, [True, False, True])
+    assert np.isfinite(col).all()
+
+
+def test_a_box_galaxys_card_has_sage26s_colour(tmp_path):
+    from types import SimpleNamespace
+
+    from visage.io.galaxy_reader import box_sed
+    from visage.utils.galaxy_info import box_light_summary
+
+    first = _run(tmp_path)
+    with h5py.File(tmp_path / "model_sed_0.hdf5", "a") as f:
+        f["Snap_63/Mag_Sdss_g"] = np.array([-19.3, -19.4, -19.5], np.float32)
+        f["Snap_63/TauV_ISM"] = np.array([0.5, 0.0, 0.1], np.float32)
+    with h5py.File(tmp_path / "model_sed_1.hdf5", "a") as f:
+        f["Snap_63/Mag_Sdss_g"] = np.zeros(3, np.float32)
+        f["Snap_63/TauV_ISM"] = np.zeros(3, np.float32)
+    mags, other = box_sed(first, 63, np.arange(6))
+    rows = dict(
+        box_light_summary(SimpleNamespace(sed_mags=mags, sage_sed=other), 0)
+    )
+    assert rows["M_r"] == "-20.00 AB"
+    assert rows["g − r (rest)"] == "0.70"
+    assert rows["A_V (dust)"].startswith("0.54")
+    empty = SimpleNamespace(sed_mags={}, sage_sed={})
+    assert box_light_summary(empty, 0) == []
+
+
+def test_colour_by_g_minus_r_uses_sage26s_magnitudes():
+    from types import SimpleNamespace
+
+    from visage.scene.galaxy_layer import GalaxyLayer
+
+    g = np.array([-19.0, -20.3, -20.0, np.nan], np.float32)
+    r = np.array([-19.0, -21.0, -20.45, -20.0], np.float32)
+    snap = SimpleNamespace(
+        count=4, sed_mags={"mag_rest_sdss_g": g, "mag_rest_sdss_r": r}
+    )
+    layer = SimpleNamespace(_color_mode="colour_gr")
+    v = GalaxyLayer._compute_colors(layer, snap)
+    # g − r of 0, 0.7, 0.45 over 0-0.9; no colour drawn at the bottom.
+    np.testing.assert_allclose(v, [0.0, 0.7 / 0.9, 0.5, 0.0], atol=1e-6)
+    no_u = SimpleNamespace(_color_mode="colour_ur")
+    assert not GalaxyLayer._compute_colors(no_u, snap).any()

@@ -278,6 +278,8 @@ _GAL_CB = {
     "bh_mass": ("Mbh", "10^4", "10^10 Msun"),
     "ics_mass": ("Mics", "10^6", "10^12 Msun"),
     "age": ("Age", "0", "14 Gyr"),
+    "colour_gr": ("g − r", "0.0", "0.9 mag"),
+    "colour_ur": ("u − r", "0.8", "2.8 mag"),
     "bulge_mass": ("Mbulge", "10^7", "10^12 Msun"),
     "type": ("Type", "Central", "Satellite"),
     # Gas / outflows
@@ -328,6 +330,8 @@ _GAL_CMAP_DEFAULTS = {
     "ssfr": "RdBu",
     "bt": "YlOrRd",
     "age": "YlOrRd",
+    "colour_gr": "RdYlBu_r",
+    "colour_ur": "RdYlBu_r",
     "type": "coolwarm",  # fixed — dropdown disabled in this mode
     "bh_mass": "cividis",
     "bulge_mass": "cividis",
@@ -705,6 +709,19 @@ def build_navigation_panel(server, scene: Scene) -> None:
             out.append({"title": title, "value": f"extra:{f['key']}"})
         return out
 
+    def _colour_modes() -> list:
+        """Rest-frame colours, where SAGE26's magnitudes give them."""
+        from visage.scene.galaxy_layer import COLOUR_INDICES
+
+        layer = getattr(scene.active_model, "galaxy_layer", None)
+        snap = getattr(layer, "_snapshot", None)
+        mags = (getattr(snap, "sed_mags", None) or {}) if snap else {}
+        return [
+            {"title": labels.name(key), "value": key}
+            for key, bands in COLOUR_INDICES.items()
+            if all(f"mag_rest_{b}" in mags for b in bands)
+        ]
+
     def _sorted_modes(modes: list) -> list:
         return sorted(modes, key=lambda m: str(m["title"]).lower())
 
@@ -737,7 +754,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
         # SED bands live only in the dedicated Synthetic Photometry section
         # below, not in the general "Colour by" dropdown.
         # Structure first, ruled off: the default view, not a property.
-        modes = _filter_modes(_GALAXY_MODES, fields) + _extra_modes()
+        modes = (
+            _filter_modes(_GALAXY_MODES, fields)
+            + _extra_modes()
+            + _colour_modes()
+        )
         state.galaxy_color_modes = [
             {
                 "title": "Structure",

@@ -1063,8 +1063,6 @@ _IMPL = """//VTK::Light::Impl
     vec3 icl = clamp(uIclOpacity * 0.8 * prof * uIclRGB, 0.0, 1.0);
     outc = screenB(outc, icl);
   }
-  // No light from SAGE26 (its Mentari SED): no colours to show.
-  if (uGrey > 0.5) outc = vec3((outc.r + outc.g + outc.b) / 3.0);
   //GAS::Impl
   float a = max(max(outc.r, outc.g), outc.b);
   gl_FragData[0] = vec4(outc / max(a, 1e-6), a);
@@ -1602,7 +1600,6 @@ class GPUGalaxy:
         f("uQ", DEEP["q"])
         f("uShoulder", float(SHOULDER))
         f("uSat", 1.05)
-        f("uGrey", 1.0 if rc.grey else 0.0)
         f("uLNuc", float(rc.l_nucleus))
         f("uNucSig", float(rc.nucleus_sigma))
         f("uAgn", float(rc.agn))
@@ -1631,8 +1628,6 @@ class GPUGalaxy:
             parts.append(icl_stars(gal, rc, px_proto))
         if parts:
             colour = np.vstack([p[2] for p in parts])
-            if rc.grey:
-                colour = np.repeat(colour.mean(axis=1, keepdims=True), 3, 1)
             self.sprinkle_actor = self._add_sprinkle(
                 np.vstack([p[0] for p in parts]),
                 np.concatenate([p[1] for p in parts]),

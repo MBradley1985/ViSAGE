@@ -36,6 +36,9 @@ PROPERTIES = {
     "ssfr": ("Specific star formation rate", "sSFR", r"s{\rm SFR}", PER_YR),
     "bt": ("Bulge-to-total ratio", "B/T", r"B/T", None),
     "age": ("Stellar age", "", "", GYR),
+    # Rest-frame colours from SAGE26's own magnitudes (MentariSEDOn).
+    "colour_gr": ("Colour g − r (rest)", "g − r", r"g-r", None),
+    "colour_ur": ("Colour u − r (rest)", "u − r", r"u-r", None),
     "type": ("Galaxy type", "", "", None),
     "bh_mass": ("Black hole mass", "M_BH", r"M_{\rm BH}", MSUN),
     "bulge_mass": ("Bulge mass", "M_bulge", r"M_{\rm bulge}", MSUN),
