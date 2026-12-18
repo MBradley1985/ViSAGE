@@ -337,8 +337,9 @@ def check(
                 ".par's snapshot list"
             )
     if trees:
-        for name in trees:
-            out += _tree_checks(Path(name), sim)
+        # Every tree file of a simulation carries its parameters: the first
+        # is enough (miniUchuu's 512 took 36 s to open on Lustre).
+        out += _tree_checks(Path(list(trees)[0]), sim)
     if cone is not None and box is not None:
         out += _cone_vs_box(cone, box)
     return out

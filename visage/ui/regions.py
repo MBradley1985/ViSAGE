@@ -129,9 +129,16 @@ def setup(server, scene, push) -> None:
         vol = regions.volume(region, size)
         return text if vol is None else f"{text} · {vol:.3g} (h^-3 Mpc^3)"
 
+    def note() -> None:
+        """The note counts every galaxy and halo in the region: on a big box
+        (miniUchuu, 44 M) that takes tens of seconds, so it is made only
+        while the tab is open."""
+        if state.nav_active_tab == "coords":
+            state.region_note = count_note(current())
+
     def apply() -> None:
         region = current()
-        state.region_note = count_note(region)
+        note()
         if state.region_on and region is not None:
             scene.set_focus_region(region, bool(state.region_grey))
             state.focus_active = True
@@ -424,10 +431,15 @@ def setup(server, scene, push) -> None:
     scene.register_model_change_callback(on_model)
 
     def on_snap(_snap) -> None:
-        state.region_note = count_note(current())
+        note()
 
     scene.register_snap_change_callback(on_snap)
-    state.region_note = count_note(current())
+
+    @state.change("nav_active_tab")
+    def on_tab(nav_active_tab, **_):
+        if nav_active_tab == "coords":
+            note()
+            state.flush()
 
 
 def _field(key: str, label: str) -> None:

@@ -52,11 +52,13 @@ def test_no_cgroup_memory(tmp_path):
     assert system.cgroup_memory_in_use(dirs) is None
 
 
-def test_a_job_counts_the_larger(monkeypatch):
+def test_a_job_counts_its_cgroup(monkeypatch):
+    """In a job, the cgroup's count (what Slurm kills by), without walking
+    the node's processes; without one readable, the processes' own."""
     from visage.utils import budget
 
     monkeypatch.setattr(budget, "in_slurm_job", lambda: True)
     monkeypatch.setattr(system, "cgroup_memory_in_use", lambda: 10 * 1024**4)
     assert budget.used_bytes() == 10 * 1024**4
-    monkeypatch.setattr(system, "cgroup_memory_in_use", lambda: 1)
+    monkeypatch.setattr(system, "cgroup_memory_in_use", lambda: 0)
     assert budget.used_bytes() > 1  # its processes' own memory

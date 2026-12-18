@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import os
+import sys
 import threading
 
 import numpy as np
@@ -53,9 +54,18 @@ def readers() -> int:
     return system.workers()
 
 
+def _spawn_ok() -> bool:
+    """Whether spawned workers can load the main script: not when it has
+    no file to load (Python fed on stdin, as `python - <<EOF` in a job
+    script), where every worker would fail to start."""
+    main = sys.modules.get("__main__")
+    path = getattr(main, "__file__", None)
+    return path is None or os.path.exists(path)
+
+
 def _pool():
     n = readers()
-    if n < 2:
+    if n < 2 or not _spawn_ok():
         return None
     with _LOCK:
         if _POOL["pool"] is not None and getattr(

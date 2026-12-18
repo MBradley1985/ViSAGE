@@ -147,3 +147,18 @@ def test_which_filesystem():
     assert kind("/home/me", mounts) == "ext4"
     assert kind("/tmp/x", mounts) == "tmpfs"
     assert kind("/fredx/a", mounts) == "ext4"  # not inside /fred
+
+
+def test_no_pool_when_workers_cannot_load_the_main_script(monkeypatch):
+    """Python fed on stdin (`python - <<EOF` in a job script): spawned
+    workers can't load '<stdin>', so the files are read serially."""
+    import sys
+    import types
+
+    from visage.io import rank_reads as rr
+
+    fake = types.ModuleType("__main__")
+    fake.__file__ = "<stdin>"
+    monkeypatch.setitem(sys.modules, "__main__", fake)
+    assert not rr._spawn_ok()
+    assert rr._pool() is None

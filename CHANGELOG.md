@@ -35,6 +35,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Opening a big box no longer waits on work nothing needs yet (miniUchuu on an OzSTAR CPU node, 194 s before the first frame): the Regions tab counts its region's galaxies only while it is open; in a Slurm job memory is read from the job's cgroup instead of walking every process on the node (1.5 s a call); the trees' cosmology is checked in one tree file, not all of them (512); and the filters' ranges for extra fields come from the first rank file, not all of them.
+- No "leaked semaphore objects" warning when ViSAGE closes: its last-resort exit releases what multiprocessing holds first.
+- Reading a run's rank files from Python fed on stdin (`python - <<EOF`) reads them one by one instead of failing (worker processes can't load a script with no file).
+
 - A band's magnitude no longer depends on how finely the spectrum is sampled across it: the filter's normalisation is taken on the same samples as the flux (with SAGE26's far-infrared spectra, a few points per Herschel band, it was off by up to 0.35 mag).
 - Making a released piece's photometry again finds its histories in `_histories.h5` (the intracluster light needs them).
 - HD on a lightcone draws its own face-on dust from SAGE26's `ColdDust` (SAGE26's `TauV_ISM` is at Mentari's random inclination); the card shows SAGE26's A_V.

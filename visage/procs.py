@@ -248,6 +248,19 @@ def cleanup() -> None:
             pass
 
 
+def _hard_exit(code: int = 0) -> None:
+    """os._exit, after releasing what multiprocessing holds (its queues'
+    semaphores): os._exit skips the finalizers that do it, and Python's
+    resource tracker then warns of "leaked semaphore objects"."""
+    try:
+        from multiprocessing import util
+
+        util._run_finalizers()
+    except Exception:
+        pass
+    os._exit(code)
+
+
 def exit_after(seconds: float) -> None:
     """End the process `seconds` from now if it is still here.  Called
     once the server has stopped and `cleanup` has run: Python then waits
@@ -258,7 +271,7 @@ def exit_after(seconds: float) -> None:
     def end():
         sys.stdout.flush()
         sys.stderr.flush()
-        os._exit(0)
+        _hard_exit(0)
 
     timer = threading.Timer(seconds, end)
     timer.daemon = True
@@ -306,7 +319,7 @@ def watch_parent(parent: int | None = None) -> None:
         while True:
             time.sleep(1.0)
             if os.getppid() != parent:
-                os._exit(0)
+                _hard_exit(0)
 
     threading.Thread(target=watch, daemon=True, name="watch-parent").start()
 

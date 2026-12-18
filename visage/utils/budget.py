@@ -203,13 +203,20 @@ def hd_mb() -> int:
 
 
 def used_bytes() -> int:
-    """Memory ViSAGE and every process it started are using now: their
-    resident set sizes summed, or, in a job, what its cgroup holds that
-    can't be given back if that is more (shared memory and tmpfs files
-    count there, and the job is killed by that count); 0 if neither can be
+    """Memory ViSAGE and every process it started are using now: in a
+    Slurm job, what its cgroup holds that can't be given back (shared
+    memory and tmpfs files count there, and the job is killed by that
+    count); else their resident set sizes summed; 0 if neither can be
     read."""
     from visage import system
 
+    if in_slurm_job():
+        # The job's cgroup counts ViSAGE and all it started, as Slurm
+        # does: no walk through every process on the node (~1.5 s a call
+        # on OzSTAR, dozens of calls opening a big box).
+        held = system.cgroup_memory_in_use()
+        if held:
+            return int(held)
     total = 0
     try:
         import psutil
@@ -223,10 +230,6 @@ def used_bytes() -> int:
                 pass
     except Exception:  # psutil missing, or a process gone
         total = 0
-    if in_slurm_job():
-        held = system.cgroup_memory_in_use()
-        if held:
-            total = max(int(total), int(held))
     return int(total)
 
 

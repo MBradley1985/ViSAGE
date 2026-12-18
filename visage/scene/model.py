@@ -198,8 +198,25 @@ class Model:
             )
             if snap is None:
                 return out
-            # Every rank's rows, so value ranges cover the whole run.
-            with open_snapshot(self.cfg.hdf5_path, snap) as grp:
+            # Ranges (0.5-99.5 percentiles) from the first rank file's
+            # rows: a fair sample of the run, without reading every rank
+            # file's columns (miniUchuu's 64: 36 s on Lustre).
+            # (All of them when the first holds too few to be a sample.)
+            from contextlib import ExitStack
+
+            import h5py
+
+            from visage.io.sage_files import galaxy_files
+
+            first = galaxy_files(self.cfg.hdf5_path)[0]
+            with ExitStack() as stack:
+                f = stack.enter_context(h5py.File(first, "r"))
+                grp = f[f"Snap_{snap}"]
+                rows = grp["Mvir"].shape[0] if "Mvir" in grp else 0
+                if rows < 10_000:
+                    grp = stack.enter_context(
+                        open_snapshot(self.cfg.hdf5_path, snap)
+                    )
                 for name in discover_extra_fields(grp):
                     v = np.asarray(grp[name], dtype=np.float64)
                     v = v[np.isfinite(v)]
