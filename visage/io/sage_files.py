@@ -29,6 +29,31 @@ import numpy as np
 LIGHTCONE_UNSUPPORTED = ("DarkSAGE", "DustySAGE")
 
 
+def is_sed_file(path: str | Path) -> bool:
+    """SAGE26's SED post-processing output (MentariSEDOn):
+    <FileNameGalaxies>_sed_<task>.hdf5 beside each rank file -- the same
+    Snap_N groups and rows, the galaxies' light. Not a rank file."""
+    return re.search(r"_sed_\d+$", Path(path).stem) is not None
+
+
+def sed_file(rank_file: str | Path) -> Path | None:
+    """The SED file beside rank file ``rank_file``, if SAGE26 wrote one."""
+    p = Path(rank_file)
+    m = re.match(r"^(.*)_(\d+)$", p.stem)
+    if not m:
+        return None
+    q = p.with_name(f"{m.group(1)}_sed_{m.group(2)}{p.suffix}")
+    return q if q.is_file() else None
+
+
+def first_files(folder: str | Path) -> list[Path]:
+    """The first rank file (<name>_0.hdf5) of each run in ``folder``, not
+    SAGE26's SED files."""
+    return sorted(
+        f for f in Path(folder).glob("*_0.hdf5") if not is_sed_file(f)
+    )
+
+
 def galaxy_files(first: str | Path) -> list[Path]:
     """Every rank file of the run whose first file is ``first`` (cached per
     file: see _galaxy_files)."""
@@ -338,6 +363,27 @@ def open_snapshot(first: str | Path, snap_num: int):
             yield MergedGroup(groups)
 
 
+@contextmanager
+def open_sed_snapshot(first: str | Path, snap_num: int):
+    """Yield snapshot ``snap_num`` of the run's SED files (SAGE26's
+    MentariSEDOn, one beside each rank file; the same rows) as one group,
+    or None if the run has none or not for every rank."""
+    seds = [sed_file(p) for p in galaxy_files(first)]
+    key = f"Snap_{snap_num}"
+    if not seds or any(p is None for p in seds):
+        yield None
+        return
+    with ExitStack() as stack:
+        handles = [stack.enter_context(h5py.File(p, "r")) for p in seds]
+        groups = [h[key] for h in handles if key in h]
+        if len(groups) != len(handles):
+            yield None
+        elif len(groups) == 1:
+            yield groups[0]
+        else:
+            yield MergedGroup(groups)
+
+
 # Rank files kept open for reading columns on demand (lean snapshots read
 # many columns, one at a time; reopening the files and re-indexing the
 # snapshot's datasets for each costs ~20 ms).  Keyed by path, modification
@@ -510,10 +556,10 @@ def main(argv: list[str] | None = None) -> None:
             "before ViSAGE kept it there: run it again, or convert it with "
             "python -m visage.io.mimic_hdf5)."
         )
-    for first in folder.glob("*_0.hdf5"):
+    for first in first_files(folder):
         if model := family_model(first):
             sys.exit(f"LightSAGE doesn't work with {model}: {first}")
-    stale = [p for f in folder.glob("*_0.hdf5") for p in stale_rank_files(f)]
+    stale = [p for f in first_files(folder) for p in stale_rank_files(f)]
     if stale:
         names = ", ".join(p.name for p in stale)
         sys.exit(
@@ -521,7 +567,7 @@ def main(argv: list[str] | None = None) -> None:
             f": {names}. Delete them, and any KD-tree built with them, or "
             "the lightcone will hold duplicated galaxies."
         )
-    for first in folder.glob("*_0.hdf5"):
+    for first in first_files(folder):
         if why := no_lightcone(first):
             sys.exit(f"{why} ({first}).")
 

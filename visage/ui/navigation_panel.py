@@ -4108,8 +4108,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
             state.survey_busy = False
             state.flush()
 
-    # Fibre spectra take minutes, and FSPS holds the GIL: a process of its
-    # own (visage.sed.spectroscopy), which procs stops with ViSAGE.
+    # Fibre spectra take minutes: a process of their own
+    # (visage.sed.spectroscopy), which procs stops with ViSAGE.
     _fibre = {"proc": None, "cancelled": False}
 
     @ctrl.set("make_fibre_spectra")
@@ -4186,18 +4186,42 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # ── Spectrum of the selected galaxy (Photometry tab) ──
     # Made as the cone's photometry was (visage.sed.spectrum); the plot
     # and its table go to sage_library/spectra/.
-    state.spec_ok = "SFHMassDisk" in _lc_present
+    from visage.sed.photometry import has_spectra as _has_spectra
+
+    def _box_sed_path():
+        """A box's first model file, if its run has SAGE26's SED files."""
+        from visage.io.sage_files import sed_file
+
+        cfg = getattr(scene.active_model, "cfg", None)
+        p = getattr(cfg, "hdf5_path", None)
+        if scene.is_lightcone or not p:
+            return None
+        return p if sed_file(p) is not None else None
+
+    _lc_obj = getattr(scene.active_model, "_lc", None)
+    if scene.is_lightcone:
+        state.spec_ok = bool(
+            _lc_obj is not None
+            and getattr(_lc_obj, "source_path", None)
+            and _has_spectra(_lc_obj.source_path)
+        )
+    else:
+        from visage.sed.spectrum import has_box_spectra
+
+        _bp = _box_sed_path()
+        state.spec_ok = bool(
+            _bp and has_box_spectra(_bp, scene.active_model.current_snap)
+        )
     state.spec_busy = False
     # The build card: what is happening and how far.
     state.spec_title = ""
     state.spec_progress = ""
     state.spec_percent = 0
     # Spectra are made in their own process (visage.sed.spectrum.
-    # SpectrumWorker): FSPS holds the GIL for ~45 s per grid, which would
-    # freeze this server and drop the browser's connection.
-    # Seconds a metallicity's FSPS grid takes to build: the first in a
-    # fresh worker also loads FSPS's libraries (both measured as they go).
-    _spec_run = {"worker": None, "job": None, "first_s": 70.0, "build_s": 25.0}
+    # SpectrumWorker), so this server stays free.
+    # Seconds a step takes: the first in a fresh worker also starts Python
+    # (both measured as they go).
+    _spec_run = {"worker": None, "job": None, "first_s": 4.0, "build_s": 0.5}
 
     def _stop_spec_worker() -> None:
         if _spec_run["worker"] is not None:
@@ -4217,7 +4241,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
         import time
 
         model = scene.active_model
-        path = getattr(model, "path", None)
+        box = not scene.is_lightcone
+        path = _box_sed_path() if box else getattr(model, "path", None)
         if state.spec_busy or path is None or state.nav_gal_idx is None:
             return
         from visage.sed import spectrum as _spec
@@ -4238,9 +4263,15 @@ def build_navigation_panel(server, scene: Scene) -> None:
         if worker is None:
             worker = _spec_run["worker"] = _spec.SpectrumWorker()
         fresh = not worker.alive()
-        cold = fresh  # no FSPS grid built in this worker yet
+        cold = fresh  # a fresh worker: Python still starting
         jid = worker.submit(
-            path, row, label, png, csv, dark=bool(state.plot_dark)
+            path,
+            row,
+            label,
+            png,
+            csv,
+            dark=bool(state.plot_dark),
+            snap=int(gal.snap_num) if box else None,
         )
         _spec_run["job"] = jid
         state.spec_busy = True
@@ -4274,9 +4305,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             t_node = time.monotonic()
                     elif kind == "node":
                         nodes_done, nodes_total, took = msg[2], msg[3], msg[4]
-                        if took > 5.0:  # (a grid was built, not reused)
-                            _spec_run["first_s" if cold else "build_s"] = took
-                            cold = False
+                        _spec_run["first_s" if cold else "build_s"] = took
+                        cold = False
                         t_node = time.monotonic()
                     elif kind == "done":
                         result = msg[2]
@@ -4299,10 +4329,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     )
                     k = min(nodes_done + 1, nodes_total)
                     state.spec_progress = (
-                        "Building its stellar populations (FSPS): "
-                        f"metallicity {k} of {nodes_total}"
+                        "Reading its light (SAGE26's Mentari spectrum): "
+                        f"step {k} of {nodes_total}"
                         if nodes_done < nodes_total
-                        else "Adding its dust and emission lines…"
+                        else "Observing it…"
                     )
                 else:
                     frac = 0.92
@@ -6045,7 +6075,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
             v3.VBtn("", id="hd-escape", click=ctrl.hd_escape)
 
         # ── Icon rail: each tab, and a click on the open one closes it ──
-        _phot = [("Photometry", "photometry")] if scene.is_lightcone else []
+        _phot = (
+            [("Photometry", "photometry")]
+            if scene.is_lightcone or _box_sed_path() is not None
+            else []
+        )
         _track = (
             []
             if scene.is_lightcone
@@ -6497,24 +6531,24 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "color:#7FDBFF;padding:2px 0 8px;display:block;"
                     ),
                 )
-                # No SED data → just say so: the LightSAGE run had SED off,
-                # or the model saved no star-formation histories (MIMIC).
+                # No photometry → just say so: SAGE26's spectra are there
+                # but the cone wasn't observed, or SAGE26 made none.
                 html.Div(
-                    "This lightcone was built without synthetic photometry. "
-                    "Re-run the LightSAGE flow with SED enabled to use this.",
-                    v_show=("!has_sed_data && spec_ok",),
+                    "This lightcone has SAGE26's spectra but hasn't been "
+                    "observed: re-run the LightSAGE flow with photometry on.",
+                    v_show=("is_lightcone && !has_sed_data && spec_ok",),
                     style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
                 )
                 html.Div(
-                    "This lightcone's model saved no star-formation "
-                    "histories, so it has no photometry.",
-                    v_show=("!has_sed_data && !spec_ok",),
+                    "No photometry: its SAGE26 run made no spectra. Run "
+                    "SAGE26 with MentariSEDOn 1 or 2 and MentariOutput 2.",
+                    v_show=("is_lightcone && !has_sed_data && !spec_ok",),
                     style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
                 )
                 with v3.VBtnToggle(
                     v_model=("phot_view",),
                     mandatory=True,
-                    v_show=("has_sed_data",),
+                    v_show=("is_lightcone && has_sed_data",),
                     density="compact",
                     color="#7FDBFF",
                     style=(
@@ -6535,66 +6569,70 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             style=f"flex:1 1 {basis};height:30px;",
                         )
                 with html.Div(
-                    v_show=("has_sed_data && phot_view === 'photometry'",)
+                    v_show=(
+                        "!is_lightcone || "
+                        "(has_sed_data && phot_view === 'photometry')",
+                    )
                 ):
-                    with v3.VSheet(color="transparent", style=_FIELD):
-                        v3.VCheckbox(
-                            v_model=("photometry_visible",),
-                            label="Visible",
-                            color="#7FDBFF",
-                            hide_details=True,
-                            density="compact",
-                            classes="sage-show-hide",
-                        )
-                    with v3.VSheet(color="transparent", style=_FIELD):
-                        v3.VSlider(
-                            v_model=("photometry_opacity",),
-                            label="Opacity",
-                            min=0.0,
-                            max=1.0,
-                            step=0.01,
-                            thumb_label=True,
-                            color="#7FDBFF",
-                            hide_details=True,
-                        )
-                    with v3.VSheet(color="transparent", style=_FIELD):
-                        # Multi-select: ticking several filters stacks them
-                        # into the composite. Ticks show the current stack.
-                        v3.VSelect(
-                            v_model=("sed_galaxy_bands",),
-                            items=("sed_color_modes",),
-                            label="Bands",
-                            classes="sage-right",
-                            multiple=True,
-                            chips=True,
-                            closable_chips=True,
-                            hide_details=True,
-                            variant="outlined",
-                            color="#7FDBFF",
-                            density="compact",
-                            menu_props=("{contentClass: 'sage-menu'}",),
-                        )
-                    # Legend: one swatch per ticked filter, in its own colour.
-                    with v3.VSheet(
-                        color="transparent",
-                        style="padding:8px 0 0;display:flex;flex-wrap:wrap;gap:6px 12px;",
-                        v_show=("sed_legend.length > 0",),
-                    ):
-                        with html.Div(
-                            v_for=("s in sed_legend",),
-                            key=("s.title",),
-                            style="display:flex;align-items:center;gap:5px;",
+                    with html.Div(v_show=("is_lightcone",)):
+                        with v3.VSheet(color="transparent", style=_FIELD):
+                            v3.VCheckbox(
+                                v_model=("photometry_visible",),
+                                label="Visible",
+                                color="#7FDBFF",
+                                hide_details=True,
+                                density="compact",
+                                classes="sage-show-hide",
+                            )
+                        with v3.VSheet(color="transparent", style=_FIELD):
+                            v3.VSlider(
+                                v_model=("photometry_opacity",),
+                                label="Opacity",
+                                min=0.0,
+                                max=1.0,
+                                step=0.01,
+                                thumb_label=True,
+                                color="#7FDBFF",
+                                hide_details=True,
+                            )
+                        with v3.VSheet(color="transparent", style=_FIELD):
+                            # Multi-select: ticking several filters stacks them
+                            # into the composite. Ticks show the current stack.
+                            v3.VSelect(
+                                v_model=("sed_galaxy_bands",),
+                                items=("sed_color_modes",),
+                                label="Bands",
+                                classes="sage-right",
+                                multiple=True,
+                                chips=True,
+                                closable_chips=True,
+                                hide_details=True,
+                                variant="outlined",
+                                color="#7FDBFF",
+                                density="compact",
+                                menu_props=("{contentClass: 'sage-menu'}",),
+                            )
+                        # Legend: one swatch per ticked filter, in its own colour.
+                        with v3.VSheet(
+                            color="transparent",
+                            style="padding:8px 0 0;display:flex;flex-wrap:wrap;gap:6px 12px;",
+                            v_show=("sed_legend.length > 0",),
                         ):
-                            html.Div(
-                                style=(
-                                    "'width:11px;height:11px;border-radius:2px;"
-                                    "flex-shrink:0;background:' + s.color",
+                            with html.Div(
+                                v_for=("s in sed_legend",),
+                                key=("s.title",),
+                                style="display:flex;align-items:center;gap:5px;",
+                            ):
+                                html.Div(
+                                    style=(
+                                        "'width:11px;height:11px;border-radius:2px;"
+                                        "flex-shrink:0;background:' + s.color",
+                                    )
                                 )
-                            )
-                            html.Span(
-                                "{{ s.title }}",
-                                style="font-size:0.62rem;color:#a3adbb;white-space:nowrap;",
-                            )
+                                html.Span(
+                                    "{{ s.title }}",
+                                    style="font-size:0.62rem;color:#a3adbb;white-space:nowrap;",
+                                )
 
                     # Spectrum of the selected galaxy (visage.sed.spectrum).
                     v3.VDivider(style="margin:14px 0 8px;")
@@ -6606,8 +6644,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         ),
                     )
                     html.Div(
-                        "This cone has no star-formation histories "
-                        "(SFHMassDisk/SFHMassBulge), which a spectrum needs.",
+                        "No spectra from SAGE26 here: run it with "
+                        "MentariSEDOn 1 or 2 and MentariOutput 2.",
                         v_show=("!spec_ok",),
                         style="font-size:0.7rem;color:#9ca3af;line-height:1.4;",
                     )

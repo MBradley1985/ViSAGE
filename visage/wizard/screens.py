@@ -90,14 +90,7 @@ _LC_PRESETS = [
 
 _LC_TOGGLES = [
     ("SED_ENABLED", "Photometry", "Magnitudes in the chosen surveys"),
-    ("SED_DUST_ENABLED", "Dust", "From each galaxy's own gas and metals"),
-    (
-        "SED_DUST_EMISSION_ENABLED",
-        "Infrared glow",
-        "Absorbed light re-emitted",
-    ),
-    ("SED_LINES_ENABLED", "Emission lines", "Star formation and AGN"),
-    ("SED_DISK_BULGE_ENABLED", "Disk & bulge", "Separate magnitudes"),
+    ("SED_LINES_ENABLED", "Emission lines", "From star formation"),
     ("SED_NOISE_ENABLED", "Survey noise", "Noisy fluxes and errors"),
 ]
 
@@ -204,8 +197,8 @@ _LC_SECTIONS = [
     ("Sky & depth", lambda k: k.startswith(("RA", "DEC", "Z"))),
     ("Surveys", lambda k: k.startswith("SURVEY_")),
     (
-        "Dust & lines",
-        lambda k: k.startswith(("SED_DUST", "SED_LINES", "SED_DISK")),
+        "Lines",
+        lambda k: k.startswith("SED_LINES"),
     ),
     ("Photometry", lambda k: k.startswith(("SED_", "BAND_"))),
     ("Output", lambda k: True),

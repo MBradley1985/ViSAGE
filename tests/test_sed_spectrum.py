@@ -34,35 +34,18 @@ def _cone(tmp_path, dust: str, lines: str = "none", disk=False):
     return path
 
 
-def test_run_settings_charlot_fall(tmp_path):
-    path = _cone(
-        tmp_path,
-        "Charlot & Fall 2000 birth clouds + ISM slab; re-emitted in the IR",
-        lines="HII regions: Gutkin+16",
-        disk=True,
+def test_run_settings_follow_the_header(tmp_path):
+    kw, hdr = run_settings(
+        _cone(tmp_path, "x", lines="HII regions: Gutkin+16")
     )
-    kw, hdr = run_settings(path)
-    assert kw["dust_model"] == "charlot_fall"
-    assert kw["dust_emission"] is True
-    assert kw["lines"] is True
-    assert kw["disk_bulge"] is True
-    assert kw["use_metallicity"] is False
-    assert kw["imf_type"] == 2
-    assert kw["recycle_fraction"] == pytest.approx(0.4)
-    assert hdr["IMF"] == "Kroupa 2001"
+    assert kw == {"lines": True}
+    assert hdr["NebularEmission"].startswith("HII")
+    kw, _ = run_settings(_cone(tmp_path, "x"))
+    assert kw == {"lines": False}
     # every key is one compute_photometry takes
     import inspect
 
     assert set(kw) <= set(inspect.signature(compute_photometry).parameters)
-
-
-def test_run_settings_calzetti_and_none(tmp_path):
-    kw, _ = run_settings(_cone(tmp_path, "Calzetti 2000, tau_V=0.7"))
-    assert kw["dust_model"] == "calzetti" and kw["dust"] is True
-    assert kw["dust2"] == pytest.approx(0.7)
-    assert kw["dust_emission"] is False and kw["lines"] is False
-    kw, _ = run_settings(_cone(tmp_path, "none"))
-    assert kw["dust_model"] == "none"
 
 
 def test_find_alist_in_a_sibling_folder(tmp_path):
@@ -89,7 +72,7 @@ def test_observed_flux_scaling():
         lnu={"observed": np.array([1.0])},
         mags={},
     )
-    expect = 3.828e33 / (4 * np.pi * d**2) * 1e29
+    expect = 3.839e33 / (4 * np.pi * d**2) * 1e29  # Mentari's L_sun
     assert s.fnu_ujy()[0] == pytest.approx(expect)
     s.z_obs = 1.0
     assert s.wave_obs[0] == pytest.approx(10000.0)

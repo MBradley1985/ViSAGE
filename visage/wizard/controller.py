@@ -480,7 +480,8 @@ def _survey_blocks() -> dict:
 
     flags = [
         "# Surveys to compute magnitudes for -- each ticks its whole filter",
-        "# set; any FSPS filter can also be passed to visage.sed.photometry.",
+        "# set; any filter visage.sed.filters knows can also be passed to",
+        "# visage.sed.photometry.",
     ]
     bands = []
     for key, label, filters, on in SURVEYS:
@@ -529,31 +530,14 @@ OUTDIR="{outdir}"          # ViSAGE's standard output folder (see docs)
 OUTFILE="lightcone.h5"
 
 # -- Stage 3: synthetic photometry (what observers would measure) -----------
-# Forward-models AB magnitudes per galaxy from its star-formation history
-# using FSPS. Requires: pip install "sage-viewer[sed]"
-SED_ENABLED=1                          # 1 = compute synthetic photometry after the lightcone is built
-SED_FRAME="both"                       # rest | obs | both
-# Use each galaxy's own mass-weighted stellar metallicity
-# (MetalsStellarMass/StellarMass); uncheck to force solar for everyone.
-SED_METALLICITY_ENABLED=1
-# Dust attenuation (dims and reddens galaxies, as observed).
-SED_DUST_ENABLED=1
-# charlot_fall: each galaxy's own dust, from its cold gas, metals and H2
-#   (Dusty-SAGE physics), in birth clouds and a disk seen at its
-#   inclination (Charlot & Fall 2000).  calzetti: one fixed screen for
-#   every galaxy (Calzetti 2000), of V-band optical depth SED_DUST2.
-SED_DUST_MODEL="charlot_fall"          # charlot_fall | calzetti
-SED_DUST2=0.3                          # calzetti only: V-band optical depth
-# Re-emit the light the dust absorbs in the infrared (Draine & Li 2007,
-# energy balance) -- makes the mid/far-IR bands (WISE, Spitzer, Herschel)
-# physical. Only has an effect when dust (above) is on.
-SED_DUST_EMISSION_ENABLED=1
-# Also write the disk's and the bulge's own magnitudes (disk_mag_*,
-# bulge_mag_*); the totals are their sum.
-SED_DISK_BULGE_ENABLED=1
-# Nebular emission from star-forming regions: lines and continuum in the
-# magnitudes, and each galaxy's H-alpha, H-beta, [OII], [OIII], [NII] and
-# [SII] luminosities and fluxes, through its dust.
+# SAGE26 makes each galaxy's light itself: run it with MentariSEDOn 1 or 2 and
+# MentariOutput 2 (Mentari: Triani et al. 2020, 2023), and LightSAGE carries
+# the spectra into the cone.  This stage observes them: each galaxy's
+# magnitudes at its own redshift, through the filters and the IGM.
+# Requires: pip install "sage-viewer[sed]"
+SED_ENABLED=1                          # 1 = observe the galaxies' light after the lightcone is built
+# Emission lines from star-forming regions: each galaxy's H-alpha, H-beta,
+# [OII], [OIII], [NII] and [SII] luminosities and fluxes, through its dust.
 SED_LINES_ENABLED=1
 # Also write each band's flux with survey noise, and its error (flux_obs_*,
 # fluxerr_obs_*), for bands of surveys with a quoted depth.
@@ -615,33 +599,23 @@ fi
 echo "==> Lightcone written to $OUTDIR/$OUTFILE"
 
 if [ "$SED_ENABLED" = "1" ]; then
-  echo "==> Stage 3: synthetic photometry (SED synthesis)"
+  echo "==> Stage 3: photometry (observing SAGE26's Mentari spectra)"
   # Lowercase on purpose: internal/computed, never re-parsed as an editable
   # wizard parameter (only UPPERCASE VAR=value assignments are, so a user's
   # edit here can never desync the checkboxes above from what actually runs).
   sed_bands=""
 {survey_bands}  if [ -z "$sed_bands" ]; then
-    echo "No surveys checked — skipping SED synthesis."
+    echo "No surveys checked — skipping photometry."
   else
     bands_csv="$(echo "$sed_bands" | tr -s ' ' ',' | sed 's/^,//')"
     sed_extra=""
-    [ "$SED_METALLICITY_ENABLED" != "1" ] && sed_extra="$sed_extra --no-metallicity"
-    if [ "$SED_DUST_ENABLED" = "1" ]; then
-      if [ "$SED_DUST_MODEL" = "calzetti" ]; then
-        sed_extra="$sed_extra --dust --dust2 $SED_DUST2"
-      else
-        sed_extra="$sed_extra --dust-model charlot_fall"
-      fi
-    fi
-    [ "$SED_DUST_ENABLED" = "1" ] && [ "$SED_DUST_EMISSION_ENABLED" = "1" ] && sed_extra="$sed_extra --dust-emission"
-    [ "$SED_DISK_BULGE_ENABLED" = "1" ] && sed_extra="$sed_extra --disk-bulge"
     [ "$SED_LINES_ENABLED" = "1" ] && sed_extra="$sed_extra --lines"
     [ "$SED_NOISE_ENABLED" = "1" ] && sed_extra="$sed_extra --noise"
     "{python_exe}" -m visage.sed.photometry \\
       --input "$OUTDIR/$OUTFILE" \\
       --bands "$bands_csv" \\
-      --frame "$SED_FRAME" \\
-      --alist "$ALIST_FILE" $sed_extra
+      --alist "$ALIST_FILE" --sage-dir "$SAGE_OUTPUT_DIR" $sed_extra \\
+      || echo "Photometry not made (see the message above)."
   fi
 fi
 """
@@ -718,6 +692,8 @@ DustSNIIYields              0   %DustySAGEMode SNII yields: 0: Woosley & Weaver 
 DustSNIaYields              0   %DustySAGEMode SNIa yields: 0: Iwamoto et al. 1999; 1: Seitenzahl et al. 2013
 DustBinaryFraction          0.1 %DustySAGEMode: fraction of 3-16 Msun stars in SNIa binaries
 DustGrowthMaxDtoZ           0.5 %DustySAGEMode: grain growth stops at this dust-to-metal ratio
+MentariSEDOn                0   %0: switch off; 1: after the run, each galaxy's light (Mentari: Triani+20,23) to <FileNameGalaxies>_sed_<task>.hdf5 (HDF5 output; writes the SFH/MH bins itself); 2: the same, the ISM's dust as Trayford+20 and Dale+14 dust emission
+MentariOutput               2   %0: absolute AB mags with/without dust, L_IR, dust depths; 1: also apparent mags at each snapshot's redshift; 2: also rest-frame spectra (what a lightcone's photometry observes)
 
 %------------------------------------------
 %----- SAGE model parameters --------------
@@ -3559,7 +3535,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         if (
             "SURVEY_SDSS_ENABLED" in text
             and "--alist" in text
-            and "SED_DUST_MODEL" in text
+            and "MentariSEDOn" in text
             and "visage.io.sage_files" in text
             and "kdtree_out=" in text
         ):
@@ -3582,14 +3558,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
                 "ZMAX",
                 "OUTFILE",
                 "SED_ENABLED",
-                "SED_FRAME",
                 # SED physics switches (may be absent in older scripts).
-                "SED_METALLICITY_ENABLED",
-                "SED_DUST_ENABLED",
-                "SED_DUST_MODEL",
-                "SED_DUST2",
-                "SED_DUST_EMISSION_ENABLED",
-                "SED_DISK_BULGE_ENABLED",
                 "SED_LINES_ENABLED",
                 "SED_NOISE_ENABLED",
             )

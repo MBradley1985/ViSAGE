@@ -59,12 +59,14 @@ def _elliptical() -> SageGalaxy:
 
 
 def test_disk_recipe_has_every_starlight_component():
-    rc = recipe_from_sage(_disk())
+    import dataclasses
+
+    rc = recipe_from_sage(dataclasses.replace(_disk(), tau_v_ism=0.5))
     maps = build_disk_maps(rc, n=256)
     names = {p.name for p in build_points(rc, maps)}
     assert rc.kind == "disk"
     assert {"clusters", "hii", "field"} <= names
-    assert maps.dust.max() > 0
+    assert maps.dust.max() > 0  # SAGE26's dust
 
 
 def test_bars_where_the_stellar_disk_is_unstable():

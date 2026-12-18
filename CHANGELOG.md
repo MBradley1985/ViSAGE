@@ -8,6 +8,36 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The galaxies' light now comes from SAGE26.** Run SAGE26 with `MentariSEDOn 1` and `MentariOutput 2` (its Mentari post-processing: Triani et al. 2020, 2023) and LightSAGE carries its magnitudes, dust and rest-frame spectra into the cone. ViSAGE's photometry observes those spectra: magnitudes at each galaxy's own redshift through the filters and the intergalactic medium, survey noise, catalogues, mock images, the spectrum view and fibre spectra, as before. FSPS is no longer used or installed, and the `[sed]` extra is astropy alone.
+- Viewing a SAGE26 run (a box) shows SAGE26's own magnitudes (`Mag_*` from `model_sed_N.hdf5`) where the run has them.
+- Intracluster stars' light uses Bruzual & Charlot (2003) populations, as Mentari does (BC03's 1 Å optical sampling kept as 5 Å bins, flux conserved: within 0.003 mag).
+- Filter curves are Mentari's (as SAGE26 packs them) wherever Mentari has the band, FSPS's for the rest, and SAGE26's spectra are read in Mentari's L☉, so ViSAGE's rest-frame magnitudes are SAGE26's own `Mag_*`.
+- Rest-frame magnitudes are SAGE26's own `Mag_*` alone: the photometry stage makes observed-frame magnitudes only (`--frame` and the wizard's `SED_FRAME` are gone), and removes the `mag_rest_*` copies older cones had. A lightcone shows SAGE26's `Mag_*` (and colours) without ViSAGE's photometry. Without SAGE26's spectra ViSAGE makes no observed magnitudes, spectra, mock images or spectroscopy, and says why; nothing falls back.
+- Resolved discs place SAGE26's `SpectrumYoung` and `SpectrumOld` (no dust) through Mentari's dust; together they are the dust-free spectrum in the spectrum view.
+- Mock images' colour balance uses a Bruzual & Charlot (2003) old population.
+- HD takes its colours and dust from SAGE26 alone: the galaxy's colour is matched to SAGE26's g, r, i (observed on a lightcone, `Mag_*` in a box), its young and older stars' colours are SAGE26's `SpectrumYoung` and `SpectrumOld`, its dust is SAGE26's `TauV_ISM` and `EtaISM`. Without SAGE26's SED, HD draws the galaxy grey and without dust.
+- A box galaxy's spectrum, as SAGE26 wrote it (rest frame, at 10 pc, its `Mag_*` on it), from the Photometry tab of a run with SAGE26's SED files.
+- Released cones keep SAGE26's SED columns with SAGE26's types and units; the spectra go into each piece's `_histories.h5`, and `MentariHeader` holds the spectral grid.
+- The wizard's lightcone script and the HPC photometry job drop the synthesis options (metallicity, dust model, dust emission, disk/bulge) and pass SAGE26's output folder; the wizard's SAGE26 parameters gain `MentariSEDOn` and `MentariOutput`.
+- ViSAGE tells SAGE26's SED files (`model_sed_N.hdf5`) from its rank files everywhere it looks for them.
+
+### Removed
+
+- ViSAGE's own dust estimates for HD (from `ColdDust`, gas and metallicity, or by annulus).
+- ViSAGE's own SED synthesis (FSPS stellar populations, its dust and infrared re-emission, the disk and bulge magnitudes) and the GPU photometry option.
+- ViSAGE's own AGN light: the quasar continuum (`agn_mag_obs_*`, `AGNObscured`), the AGN narrow-line emission (`LineLumAGN_*`, and its share of `LineLum_*`), and `LAGN`, `EddingtonRatio` and `LogU_AGN`. AGN emission is left to SAGE26 and the tools built on it; anything AGN in ViSAGE now uses what SAGE26 outputs. Making a cone's photometry again removes these columns, and the older synthesis' own (`DustUmin`, `DustMassCold`, `DustToGas`, `LDust`, `disk_mag_*`, `bulge_mag_*`).
+- AGN points in mock images, survey catalogues and fibre spectra, and the AGN rows of a cone galaxy's card.
+
+### Fixed
+
+- A band's magnitude no longer depends on how finely the spectrum is sampled across it: the filter's normalisation is taken on the same samples as the flux (with SAGE26's far-infrared spectra, a few points per Herschel band, it was off by up to 0.35 mag).
+- Making a released piece's photometry again finds its histories in `_histories.h5` (the intracluster light needs them).
+- HD on a lightcone draws its own face-on dust from SAGE26's `ColdDust` (SAGE26's `TauV_ISM` is at Mentari's random inclination); the card shows SAGE26's A_V.
+- HD on a lightcone draws a galaxy's nucleus from SAGE26's quasar-mode accretion, as it does in a box.
+- Mock images draw intracluster stars whenever the cone has their magnitudes (they were only drawn on cones that also had AGN magnitudes).
+
 ---
 
 ## [2.25.1] — 2026-12-12

@@ -78,28 +78,12 @@ install_env() {  # make (or reuse) the venv at $1 and install ViSAGE into it
   # No pip cache: it would fill the small home quota (~/.cache/pip).
   pip install --quiet --no-cache-dir --upgrade pip
   echo "Installing ViSAGE from $HERE (editable: git pull updates it) ..."
-  # [sed]: fsps + astropy, for photometry (astropy also writes the cones'
-  # FITS files and gives their cosmology).
+  # [sed]: astropy, for photometry (it also writes the cones' FITS files
+  # and gives their cosmology).  SAGE26 makes the galaxies' light itself
+  # (MentariSEDOn), so nothing else is needed.
   pip install --quiet --no-cache-dir -e "$HERE[sed]"
-  # The stellar libraries FSPS reads (about 1 GB): $SPS_HOME, or a copy in
-  # the venv (on the project disk, not the small home quota), which ViSAGE
-  # finds by itself.  Not downloaded from here: a login node isn't for big
-  # transfers, the cluster's data-mover nodes are.
-  if [ ! -d "${SPS_HOME:-$venv/fsps}/SPECTRA" ]; then
-    echo ""
-    echo "Photometry needs the FSPS stellar libraries (~1 GB), once.  On a"
-    echo "data-mover node (OzSTAR: ssh data-mover01.hpc.swin.edu.au), run:"
-    if [ -d "$HOME/.visage/fsps/SPECTRA" ]; then
-      echo "  mv $HOME/.visage/fsps $venv/fsps"
-    else
-      echo "  git clone --depth 1 https://github.com/cconroy20/fsps $venv/fsps"
-    fi
-    echo ""
-  fi
-  # CuPy (photometry on a GPU) where the cluster has GPUs.
-  if command -v sinfo >/dev/null 2>&1 && sinfo -h -o %G 2>/dev/null | grep -q gpu; then
-    echo "GPUs here: installing CuPy for photometry on a GPU ..."
-    pip install --quiet --no-cache-dir cupy-cuda12x
+  if [ -d "$venv/fsps" ]; then
+    echo "(FSPS's libraries in $venv/fsps are no longer used: rm -rf $venv/fsps)"
   fi
   if ! command -v ffmpeg >/dev/null 2>&1; then
     echo "(ffmpeg not found: recordings as MOV need it; e.g. module load ffmpeg)"

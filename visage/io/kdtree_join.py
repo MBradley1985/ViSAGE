@@ -29,7 +29,8 @@ import numpy as np
 def snapshot_bytes(
     output_dir, keep=None, exclude=(), raw=False
 ) -> dict[int, int]:
-    """Stored bytes of each snapshot over the run's rank files (`raw`: as
+    """Stored bytes of each snapshot over the run's rank files and SAGE26's
+    SED files beside them (their columns go into the KD-tree too; `raw`: as
     numbers, uncompressed), without the columns left out (fnmatch
     patterns); only `keep` if given.  Sizes only, nothing read."""
     import fnmatch

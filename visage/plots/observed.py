@@ -263,6 +263,6 @@ def attenuation(p):
     a_v = 1.086 * s("TauV_ISM")
     p.relation(ax, s("StellarMass"), a_v, log_edges(8.0, 12.2, 0.2))
     ax.set(xscale="log", yscale="log", xlabel=M_STAR)
-    ax.set_ylabel(r"Attenuation $A_V$ (face-on, mag)")
+    ax.set_ylabel(r"Attenuation $A_V$ (diffuse ISM, mag)")
     p.finish("upper left")
     return fig

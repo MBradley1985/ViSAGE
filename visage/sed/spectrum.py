@@ -1,17 +1,15 @@
-"""One galaxy's spectrum from a LightSAGE lightcone.
+"""One galaxy's spectrum: SAGE26's own (its Mentari post-processing,
+MentariOutput 2), through its dust, and its stars alone (SpectrumYoung +
+SpectrumOld).
 
-The spectrum is made exactly as the cone's synthetic photometry was: the
-same SED synthesis (visage/sed/photometry.py) with the settings recorded
-in the file's ``PhotometryHeader`` -- IMF, recycling, metallicity, dust
-model and its infrared re-emission, nebular emission -- for this one
-galaxy. So the magnitudes stored in the file are this spectrum seen
-through each filter, and the plot marks them on it as a check.
-
-Shown in the observed frame, as a telescope would see it:
+In a lightcone it is shown as the cone's photometry observed it, so the
+magnitudes stored in the file are this spectrum seen through each filter
+(marked on it as a check): in the observed frame,
 f_nu(lambda_obs) = (1 + z_obs) L_nu(lambda_obs / (1 + z_obs)) / (4 pi D_L^2),
-D_L = (1 + z_obs) D_C(z_cos) (as the photometry; Davis et al. 2011, ApJ
-741, 67), and through the IGM (visage/sed/igm.py) when the cone's
-photometry was. It starts at the rest-frame Lyman limit (912 A).
+D_L = (1 + z_obs) D_C(z_cos) (Davis et al. 2011, ApJ 741, 67), through the
+IGM (visage/sed/igm.py) when the cone's photometry was. In a box, which has
+no observer, it is SAGE26's rest-frame spectrum at 10 pc, with SAGE26's
+absolute magnitudes (Mag_*) on it. It starts at the Lyman limit (912 A).
 """
 
 from __future__ import annotations
@@ -41,10 +39,11 @@ class GalaxySpectrum:
     z_obs: float
     d_l_cm: float
     wave: np.ndarray  # rest-frame Angstrom
-    lnu: dict[str, np.ndarray]  # observed/intrinsic/disk/bulge, L_sun/Hz
-    mags: dict[str, float]  # stored observed-frame AB mags, by band
+    lnu: dict[str, np.ndarray]  # observed (with dust), intrinsic; L_sun/Hz
+    mags: dict[str, float]  # the file's AB mags, by band
     info: dict[str, float] = field(default_factory=dict)
     settings: dict[str, str] = field(default_factory=dict)
+    rest: bool = False  # a box's: rest frame, at 10 pc
 
     def fnu_ujy(self, key: str = "observed") -> np.ndarray:
         """Observed-frame flux density (µJy) at wave * (1 + z_obs)."""
@@ -73,32 +72,9 @@ def run_settings(path: str | Path) -> tuple[dict, dict]:
             k: (v.decode() if isinstance(v, bytes) else v)
             for k, v in f["PhotometryHeader"].attrs.items()
         }
-        disk_bulge = any(k.startswith("disk_mag_") for k in f)
-    dust = str(hdr.get("Dust", "none"))
     kw: dict = {
-        "use_metallicity": str(hdr.get("Metallicity", "")) != "solar",
         "lines": str(hdr.get("NebularEmission", "none")) != "none",
-        "disk_bulge": disk_bulge,
-        "metal_history": "per SFH bin" in str(hdr.get("Metallicity", "")),
-        "imf_type": {"Salpeter": 0, "Chabrier": 1, "Kroupa": 2}.get(
-            str(hdr.get("IMF", "Chabrier")).split()[0], 1
-        ),
     }
-    if "RecycleFraction" in hdr:
-        kw["recycle_fraction"] = float(hdr["RecycleFraction"])
-    if dust.startswith("Charlot"):
-        kw["dust_model"] = "charlot_fall"
-        kw["dust_emission"] = "re-emitted" in dust
-    elif dust.startswith("Calzetti"):
-        kw["dust_model"] = "calzetti"
-        kw["dust"] = True
-        kw["dust_emission"] = "emission" in dust
-        try:
-            kw["dust2"] = float(dust.split("tau_V=")[1].split()[0])
-        except (IndexError, ValueError):
-            pass
-    else:
-        kw["dust_model"] = "none"
     return kw, hdr
 
 
@@ -134,17 +110,12 @@ def galaxy_spectrum(
     alist: str | Path | None = None,
     progress_cb=None,
 ) -> GalaxySpectrum:
-    """Synthesise galaxy `row`'s spectrum as the cone's photometry was
-    (``progress_cb`` as compute_photometry's: one call per metallicity
-    node, which builds its FSPS grid, then per snapshot)."""
+    """Galaxy `row`'s spectrum (SAGE26's, from its Mentari post-processing)
+    as the cone's photometry observed it (``progress_cb`` as
+    compute_photometry's)."""
     path = Path(path)
     kw, hdr = run_settings(path)
     al = find_alist(path, alist)
-    if al is None:
-        raise FileNotFoundError(
-            "Couldn't find the run's scale-factor list (the lightcone "
-            "header's FileWithSnapList), which the stars' ages need."
-        )
     rows = np.array([int(row)])
     spec: dict = {}
     res = compute_photometry(
@@ -153,7 +124,6 @@ def galaxy_spectrum(
         alist=al,
         rows=rows,
         spectra_out=spec,
-        frame="obs",
         progress_cb=progress_cb,
         **kw,
     )
@@ -194,18 +164,12 @@ def galaxy_spectrum(
             "sfr": one("SfrDisk", 0) + one("SfrBulge", 0),
             "bt": one("BulgeMass", 0) / max(one("StellarMass", 0), 1e-12),
         }
-    for k in (
-        "TauV_ISM",
-        "CosInclination",
-        "LDust",
-        "DustUmin",
-        "LineFlux_Halpha",
-    ):
+    for k in ("TauV_ISM", "LIR", "LineFlux_Halpha"):
         if k in res:
             info[k] = float(res[k][0])
     lnu = {
         k: np.asarray(spec[k][0], dtype=np.float64)
-        for k in ("observed", "intrinsic", "disk", "bulge", "agn")
+        for k in ("observed", "intrinsic")
         if k in spec
     }
     return GalaxySpectrum(
@@ -219,6 +183,156 @@ def galaxy_spectrum(
         info=info,
         settings=hdr,
     )
+
+
+def box_spectrum(
+    model_path: str | Path, snap_num: int, row: int, label: str = ""
+) -> GalaxySpectrum:
+    """Box galaxy `row` (its row in snapshot `snap_num`, all rank files in
+    turn) as SAGE26 wrote it in its SED files: rest frame, at 10 pc."""
+    from visage.sed.filters import mentari_band
+    from visage.sed.photometry import PC_TO_CM, NoSpectra, _dust_text
+
+    key = f"Snap_{int(snap_num)}"
+    found = _box_sed_row(model_path, snap_num, row)
+    if found is None:
+        raise NoSpectra(
+            "this run has no SED files for this galaxy: run SAGE26 with "
+            "MentariSEDOn 1 or 2 and MentariOutput 2"
+        )
+    sed, p, left = found
+    with h5py.File(sed, "r", locking=False) as f:
+        g = f[key]
+        if "Spectrum" not in g:
+            raise NoSpectra(
+                "SAGE26 wrote no spectra (MentariOutput 2 makes them)"
+            )
+        wave = g["Wavelength"][:].astype(np.float64)
+        to_nu = wave**2 / 2.99792458e18
+        lnu = {"observed": g["Spectrum"][left].astype(np.float64) * to_nu}
+        if "SpectrumYoung" in g and "SpectrumOld" in g:
+            lnu["intrinsic"] = (
+                g["SpectrumYoung"][left].astype(np.float64)
+                + g["SpectrumOld"][left]
+            ) * to_nu
+        mags = {
+            mentari_band(k[4:]): float(g[k][left])
+            for k in g
+            if k.startswith("Mag_")
+        }
+        info = {k: float(g[k][left]) for k in ("TauV_ISM", "LIR") if k in g}
+        attrs = dict(f["Header"].attrs) if "Header" in f else {}
+    with h5py.File(p, "r", locking=False) as m:
+        gm = m[key]
+        h = float(m["Header/Simulation"].attrs["hubble_h"])
+        v = {
+            k: float(gm[k][left]) if k in gm else 0.0
+            for k in ("StellarMass", "SfrDisk", "SfrBulge", "BulgeMass")
+        }
+        mstar = v["StellarMass"]
+        info |= {
+            "log_mstar": np.log10(max(mstar * 1e10 / h, 1.0)),
+            "sfr": v["SfrDisk"] + v["SfrBulge"],
+            "bt": v["BulgeMass"] / max(mstar, 1e-12),
+        }
+    lnu = {k: np.nan_to_num(v) for k, v in lnu.items()}
+    return GalaxySpectrum(
+        row=int(row),
+        label=label or f"row {int(row)}",
+        z_obs=0.0,
+        d_l_cm=10 * PC_TO_CM,
+        wave=wave,
+        lnu=lnu,
+        mags=mags,
+        info=info,
+        settings={"Dust": _dust_text(attrs)},
+        rest=True,
+    )
+
+
+def _box_sed_row(model_path, snap_num: int, row: int):
+    """(SED file, model file, row in them) of box row `row` of snapshot
+    `snap_num`, counting through the rank files; None without SED files."""
+    from visage.io.sage_files import galaxy_files, sed_file
+
+    key, left = f"Snap_{int(snap_num)}", int(row)
+    for p in galaxy_files(model_path):
+        sed = sed_file(p)
+        if sed is None:
+            return None
+        with h5py.File(sed, "r", locking=False) as f:
+            n = len(f[key]["GalaxyIndex"]) if key in f else 0
+        if left < n:
+            return sed, p, left
+        left -= n
+    return None
+
+
+def young_old_colours(wave, young, old, z: float = 0.0) -> tuple:
+    """(f_I / f_V, f_B / f_V) in SDSS i, r, g of SAGE26's young and old
+    stars (L_sun / A, no dust), seen at redshift `z`; () where dark."""
+    from visage.sed.photometry import _FilterProjector
+
+    to_nu = np.asarray(wave, float) ** 2 / 2.99792458e18
+    lnu = np.vstack([np.nan_to_num(young), np.nan_to_num(old)]) * to_nu
+    i, r, g = (
+        _FilterProjector(b, np.asarray(wave, float)).project(lnu, z)
+        for b in ("sdss_i", "sdss_r", "sdss_g")
+    )
+    return tuple(
+        (
+            (float(i[k] / r[k]), float(g[k] / r[k]))
+            if min(i[k], r[k], g[k]) > 0
+            else ()
+        )
+        for k in (0, 1)
+    )
+
+
+def galaxy_young_old(path, row: int, snap_num=None, z: float = 0.0) -> tuple:
+    """SAGE26's young and old stars' colours (young_old_colours) of one
+    galaxy: a box's (`snap_num` given; `path` its first model file) or a
+    cone's (`path` the cone file, `row` its row); ((), ()) without them."""
+    from visage.sed.photometry import NoSpectra, _spectra_source, sed_header
+
+    try:
+        if snap_num is not None:
+            found = _box_sed_row(path, snap_num, row)
+            if found is None:
+                return (), ()
+            with h5py.File(found[0], "r", locking=False) as f:
+                g = f[f"Snap_{int(snap_num)}"]
+                if "SpectrumYoung" not in g:
+                    return (), ()
+                wave = g["Wavelength"][:]
+                young = g["SpectrumYoung"][found[2]]
+                old = g["SpectrumOld"][found[2]]
+        else:
+            wave = sed_header(path)[0]
+            with h5py.File(path, "r", locking=False) as f:
+                src, side = _spectra_source(f, Path(path))
+                try:
+                    if "SpectrumYoung" not in src:
+                        return (), ()
+                    young = src["SpectrumYoung"][int(row)]
+                    old = src["SpectrumOld"][int(row)]
+                finally:
+                    if side is not None:
+                        side.close()
+    except (OSError, KeyError, NoSpectra):
+        return (), ()
+    return young_old_colours(wave, young, old, z)
+
+
+def has_box_spectra(model_path: str | Path, snap_num: int) -> bool:
+    """Whether SAGE26 wrote spectra for this box snapshot."""
+    from visage.io.sage_files import open_sed_snapshot
+
+    try:
+        with open_sed_snapshot(model_path, int(snap_num)) as g:
+            return g is not None and "Spectrum" in g
+    except (OSError, KeyError):
+        return False
 
 
 def _pivot_a(band: str) -> float | None:
@@ -250,13 +364,22 @@ def _plot(s: GalaxySpectrum, dpi: int, dark: bool) -> bytes:
     from visage.sed.filters import band_label
 
     lo = LYMAN_LIMIT_A
-    hi = 1e7 if s.settings.get("Dust", "").find("re-emitted") >= 0 else 5e4
+    hi = (
+        1e7 if str(s.settings.get("Dust", "")).find("re-emitted") >= 0 else 5e4
+    )
     keep = (s.wave >= lo) & (s.wave <= hi)
     x = s.wave_obs[keep] / 1e4  # µm
     fig = Figure(figsize=(9.0, 5.2), dpi=dpi)
     ax = fig.add_subplot(111)
     y_obs = s.fnu_ujy("observed")[keep]
-    ax.loglog(x, y_obs, color=ink(dark), lw=1.1, label="observed", zorder=3)
+    ax.loglog(
+        x,
+        y_obs,
+        color=ink(dark),
+        lw=1.1,
+        label="through the dust" if s.rest else "observed",
+        zorder=3,
+    )
     if "intrinsic" in s.lnu and "observed" in s.lnu:
         if not np.allclose(s.lnu["intrinsic"], s.lnu["observed"]):
             ax.loglog(
@@ -266,21 +389,6 @@ def _plot(s: GalaxySpectrum, dpi: int, dark: bool) -> bytes:
                 lw=0.9,
                 ls="--",
                 label="stars, no dust",
-                zorder=2,
-            )
-    for key, col in (
-        ("disk", "#1f77b4"),
-        ("bulge", "#d62728"),
-        ("agn", "#2ca02c"),
-    ):
-        if key in s.lnu and np.any(s.lnu[key] > 0):
-            ax.loglog(
-                x,
-                s.fnu_ujy(key)[keep],
-                color=col,
-                lw=0.7,
-                alpha=0.75,
-                label="AGN lines" if key == "agn" else key,
                 zorder=2,
             )
     good = y_obs[np.isfinite(y_obs) & (y_obs > 0)]
@@ -308,34 +416,38 @@ def _plot(s: GalaxySpectrum, dpi: int, dark: bool) -> bytes:
             edgecolor="#e6550d",
             lw=1.3,
             zorder=4,
-            label="catalogue photometry",
+            label="SAGE26's Mag_" if s.rest else "catalogue photometry",
         )
-    ax.set_xlabel("observed wavelength [µm]")
-    ax.set_ylabel("f$_ν$ [µJy]")
-    sec = ax.secondary_xaxis(
-        "top",
-        functions=(lambda v: v / (1 + s.z_obs), lambda v: v * (1 + s.z_obs)),
-    )
-    sec.set_xlabel("rest wavelength [µm]")
+    if s.rest:
+        ax.set_xlabel("rest wavelength [µm]")
+        ax.set_ylabel("f$_ν$ at 10 pc [µJy]")
+    else:
+        ax.set_xlabel("observed wavelength [µm]")
+        ax.set_ylabel("f$_ν$ [µJy]")
+        sec = ax.secondary_xaxis(
+            "top",
+            functions=(
+                lambda v: v / (1 + s.z_obs),
+                lambda v: v * (1 + s.z_obs),
+            ),
+        )
+        sec.set_xlabel("rest wavelength [µm]")
     ax.grid(True, which="major", color="0.3" if dark else "0.9", lw=0.6)
     ax.legend(fontsize=8, loc="lower center", ncol=6, frameon=False)
     i = s.info
     ssfr = i["sfr"] / max(10 ** i["log_mstar"], 1.0)
     ax.set_title(
-        f"Galaxy {s.label}   z = {s.z_obs:.4f}   "
-        f"log $M_*$ = {i['log_mstar']:.2f}   SFR = {i['sfr']:.2g} $M_\\odot$ yr$^{{-1}}$   "
+        f"Galaxy {s.label}   "
+        + ("rest frame   " if s.rest else f"z = {s.z_obs:.4f}   ")
+        + f"log $M_*$ = {i['log_mstar']:.2f}   SFR = {i['sfr']:.2g} $M_\\odot$ yr$^{{-1}}$   "
         f"log sSFR = {np.log10(max(ssfr, 1e-14)):.1f}   B/T = {i['bt']:.2f}",
         fontsize=9.5,
     )
     notes = []
     if "TauV_ISM" in i:
-        notes.append(f"τ$_V$ (face-on) {i['TauV_ISM']:.2f}")
-    if "CosInclination" in i:
-        notes.append(f"|cos i| {i['CosInclination']:.2f}")
-    if i.get("LDust", 0) > 0:
-        notes.append(f"L$_{{dust}}$ {i['LDust']:.2e} $L_\\odot$")
-    if "DustUmin" in i:
-        notes.append(f"U$_{{min}}$ {i['DustUmin']:.2g}")
+        notes.append(f"τ$_V$ (ISM) {i['TauV_ISM']:.2f}")
+    if i.get("LIR", 0) > 0:
+        notes.append(f"L$_{{IR}}$ {i['LIR']:.2e} $L_\\odot$")
     if np.isfinite(i.get("LineFlux_Halpha", np.nan)):
         notes.append(f"Hα {i['LineFlux_Halpha']:.2e} erg s^-1 cm^-2")
     if notes:
@@ -351,10 +463,9 @@ def _plot(s: GalaxySpectrum, dpi: int, dark: bool) -> bytes:
     fig.text(
         0.01,
         0.01,
-        "SAGE26 / LightSAGE, FSPS "
-        f"({s.settings.get('SSPLibraries', '')}), "
-        f"{s.settings.get('IMF', '')} IMF; dust: "
-        f"{str(s.settings.get('Dust', 'none')).split(';')[0]}",
+        "SAGE26 (Mentari: Bruzual & Charlot 2003, Chabrier IMF)"
+        + ("" if s.rest else " / LightSAGE")
+        + f"; dust: {str(s.settings.get('Dust', 'none')).split(';')[0]}",
         fontsize=6.5,
         color="0.6" if dark else "0.4",
     )
@@ -372,9 +483,14 @@ def write_csv(s: GalaxySpectrum, path: str | Path) -> None:
     cols += [s.fnu_ujy(k) for k in keys]
     cols += [s.lnu[k] for k in keys]
     head = (
-        f"# Galaxy {s.label} (lightcone row {s.row}), z_obs = {s.z_obs:.6f}, "
-        f"D_L = {s.d_l_cm / MPC_TO_CM:.3f} Mpc\n"
-        "# Made with the cone's own photometry settings:\n"
+        (
+            f"# Galaxy {s.label} (box row {s.row}): SAGE26's rest-frame "
+            "spectrum, f_nu at 10 pc\n"
+            if s.rest
+            else f"# Galaxy {s.label} (lightcone row {s.row}), z_obs = "
+            f"{s.z_obs:.6f}, D_L = {s.d_l_cm / MPC_TO_CM:.3f} Mpc\n"
+        )
+        + "# Settings:\n"
         + "".join(f"#   {k}: {v}\n" for k, v in s.settings.items())
         + "lambda_rest_A,lambda_obs_A,"
         + ",".join(f"fnu_{k}_uJy" for k in keys)
@@ -388,10 +504,8 @@ def write_csv(s: GalaxySpectrum, path: str | Path) -> None:
 
 
 # ── The viewer's spectrum worker ─────────────────────────────────────
-# FSPS holds the GIL while it builds a grid (~45 s per metallicity), which
-# would freeze the viewer's server -- the browser loses its connection. So
-# spectra are made in a process of their own, kept for the session so the
-# grids it has built stay built.
+# Spectra are made in a process of their own, kept for the session: the
+# viewer's server stays free while one is made.
 
 
 def _worker_main(inbox, outbox, parent: int) -> None:
@@ -399,7 +513,6 @@ def _worker_main(inbox, outbox, parent: int) -> None:
     import queue
     import time
 
-    import visage.sed  # noqa: F401  (sets SPS_HOME)
     from visage import procs
 
     procs.watch_parent(parent)
@@ -425,9 +538,14 @@ def _worker_main(inbox, outbox, parent: int) -> None:
                 t[0] = now
 
             outbox.put(("stage", jid, "synthesis"))
-            s = galaxy_spectrum(
-                job["path"], job["row"], job["label"], progress_cb=cb
-            )
+            if job.get("snap") is not None:
+                s = box_spectrum(
+                    job["path"], job["snap"], job["row"], job["label"]
+                )
+            else:
+                s = galaxy_spectrum(
+                    job["path"], job["row"], job["label"], progress_cb=cb
+                )
             outbox.put(("stage", jid, "plot"))
             Path(job["png"]).write_bytes(plot_png(s, dark=job["dark"]))
             write_csv(s, job["csv"])
@@ -452,8 +570,7 @@ class SpectrumWorker:
 
         ctx = mp.get_context("spawn")
         # The replies on a SimpleQueue: written straight to the pipe, not
-        # by a feeder thread, which can't run while FSPS holds the GIL --
-        # the progress would only arrive once the build was over.
+        # by a feeder thread, so the progress arrives as it is made.
         self._inbox, self._outbox = ctx.Queue(), ctx.SimpleQueue()
         self._proc = ctx.Process(
             target=_worker_main,
@@ -469,7 +586,7 @@ class SpectrumWorker:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.is_alive()
 
-    def submit(self, path, row, label, png, csv, dark=False) -> int:
+    def submit(self, path, row, label, png, csv, dark=False, snap=None) -> int:
         if not self.alive():
             self._start()
         self._id += 1
@@ -482,6 +599,7 @@ class SpectrumWorker:
                 "png": str(png),
                 "csv": str(csv),
                 "dark": bool(dark),
+                "snap": None if snap is None else int(snap),
             }
         )
         return self._id

@@ -100,9 +100,15 @@ def box_reader(path, snap: int):
 
 def cone_reader(path):
     """A cached reader of a lightcone's columns, by any case of name."""
+    from visage.sed.filters import mentari_band
+
     cache: dict = {}
     with h5py.File(path, "r") as f:
         names = {k.lower(): k for k in f.keys()}
+    # Rest-frame magnitudes are SAGE26's own Mag_<band>, by ViSAGE's names.
+    for k in list(names.values()):
+        if k.startswith("Mag_"):
+            names.setdefault(f"mag_rest_{mentari_band(k[4:])}", k)
 
     def read(name: str) -> np.ndarray:
         key = names[name.lower()]

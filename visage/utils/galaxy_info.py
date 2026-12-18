@@ -113,8 +113,7 @@ def _x(galaxies, name: str, i: int) -> float | None:
 
 def attenuation_v(tau_v: float, cos_i: float) -> float:
     """A_V (mag) of the diffuse ISM at inclination i: dust mixed with the
-    stars in a slab, as the photometry has it (visage.sed.dust,
-    Charlot & Fall 2000)."""
+    stars in a slab (Charlot & Fall 2000)."""
     t = max(tau_v, 0.0) / max(cos_i, 0.05)
     if t <= 1e-6:
         return 0.0
@@ -172,6 +171,9 @@ def _dust_row(galaxies, i: int) -> str | None:
     """The card's dust line, as the photometry made it (None without
     photometry, or without the values it needs)."""
     how, tau_screen = galaxies.sed_dust()
+    if how == "mentari":
+        tau = _x(galaxies, "TauV_ISM", i)
+        return None if tau is None else f"{1.086 * tau:.2f} mag (diffuse ISM)"
     if how == "charlot_fall":
         tau = _x(galaxies, "TauV_ISM", i)
         ci = _x(galaxies, "CosInclination", i)
@@ -223,7 +225,7 @@ def cone_details(
     galaxies: GalaxySnapshot, i: int, hubble_h: float = 0.7
 ) -> dict:
     """Every lightcone-only property of galaxy i, for "All properties":
-    sky position, dust, AGN, emission lines and every magnitude."""
+    sky position, dust, emission lines and every magnitude."""
     info: dict = {}
     ra, dec = _x(galaxies, "ra", i), _x(galaxies, "dec", i)
     if ra is not None and dec is not None:
@@ -239,7 +241,7 @@ def cone_details(
     if d is not None:
         info["Comoving distance"] = f"{d:.2f} h^-1 Mpc"
     how = galaxies.sed_dust()[0]
-    if how == "charlot_fall":
+    if how in ("mentari", "charlot_fall"):
         # (Columns of an older run with another dust setting are left
         # in the file: only this one's are shown.)
         own = dust_details(galaxies, i, hubble_h)
@@ -253,7 +255,11 @@ def cone_details(
         for key, label, fmt in (
             ("DustMassCold", "Dust mass (cold ISM)", "{:.2e} Msun"),
             ("DustToGas", "Dust-to-gas", "{:.2e}"),
-            ("TauV_ISM", "τ_V face-on (ISM)", "{:.3f}"),
+            (
+                "TauV_ISM",
+                "τ_V (ISM)" if how == "mentari" else "τ_V face-on (ISM)",
+                "{:.3f}",
+            ),
         ):
             if own and key != "TauV_ISM":
                 continue
@@ -266,29 +272,19 @@ def cone_details(
             info["Inclination"] = (
                 f"{np.degrees(np.arccos(np.clip(ci, 0.0, 1.0))):.1f}°"
             )
-            if tau is not None:
+            if tau is not None and how == "charlot_fall":
                 info["A_V (ISM, at i)"] = f"{attenuation_v(tau, ci):.3f} mag"
+        if tau is not None and how == "mentari":
+            # SAGE26's screen, at the inclination its Mentari drew.
+            info["A_V (ISM)"] = f"{1.086 * tau:.3f} mag"
     elif how is not None:
         info["Dust"] = _dust_row(galaxies, i)
     phot = galaxies.photometry or {}
     dust_ir = "re-emitted" in str(phot.get("Dust", ""))
     lines = str(phot.get("NebularEmission", "none")).lower() != "none"
-    for key, label, fmt, on in (
-        ("LDust", "Dust luminosity (IR)", "{:.2e} Lsun", dust_ir),
-        ("LAGN", "AGN luminosity", "{:.2e} erg s^-1", lines),
-        ("EddingtonRatio", "Eddington ratio", "{:.2e}", lines),
-    ):
-        v = _x(galaxies, key, i) if on else None
-        if v is not None and v > 0:
-            info[label] = fmt.format(v)
-    if "Eddington ratio" in info:
-        # SAGE26's black holes start at zero: one born this step "accreted"
-        # all of its mass at once, and its Eddington ratio only reflects the
-        # step's length.
-        q = _x(galaxies, "QuasarModeBHaccretionMass", i)
-        bh = float(galaxies.bh_mass[i])
-        if q is not None and bh > 0 and q * 1e10 / hubble_h >= 0.99 * bh:
-            info["Eddington ratio"] += " (black hole born this step)"
+    v = _x(galaxies, "LDust", i) if dust_ir else None
+    if v is not None and v > 0:
+        info["Dust luminosity (IR)"] = f"{v:.2e} Lsun"
     path = getattr(galaxies, "source_path", "") if lines else ""
     raw = (
         int(galaxies.sage_indices[i])

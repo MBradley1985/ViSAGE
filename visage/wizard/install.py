@@ -8,9 +8,8 @@ What Install does, per tool:
   the mini-Millennium trees, points millennium.par at them), then make
   on every core (serial when there is no MPI compiler).
 - LightSAGE: the C/C++ libraries its tools need (Homebrew on macOS, apt
-  inside WSL on Windows), the photometry packages (fsps, astropy) and the
-  FSPS stellar libraries they read, then the two tools (sage2kdtree,
-  cli_lightcone).
+  inside WSL on Windows), the photometry package (astropy), then the two
+  tools (sage2kdtree, cli_lightcone).
 - SAGEswarm: its Python requirements (it runs SAGE26, so it says when
   SAGE26 isn't compiled yet).
 
@@ -34,24 +33,8 @@ from visage.wizard.mimic import MIMIC_REPO
 
 from visage.wizard.screens import _ANSI
 
-_FSPS_REPO = "https://github.com/cconroy20/fsps"
 # Homebrew formulae LightSAGE's tools build against.
 _LC_BREW = ("cmake", "boost", "hdf5")
-
-
-def fsps_data_dir() -> Path | None:
-    """Where the FSPS stellar libraries are: $SPS_HOME, a copy in this
-    Python environment (visage-hpc.sh's), or the copy LightSAGE's Install
-    puts in ~/.visage/fsps."""
-    for cand in (
-        os.environ.get("SPS_HOME"),
-        Path(sys.prefix) / "fsps",
-        Path.home() / ".visage" / "fsps",
-    ):
-        if cand and (Path(cand) / "SPECTRA").is_dir():
-            if (Path(cand) / "ISOCHRONES").is_dir():
-                return Path(cand)
-    return None
 
 
 class InstallMixin:
@@ -234,35 +217,15 @@ class InstallMixin:
                 notes.append(
                     "no Homebrew: CMake, Boost and HDF5 must be there"
                 )
-        # Photometry: fsps + astropy in ViSAGE's own Python, and the
-        # stellar libraries FSPS reads.
-        need = [
-            pkg
-            for pkg, mod in (
-                ("fsps>=0.4", "fsps"),
-                ("astropy>=5.0", "astropy"),
-            )
-            if importlib.util.find_spec(mod) is None
-        ]
-        if need:
-            self._inline_step("Installing the photometry packages")
+        # Photometry: astropy in ViSAGE's own Python (SAGE26 makes the
+        # galaxies' light itself: MentariSEDOn).
+        if importlib.util.find_spec("astropy") is None:
+            self._inline_step("Installing the photometry package")
             rc = await self._run_cmd(
-                [sys.executable, "-m", "pip", "install", *need]
+                [sys.executable, "-m", "pip", "install", "astropy>=5.0"]
             )
             if rc != 0:
-                return False, "Installing fsps / astropy failed"
-        if fsps_data_dir() is None:
-            target = Path.home() / ".visage" / "fsps"
-            if target.exists():
-                self._move_aside(target)
-            self._inline_step("Downloading the FSPS stellar libraries (~1 GB)")
-            rc = await self._run_cmd(
-                ["git", "clone", "--depth", "1", _FSPS_REPO, target],
-                cwd=target.parent,
-            )
-            if rc != 0:
-                return False, "Downloading the FSPS libraries failed"
-            os.environ.setdefault("SPS_HOME", str(target))
+                return False, "Installing astropy failed"
         # The two tools.
         script = self._lc_build_script_path()
         script.parent.mkdir(parents=True, exist_ok=True)

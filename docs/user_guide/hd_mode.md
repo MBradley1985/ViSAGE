@@ -17,7 +17,7 @@ Each galaxy's model follows from its own catalogue row:
 | Fast and slow rotators | Stellar mass and recent major mergers |
 | Classical and pseudo-bulges | Merger vs. instability bulge masses |
 | Young star clusters and HII regions | Disk SFR, cold and H₂ gas, gas metallicity |
-| Dust | HI + H₂ and metallicity; lanes in disks rotating faster than ~120 km/s; filaments through the core of ellipticals with molecular gas or dust |
+| Dust | How much: SAGE26's own (its Mentari SED's `TauV_ISM` and `EtaISM`); none if SAGE26 gives none. Where: HI + H₂ (or the annuli's dust); lanes in disks rotating faster than ~120 km/s; filaments through the core of ellipticals with molecular gas or dust |
 | Shells, tails and streams | Time since the last major and minor merger |
 | Tidal streams of stripped satellites | Subhalo mass lost since infall |
 | Intracluster light | ICS mass |
@@ -26,9 +26,9 @@ Each galaxy's model follows from its own catalogue row:
 
 Sizes shrink with redshift as in the size–mass relation, and disks at high redshift are thicker and clumpier.
 
-If the run saved its star-formation histories (SAGE's `SaveFullSFH 1`), colours also follow the stars' ages: young disks are bluer, recently quenched galaxies white-blue, and a rejuvenated bulge stands out from an older disk. Without them, colours follow metallicity only.
+**Colours and dust come from SAGE26.** With SAGE26's SED (`MentariSEDOn`), the galaxy's overall colour is its g, r and i magnitudes (observed on a lightcone, SAGE26's rest-frame `Mag_*` in a box, seen face-on), and its dust is SAGE26's optical depth and attenuation curve. Inside the galaxy, HD shares that colour out by its stars' ages and metallicity (young clusters bluer, an old bulge redder). Without SAGE26's SED, HD draws the galaxy grey and without dust: there are no colours or dust to show.
 
-On a DarkSAGE run the disc follows the model's own radial profiles, and on a DustySAGE run the dust follows its own dust mass.
+On a DarkSAGE run the disc follows the model's own radial profiles, and its dust map takes its shape from the annuli and its depth from SAGE26.
 
 The full list of components, the SAGE26 fields each one uses and how, is in [HD Galaxy Components](../physics/hd_components.md). [HD Components, Illustrated](../physics/hd_components_illustrated.md) shows each one rendered on real galaxies, beside how it is built.
 
@@ -61,7 +61,7 @@ HD works in Lightcone Mode with each galaxy as an observer sees it:
 
 - **Its own redshift**, star-formation history and spin, and its group (the cone repeats the simulation box, so a group is the copies of its members around this copy of its central).
 - **Seen from the observer:** HD frames the galaxy along the line of sight from the cone's apex, so it is at the inclination its photometry used.
-- **Its photometry's dust:** with each galaxy's own dust (the Charlot & Fall model of the photometry), HD dims and reddens it with the same face-on optical depth (`TauV_ISM`) and attenuation curve as its magnitudes, DustySAGE's dust included. Where the run has annuli, that depth is the photometry's star-weighted one, annulus by annulus, and HD's dust map is scaled to match it exactly. Photometry made with one dust screen for every galaxy, or without dust, leaves HD its own dust.
+- **SAGE26's dust:** HD dims and reddens it with SAGE26's `TauV_ISM` and its attenuation curve (`EtaISM`), as its magnitudes are. Where the run has annuli, HD's dust map is scaled to that depth, weighted by the old stars.
 - **Its colours:** the galaxy's overall colour is matched to its observed g, r and i magnitudes, on HD's colour scale (fitted on 300 cone galaxies) and on the colours stars can have: emission lines in the broadband magnitudes are drawn as its HII regions, not as a tint.
 
 The card shows its redshift, distance, apparent and absolute r magnitude, rest-frame g − r and A_V at its inclination; **All properties** adds the sky position, dust mass, dust-to-gas ratio, face-on optical depth, emission-line fluxes, AGN and dust luminosities and every magnitude. Galaxies are named by SAGE's GalaxyIndex.

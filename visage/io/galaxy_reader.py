@@ -84,10 +84,13 @@ class GalaxySnapshot:
     # ─────────────────────────────────────────────────────────────────
     sage_indices: np.ndarray  # (N,) int64 — row indices in raw HDF5 snap group
     snap_num: int
-    # ── Synthetic photometry (LightSAGE lightcones only) ────────────────
+    # ── SAGE26's light (MentariSEDOn), as the cone or box has it ────────
     # key -> (N,) float32 AB magnitude, e.g. "mag_rest_sdss_g",
-    # "mag_obs_sdss_r". Empty for every non-SED-enabled snapshot/model.
+    # "mag_obs_sdss_r". Empty without SAGE26's SED.
     sed_mags: dict = field(default_factory=dict)
+    # A box's other SED columns from SAGE26's SED files (TauV_ISM,
+    # TauV_BC, EtaISM, LIR); a cone has them among its extra fields.
+    sage_sed: dict = field(default_factory=dict)
     # ── Auto-discovered properties ──────────────────────────────────────
     # Every other per-galaxy dataset found in the snapshot group, keyed by
     # its HDF5 name.  This is what keeps the UI honest when SAGE grows a
@@ -319,7 +322,9 @@ class GalaxySnapshot:
             return None, 0.0
         low = desc.lower()
         if low.startswith("charlot"):
-            return "charlot_fall", 0.0
+            # SAGE26's Mentari dust (TauV_ISM at its own random
+            # inclination, not face-on), or an older cone's own.
+            return ("mentari" if "mentari" in low else "charlot_fall"), 0.0
         if low.startswith("calzetti"):
             import re
 
@@ -1152,7 +1157,48 @@ def load_galaxy_snapshot(
         snap_num=snap_num,
         source_path=str(hdf5_path),
         has_sfh=has_sfh,
+        **dict(
+            zip(
+                ("sed_mags", "sage_sed"),
+                box_sed(hdf5_path, snap_num, indices),
+                strict=True,
+            )
+        ),
     )
+
+
+SAGE_SED_COLUMNS = ("TauV_ISM", "TauV_BC", "EtaISM", "LIR")
+
+
+def box_sed(hdf5_path, snap_num: int, indices) -> tuple[dict, dict]:
+    """SAGE26's SED (MentariSEDOn) of these rows: its magnitudes (Mag_<band>,
+    absolute, rest frame, through the dust) as ``mag_rest_<band>`` in
+    ViSAGE's band names, and its dust and infrared columns; ({}, {}) when
+    the run has no SED files."""
+    from visage.io.sage_files import open_sed_snapshot
+    from visage.sed.filters import mentari_band
+
+    mags: dict = {}
+    other: dict = {}
+    try:
+        with open_sed_snapshot(hdf5_path, snap_num) as grp:
+            if grp is None:
+                return mags, other
+            rows = np.asarray(indices)
+            for name in grp:
+                if name.startswith("Mag_"):
+                    col = np.asarray(grp[name][:], dtype=np.float32)
+                    mags[f"mag_rest_{mentari_band(name[4:])}"] = col[rows]
+                elif name in SAGE_SED_COLUMNS:
+                    other[name] = np.asarray(grp[name][:], np.float32)[rows]
+    except (OSError, KeyError):
+        return {}, {}
+    return mags, other
+
+
+def box_sed_mags(hdf5_path, snap_num: int, indices) -> dict:
+    """box_sed's magnitudes alone."""
+    return box_sed(hdf5_path, snap_num, indices)[0]
 
 
 def _age_lcdm(

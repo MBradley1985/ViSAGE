@@ -1063,6 +1063,8 @@ _IMPL = """//VTK::Light::Impl
     vec3 icl = clamp(uIclOpacity * 0.8 * prof * uIclRGB, 0.0, 1.0);
     outc = screenB(outc, icl);
   }
+  // No light from SAGE26 (its Mentari SED): no colours to show.
+  if (uGrey > 0.5) outc = vec3((outc.r + outc.g + outc.b) / 3.0);
   //GAS::Impl
   float a = max(max(outc.r, outc.g), outc.b);
   gl_FragData[0] = vec4(outc / max(a, 1e-6), a);
@@ -1466,11 +1468,11 @@ class GPUGalaxy:
         u = sp.GetFragmentCustomUniforms()
         f = u.SetUniformf
         f("uIsDisk", 1.0 if disk else 0.0)
-        from visage.hd.model import GAS, YOUNG_RGB as _YRGB
+        from visage.hd.model import GAS
 
         ion_rgb = (1 - GAS["ion_blue"]) * np.asarray(rc.hii_rgb) + GAS[
             "ion_blue"
-        ] * _YRGB
+        ] * np.asarray(rc.young_rgb)
         u.SetUniform3f("uIonRGB", [float(v) for v in ion_rgb])
         f("uIonH", float(GAS["ion_h"]))
         f("uDiscGas", 0.0)
@@ -1529,7 +1531,7 @@ class GPUGalaxy:
         )
         f("uGradR", float(rc.grad_r))
         u.SetUniform3f("uBulgeRGB", [float(v) for v in rc.bulge_rgb])
-        u.SetUniform3f("uYoungRGB", [float(v) for v in YOUNG_RGB])
+        u.SetUniform3f("uYoungRGB", [float(v) for v in rc.young_rgb])
         u.SetUniform3f("uEllAxes", [float(v) for v in rc.axes])
         f("uEnvA", float(rc.env_a))
         f("uCoreFrac", float(rc.core_frac))
@@ -1600,6 +1602,7 @@ class GPUGalaxy:
         f("uQ", DEEP["q"])
         f("uShoulder", float(SHOULDER))
         f("uSat", 1.05)
+        f("uGrey", 1.0 if rc.grey else 0.0)
         f("uLNuc", float(rc.l_nucleus))
         f("uNucSig", float(rc.nucleus_sigma))
         f("uAgn", float(rc.agn))
@@ -1627,10 +1630,13 @@ class GPUGalaxy:
         if gal is not None and gal.ics > 0:
             parts.append(icl_stars(gal, rc, px_proto))
         if parts:
+            colour = np.vstack([p[2] for p in parts])
+            if rc.grey:
+                colour = np.repeat(colour.mean(axis=1, keepdims=True), 3, 1)
             self.sprinkle_actor = self._add_sprinkle(
                 np.vstack([p[0] for p in parts]),
                 np.concatenate([p[1] for p in parts]),
-                np.vstack([p[2] for p in parts]),
+                colour,
                 user_matrix,
             )
         # A jellyfish's thin gas strands: dots too, shown with Gas.

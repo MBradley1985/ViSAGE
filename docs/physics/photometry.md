@@ -1,71 +1,41 @@
 # Lightcone Photometry
 
-The LightSAGE flow's photometry stage (`python -m visage.sed.photometry`) gives every galaxy in a lightcone the magnitudes an observer would measure, built forward from its own SAGE26 star-formation history. The settings used are recorded in the file's `PhotometryHeader` attributes.
+The LightSAGE flow's photometry stage (`python -m visage.sed.photometry`) gives every galaxy in a lightcone the magnitudes an observer would measure. The light itself is SAGE26's: run SAGE26 with `MentariSEDOn` 1 or 2 (Mentari's dust, or Trayford et al. 2020's with Dale et al. 2014 emission) and `MentariOutput 2`, and it writes each galaxy's rest-frame spectrum beside its model files (`model_sed_N.hdf5`), which LightSAGE carries into the cone. ViSAGE observes those spectra. The settings used are recorded in the file's `PhotometryHeader`, and SAGE26's spectral grid and SED header in `MentariHeader`.
 
-## Stellar light
+## Galaxy light: SAGE26's Mentari
 
-| Step | How |
-|---|---|
-| Stellar populations | FSPS (Conroy, Gunn & White 2009; Conroy & Gunn 2010) with MIST isochrones and MILES spectra, Chabrier (2003) IMF, as SAGE26 assumes. |
-| Star-formation history | SAGE26 files the stars formed between snapshots *k*−1 and *k* in bin *k* (outputs from before its snapshot-lag fix, *k* and *k*+1; read from the file), as the mass that survives recycling. Each bin is turned back into the mass formed, ÷ (1 − *R*) with the run's `RecycleFraction`, and spread at a constant rate over its own time span by integrating the populations over age (as TAO does: Shamshiri et al. 2015). |
-| Youngest stars | The last 100 Myr come from the galaxy's current SFR (`SfrDisk` + `SfrBulge`), not the last bin spread evenly over its 0.3–0.6 Gyr. |
-| Metallicity | Each star-formation bin's own, from SAGE26's metallicity history (`MHMetalsDisk`, `MHMetalsBulge`, with `SaveFullMH`), for the disk and bulge separately; the spectrum is interpolated in log *Z* between population nodes. Without a history, or with `--no-metal-history`, one present-day value per galaxy, `MetalsStellarMass` / `StellarMass`. |
+SAGE26 builds each galaxy's light when a run ends, by the method of Mentari (Triani, Croton & Sinha 2020; Triani et al. 2023): Bruzual & Charlot (2003) stellar populations from the galaxy's star-formation and metal histories, Charlot & Fall (2000) dust from its `ColdDust` (Lagos et al. 2019 birth clouds, Trayford et al. 2020 diffuse ISM), and the absorbed light re-emitted as Dale et al. (2014) and Safarzadeh et al. (2016) templates. See SAGE26's `docs/outputs.md`, "SED post-processing". Its columns (`Mag_*`, `MagNoDust_*`, `MagApp_*`, `LIR`, `TauV_ISM`, `TauV_BC`, `EtaISM`, and the spectra) reach the cone with SAGE26's names, types and units.
+
+ViSAGE makes no galaxy light of its own, so nothing falls back. A run with `MentariOutput` 0 or 1 has SAGE26's magnitudes but no spectra: ViSAGE shows its `Mag_*` as the cone's rest-frame magnitudes (and colours from them), but makes no observed magnitudes, spectra, mock images, survey selections or fibre spectra, and the stage stops and says how to get them. A run without `MentariSEDOn` has none of these. A run without `DustySAGEMode` has no dust.
 
 ## Observed magnitudes
 
 | Step | How |
 |---|---|
-| Redshifting | The filter is shifted onto the rest-frame spectrum at each galaxy's own observed redshift (K-correction), photon-counting AB magnitudes. |
+| Redshifting | The filter is shifted onto SAGE26's rest-frame spectrum at each galaxy's own observed redshift (K-correction), photon-counting AB magnitudes. SAGE26's `MagApp_*` are at the snapshot's redshift; `mag_obs_*` are at the galaxy's. |
 | Distance | *D*<sub>L</sub> = (1 + *z*<sub>obs</sub>) *D*<sub>C</sub>(*z*<sub>cos</sub>), so peculiar velocities count (Davis et al. 2011). |
 | Intergalactic absorption | The mean Lyman-series and Lyman-continuum absorption of Madau (1995) on the observed frame. It matters where a band sees the rest-frame UV below 1216 Å, so mostly above *z* ≈ 2. |
-| Absolute magnitudes | Rest frame, at 10 pc. |
+| Absolute magnitudes | SAGE26's own `Mag_*` (rest frame, at 10 pc), as LightSAGE carries them: ViSAGE makes none. A band SAGE26 didn't compute is added to SAGE26's band list. |
+| Filter curves | Mentari's, as SAGE26 packs them, wherever Mentari has the band, so a band observed at z = 0 is SAGE26's own `Mag_*` (exactly: ViSAGE takes SAGE26's spectra in Mentari's L☉, 3.839 × 10³³ erg/s); FSPS's (Conroy, Gunn & White 2009) for the rest (LSST, Euclid, Roman, JWST F150W), and KiDS's from the SVO. All shipped with ViSAGE. The flux and the filter's normalisation are integrated on the same samples of the spectrum, as Mentari does, so the few points SAGE26's spectra have across a far-infrared band don't bias the magnitudes. |
 
-## Dust (`--dust-model charlot_fall`)
+## Resolved discs, the fibre and the HI line
 
-**How much dust.** Dusty-SAGE's dust model (Triani et al. 2020), solved for each galaxy's steady state from its SAGE26 cold gas, metals, H₂ and SFR. It is solved for the dust-to-metal ratio μ: gas inflow, outflows and locking into new stars move dust and metals together, so they cancel.
-
-0 = *Y* (δ<sub>c</sub> − μ) − η *m*<sub>swept</sub>(*Z*) *N*<sub>SN</sub> *Z* μ + *t*<sub>dep</sub> *Z* (*f*<sub>H₂</sub> / τ<sub>acc</sub>) μ (1 − 2μ) / (1 − μ)
-
-| Term | Source |
-|---|---|
-| Stars: new metals *Y* (the run's `Yield`), a share δ<sub>c</sub> = 0.2 condensed into dust | Dusty-SAGE, after Popping et al. (2017) |
-| Supernova destruction: η = 0.1 of the swept mass, *m*<sub>swept</sub> = 1535 (*Z*/0.02 + 0.039)<sup>−0.289</sup> M☉ per SN; SNe per mass formed from the Chabrier IMF (8–40 M☉) | Asano et al. (2013) |
-| Grain growth in molecular clouds, τ<sub>acc</sub> = 20 Myr × 0.02/*Z*, stopping at μ = ½ | Asano et al. (2013) |
-
-Metal-poor gas ends near μ = δ<sub>c</sub> and metal-rich gas near ½, the critical-metallicity behaviour of Asano et al. (2013). Dust in hot gas and the CGM is sputtered (Tsai & Mathews 1995) and its column is far below the disk's, so it isn't included.
-
-**How it dims the light.** The two-component model of Charlot & Fall (2000), as Dusty SAGE's default variant uses it (Triani et al. 2023, after Lagos et al. 2019):
-
-- **Dust surface density:** Σ<sub>dust</sub> = *M*<sub>dust</sub> / (2π *r* *l*) inside the gas half-mass radius *r* = 1.68 *R*<sub>d</sub> (as Lagos et al.; Dusty SAGE's own radius is set to match its galaxies), with *l* = cos *i* (*r* − *r*/7.3) + *r*/7.3 the projected minor axis at the galaxy's inclination (its spin against the line of sight).
-- **Diffuse ISM:** a screen whose optical depth and slope follow Σ<sub>dust</sub>, from the radiative-transfer results of Trayford et al. (2020): the median relations as digitised by Lagos et al.
-- **Birth clouds:** stars younger than 10 Myr are also behind a cloud of τ<sub>BC</sub> = δ Σ<sub>cl</sub> / (*f*<sub>DTM,MW</sub> *Z*<sub>☉</sub> Σ<sub>MW,cl</sub>), with δ the dust-to-gas ratio, Σ<sub>cl</sub> = max(85 M☉ pc⁻², the ISM's Σ<sub>gas</sub>), *f*<sub>DTM,MW</sub> = 0.33, *Z*<sub>☉</sub> = 0.0189, at least τ<sub>ISM</sub> and at most 5, with τ<sub>λ</sub> ∝ λ<sup>−0.7</sup>.
-
-**Where the absorbed light goes** (`--dust-emission`). Each galaxy re-emits exactly the starlight its dust absorbed (energy balance, as in da Cunha et al. 2008), with the Draine & Li (2007) dust-emission spectrum FSPS uses (γ = 0.01, *q*<sub>PAH</sub> = 3.5 %). Its *U*<sub>min</sub> comes from the galaxy's own light per unit dust mass, *L*<sub>dust</sub> = *P*<sub>0</sub> ⟨*U*⟩ *M*<sub>dust</sub> with *P*<sub>0</sub> ≈ 125 L☉ M☉⁻¹ (Magdis et al. 2012), within the models' 0.1–25, so more light on less dust is warmer. `LDust` is the total and `DustUmin` the *U*<sub>min</sub>.
-
-**Runs with their own dust.** With SAGE26's `DustySAGEMode`, `ColdDust` replaces the steady state above. With `DarkSAGEMode` as well, each of the 30 annuli has its own screen from `DiscDust`, seen at the galaxy's inclination, and stars see the screen of the annulus they're in: new stars placed by `DiscSFR`, the rest by `DiscStars`, the bulge falling off from the centre. The annuli have no ages, so that placement of new stars is an assumption. Trayford et al. (2020) measured their relation on whole galaxies, so using it for one annulus is an extrapolation, and a screen can't show stars mixed in with the dust. Inclination then comes from the stellar disc's spin.
-
-**The fibre and the HI line.** With annuli, `FibreLight` is the share of V-band light inside a 3 arcsec fibre, and `W50_HI` the width of the HI line at half its peak as inclined: each annulus's HI at its circular speed, with 11 km s⁻¹ of its own (Stevens et al. 2024). SAGE26's discs follow its own `DiskRadius`, which the annuli don't set in `DarkSAGEMode` 1.
-
-**Light by annulus.** `AnnulusLight_<band>` holds each annulus's share of the disc's light in that band: stars under 300 Myr old placed by `DiscSFR`, older ones by `DiscStars`, through the annulus's dust. Mock images draw the disc from these, band by band, in place of an exponential, stretched to `DiskRadius`, so their colour gradients are that placement's. Metallicity doesn't vary with radius in them.
-
-## Disk and bulge (`--disk-bulge`)
-
-`disk_mag_*` and `bulge_mag_*` are built from each component's own star-formation history and current SFR, through the same dust. In current SAGE26 outputs `SFHMassBulge` adds up to `BulgeMass`. In older ones it holds only the stars formed in bulge starbursts, with the disk stars that mergers and disk instabilities moved into the bulge still in `SFHMassDisk`; there, the share of the disk's history that makes the bulge's total equal its `BulgeMass` is moved into the bulge, taking those stars to have the disk's age mix.
+With `DarkSAGEMode`, `AnnulusLight_<band>` holds each annulus's share of the disc's light in that band: SAGE26's `SpectrumYoung` (stars under 10 Myr) placed by `DiscSFR` and its `SpectrumOld` by `DiscStars`, each through the dust as Mentari dims them (the young behind their birth clouds and the diffuse ISM, the old behind the ISM; Charlot & Fall 2000); without them every band is shared by the stars. Together, `SpectrumYoung` + `SpectrumOld` are the stars alone, which the spectrum view shows beside the light through the dust. `FibreLight` is the share of the stars' light inside a 3 arcsec fibre, and `W50_HI` the width of the HI line at half its peak as inclined: each annulus's HI at its circular speed. `CosInclination` is the angle between the galaxy's spin and the line of sight (for the HI line and the pictures; SAGE26's dust draws its own).
 
 ## Emission lines (`--lines`)
 
-[OII] 3727, Hβ, [OIII] 5007, Hα, [NII] 6584 and [SII] 6716+6731: `LineLum_*` (erg/s, through the dust), `LineLumIntr_*` (no dust), `LineLumAGN_*` (the AGN's share, no dust) and `LineFlux_*` (erg/s/cm², observed).
+[OII] 3727, Hβ, [OIII] 5007, Hα, [NII] 6584 and [SII] 6716+6731: `LineLum_*` (erg/s, through the dust), `LineLumIntr_*` (no dust) and `LineFlux_*` (erg/s/cm², observed).
 
-**HII regions.** Lines from the star-forming nebular models of Gutkin, Charlot & Bruzual (2016): Bruzual & Charlot stellar populations through Cloudy, for a Chabrier IMF and constant star formation over 100 Myr, given per unit SFR. They are the companions of the AGN models below and are coupled to each galaxy the same way (Hirschmann et al. 2017). Each galaxy's lines are its current SFR times the grid at:
+**HII regions.** Lines from the star-forming nebular models of Gutkin, Charlot & Bruzual (2016): Bruzual & Charlot stellar populations through Cloudy, for a Chabrier IMF and constant star formation over 100 Myr, given per unit SFR. Each galaxy's lines are its current SFR times the grid at:
 
 - the cold gas's metallicity;
 - the ionisation parameter of SDSS galaxies with its specific SFR, metallicity and density (Kashino & Inoue 2019, eq. 5), with O/H from the solar 12 + log O/H = 8.69 (Asplund et al. 2009);
 - the electron density from their eq. 3 (within the grid's 100–1000 cm⁻³);
 - dust-to-metal ratio 0.3 and solar C/O, the models' fiducial values.
 
-The lines pass through the birth cloud and the diffuse ISM. The FSPS spectra used for the magnitudes include FSPS's own nebular lines and continuum (Byler et al. 2017), for each metallicity node at a main-sequence galaxy's ionisation parameter.
+The lines pass through the birth cloud and the diffuse ISM. SAGE26's spectra have no nebular emission, so the lines aren't in the magnitudes; they are their own columns (Byler et al. 2017), for each metallicity node at a main-sequence galaxy's ionisation parameter.
 
-**AGN.** SAGE26's black holes accrete in quasar mode (`QuasarModeBHaccretionMass` over the snapshot step `dT`, which is in *h*⁻¹ Myr) and radio mode (`RadioModeBHaccretionMass` over the same step, or in older outputs its power `Heating` = η*Ṁc*², η = 0.1, in log₁₀ erg/s). This is the accretion SAGE26 applies, capped so its heating never exceeds the cooling rate, as the black holes' masses grow by it; HD's radio jets use the accretion before that cap (`RadioModeBHaccretionMassUncapped`) where the run has it. SAGE26's black holes start at zero mass, so a dwarf's first merger or disk instability makes one of a tiny mass all at once; its Eddington ratio then reflects only the step's length (the card notes such a black hole), and its luminosity is negligible. A quasar burst's mass is added all at once, and its position within the step isn't physical (orphan mergers wait for their halo mass to ramp down at the step's end, and instabilities are triggered by halo properties updating at snapshots), so each burst is placed uniformly within its step, repeatably from `GalaxyIndex`. Its energy η*Mc*² then follows the light curve of Hopkins & Hernquist (2009, eq. 12) with *t*<sub>Q</sub> = 50 Myr and β = 0.6, peaking at most at the Eddington limit; a bigger burst holds that limit until the excess is used up, so all its energy is radiated. The fading tail of a burst from an earlier step isn't included, as its mass is only kept for its own step. Their luminosity is η*Ṁc*² above 1 % of Eddington and falls as *ṁ*² below it, where the flow becomes radiatively inefficient (Narayan & Yi 1995; Merloni & Heinz 2008). The narrow-line region uses the photoionisation models of Feltre, Charlot & Gutkin (2016), coupled to each galaxy as Hirschmann et al. (2017) do: an ionising spectrum *S*<sub>ν</sub> ∝ ν<sup>−1.7</sup>, gas clumps of *n*<sub>H</sub> = 10³ cm⁻³, dust-to-metal ratio 0.3, the cold gas's metallicity, and the ionisation parameter at the Strömgren radius from the AGN's ionising photons and the filling factor of the cold gas within 1 kpc. A galaxy with no cold gas has no narrow-line region. The lines pass through half the disk's dust, as a screen. `LAGN`, `EddingtonRatio`, `LogU_HII` and `LogU_AGN` are written too.
+**AGN.** ViSAGE models no AGN light: anything AGN in ViSAGE uses what SAGE26 itself outputs (HD's nucleus, from `QuasarModeBHaccretionMass`). Cones made before this have AGN columns (`LAGN`, `EddingtonRatio`, `LogU_AGN`, `LineLumAGN_*`, `agn_mag_obs_*`, `AGNObscured`); they are removed when the photometry is made again.
 
 ## Survey noise (`--noise`)
 
@@ -136,7 +106,7 @@ With stars on, SDSS, DES and LSST pixels above the CCD full well bleed along
 their column, using the published saturation limit of a single exposure.
 
 Colour weights never depend on the cone, so that a model's colours show as
-they are. A fixed old population (10 Gyr, solar, FSPS, z = 0.1) has the display
+they are. A fixed old population (10 Gyr, solar, Bruzual & Charlot 2003, z = 0.1) has the display
 colour of a red galaxy in SDSS's images in optical and near-infrared surveys,
 and is white in Spitzer and WISE, so dust shows as red. GALEX and Herschel show
 each band in its own noise units. The stretch comes from the mean noise of the
@@ -186,16 +156,13 @@ where zodiacal and telescope thermal emission take over.
 
 ## Not included (yet)
 
-- The AGN's own continuum, in the magnitudes or spectra. Its lines are in spectra, but not in the broad bands.
-- A covering factor for AGN narrow lines. As in Hirschmann et al. (2017) the grid is scaled to the AGN's luminosity, so Hα/*L*<sub>AGN</sub> ≈ 0.004, close to case B for every ionising photon, while Feltre et al. (2016) note covering factors are typically below 10 %.
-- Central gas metallicity near the black hole: SAGE26 has only each galaxy's mean, so AGN lines use that, which keeps [NII]/Hα low.
+- AGN light (continuum and lines): not ViSAGE's (see Emission lines).
 - Line emission from old (post-AGB) stars, which powers many LINER-like spectra in quiescent galaxies.
 
 ## References
 
 - Abazajian K. N. et al. 2009, *ApJS* 182, 543
 - Abbott T. M. C. et al. 2021, *ApJS* 255, 20
-- Asano R. S. et al. 2013, *Earth, Planets and Space* 65, 213
 - Asplund M. et al. 2009, *ARA&A* 47, 481
 - Blanton M. R. et al. 2001, *AJ* 121, 2358
 - Blanton M. R., Roweis S. 2007, *AJ* 133, 734
@@ -206,15 +173,11 @@ where zodiacal and telescope thermal emission take over.
 - Chambers K. C. et al. 2016, arXiv:1612.05560
 - Charlot S., Fall S. M. 2000, *ApJ* 539, 718
 - Conroy C., Gunn J. E., White M. 2009, *ApJ* 699, 486; Conroy C., Gunn J. E. 2010, *ApJ* 712, 833
-- da Cunha E., Charlot S., Elbaz D. 2008, *MNRAS* 388, 1595
 - Davis T. M. et al. 2011, *ApJ* 741, 67
-- Draine B. T., Li A. 2007, *ApJ* 657, 810
-- Feltre A., Charlot S., Gutkin J. 2016, *MNRAS* 456, 3354
 - Gunn J. E. et al. 2006, *AJ* 131, 2332
 - Gutkin J., Charlot S., Bruzual G. 2016, *MNRAS* 462, 1757
 - Hirschmann M. et al. 2017, *MNRAS* 472, 2468
 - Holmberg E. 1958, *Medd. Lunds Astron. Obs. Ser. II* 136, 1
-- Hopkins P. F., Hernquist L. 2009, *ApJ* 698, 1550
 - Hubble E. P. 1926, *ApJ* 64, 321
 - Ivezić Ž. et al. 2019, *ApJ* 873, 111
 - Kashino D., Inoue A. K. 2019, *MNRAS* 486, 1053
@@ -222,20 +185,18 @@ where zodiacal and telescope thermal emission take over.
 - Lupton R. et al. 2004, *PASP* 116, 133
 - Madau P. 1995, *ApJ* 441, 18
 - Lagos C. d. P. et al. 2019, *MNRAS* 489, 4196
-- Magdis G. E. et al. 2012, *ApJ* 760, 6
-- Merloni A., Heinz S. 2008, *MNRAS* 388, 1011
 - Morrissey P. et al. 2007, *ApJS* 173, 682
-- Narayan R., Yi I. 1995, *ApJ* 452, 710
 - Padmanabhan N. et al. 2008, *ApJ* 674, 1217
-- Popping G., Somerville R. S., Galametz M. 2017, *MNRAS* 471, 3152
 - Shamshiri S. et al. 2015, *MNRAS* 451, 2681
 - Skrutskie M. F. et al. 2006, *AJ* 131, 1163
-- Triani D. P. et al. 2020, *MNRAS* 493, 2490
 - Strauss M. A. et al. 2002, *AJ* 124, 1810
 - Trayford J. W. et al. 2020, *MNRAS* 491, 3937
+- Triani D. P., Croton D. J., Sinha M. 2020, *Proc. IAU Symp.* 341, 119
 - Triani D. P. et al. 2023, *MNRAS* 519, 2500
+- Bruzual G., Charlot S. 2003, *MNRAS* 344, 1000
+- Dale D. A. et al. 2014, *ApJ* 784, 83
+- Safarzadeh M. et al. 2016, *ApJ* 818, 62
 - Trujillo I. et al. 2001, *MNRAS* 328, 977
-- Tsai J. C., Mathews W. G. 1995, *ApJ* 448, 84
 - Wang J. et al. 2016, *MNRAS* 460, 2143
 - Wright E. L. et al. 2010, *AJ* 140, 1868
 
@@ -243,10 +204,11 @@ where zodiacal and telescope thermal emission take over.
 
 HD stays separate from mock images, but on a lightcone its light comes from the
 same photometry. After a first render, `layer.photometry_closure` sets the
-disk's and bulge's colours and ratio, and the shares of Halpha, the AGN and
+disk's and bulge's colours and ratio, and the shares of Halpha and
 intracluster stars, to the cone's magnitudes as seen from the observer. Dust is
 the photometry's `TauV_ISM`. Radii are SAGE26's, bulges take the images' axis
-ratios, hidden AGN aren't drawn, and intracluster light has the half-light
+ratios, the nucleus is HD's own (from SAGE26's quasar-mode accretion, as in a
+box), and intracluster light has the half-light
 radius of the images' NFW, in HD's Hernquist shape. Group members are lit by
 their luminosity. Arms, clusters and dust structure are HD's own. A box keeps
 HD's own look and sizes throughout.
@@ -260,13 +222,8 @@ give, each from the literature or real data:
 
 | Stage | Input | Source |
 |---|---|---|
-| Stars | Spectra of stellar populations, Chabrier IMF | FSPS |
-| Stars | Disk stars moved to the bulge keep the disk's age mix, as SAGE26 doesn't record when they moved | Assumption |
-| Dust | Dust mass, as a steady state of the Dusty-SAGE model | Triani et al. 2020 |
-| Dust | Attenuation and birth clouds | Trayford et al. 2020; Lagos et al. 2019 |
-| Dust | Emission | Draine & Li 2007 |
-| Lines | HII regions, AGN narrow-line regions | Gutkin et al. 2016; Feltre et al. 2016 |
-| AGN | Quasar light curve, placed at random in its step | Hopkins & Hernquist 2009 |
+| Stars, dust and its emission | SAGE26's own (MentariSEDOn) | Triani et al. 2020, 2023 (Mentari) |
+| Lines | HII regions | Gutkin et al. 2016 |
 | Light of a galaxy | Exponential disk; de Vaucouleurs bulge, half-light equal to SAGE26's half-mass radius | Assumption |
 | Light of a galaxy | Disk thickness 0.2 | Hubble 1926; Holmberg 1958 |
 | Light of a galaxy | Bulge axis ratios | Real SDSS early types |
@@ -279,17 +236,11 @@ give, each from the literature or real data:
 
 Not modelled: arms, rings, dust lanes and tidal features; Galactic extinction.
 
-## AGN and intracluster stars
+## Intracluster stars
 
 `visage.sed.components` runs after the photometry, or on its own with `python -m
-visage.sed.components --input cone.h5`, and writes `agn_mag_obs_*`,
-`ics_mag_obs_*` and `AGNObscured`. `mag_obs_*` stays the galaxy's own light.
-
-Above 1% of Eddington an AGN has the mean quasar spectrum of Shen et al. (2020),
-scaled to SAGE26's `LAGN`, and an absorbing column drawn from Ueda et al. (2014).
-Below it there is no thin disk, so only narrow lines. AGN are point sources in
-images, and are in spectra and survey catalogues.
-Narrow lines are in spectra and line fluxes, not in `agn_mag_obs_*`.
+visage.sed.components --input cone.h5`, and writes `ics_mag_obs_*`. `mag_obs_*`
+stays the galaxy's own light.
 
 **Add intracluster stars** in the Image view draws SAGE26's `IntraClusterStars`
 as a projected NFW profile with its `Rvir` and `Concentration`, as the ICL traces

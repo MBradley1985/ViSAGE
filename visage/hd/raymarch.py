@@ -157,6 +157,7 @@ def render(
     bar_ax = rc.bar_len
     old_rgb = np.array(rc.old_rgb)
     bulge_rgb = np.array(rc.bulge_rgb)
+    young_rgb = np.array(rc.young_rgb)
     DUST_K = np.asarray(rc.dust_k, float)  # noqa: N806
 
     def march(k0, k1):
@@ -269,7 +270,7 @@ def render(
             ).astype(np.float32)
             if rc.kind == "disk":
                 disk[idx] += (e_disk * dz)[:, None] * old_rgb * att
-                young[idx] += (e_young * dz)[:, None] * YOUNG_RGB * att
+                young[idx] += (e_young * dz)[:, None] * young_rgb * att
                 bulge[idx] += (e_bul * dz)[:, None] * bulge_rgb * att
             else:
                 bulge[idx] += (e_core * dz)[:, None] * bulge_rgb * att

@@ -185,12 +185,8 @@ def pipeline(tools, tmp_path_factory):
             str(cone),
             "--bands",
             SDSS,
-            "--frame",
-            "both",
             "--alist",
             str(tools.trees / "a_list"),
-            "--dust-model",
-            "charlot_fall",
         ],
         cwd=REPO,
     )

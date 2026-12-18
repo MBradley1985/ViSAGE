@@ -1,11 +1,14 @@
 """Mock fibre spectroscopy of a survey catalogue.
 
-The spectra the photometry is built from, as a spectrograph records them:
-the disk and bulge light inside the fibre, at the instrument's resolution
-and wavelengths, with noise measured from real faint SDSS spectra, sky lines
-included. SAGE26 gives one star formation history per component, so the
-fibre mixes those two and cannot show gradients within either. Noise is the
-sky's and the detector's: bright galaxies' own shot noise isn't added.
+SAGE26's spectra (its Mentari post-processing), as a spectrograph records
+them: the share of the galaxy's light inside the fibre, at the instrument's
+resolution and wavelengths, with noise measured from real faint SDSS
+spectra, sky lines included. SAGE26's spectrum is the whole galaxy's, so the
+fibre takes its share of it -- the disk's and the bulge's light inside the
+fibre, mixed by the bulge's share of the stars -- and can't show colour
+gradients. The spectra have no nebular emission, so lines show the stars'
+absorption alone. Noise is the sky's and the detector's: bright galaxies'
+own shot noise isn't added.
 
 Indices are measured from the noisy spectra as a survey would: D_n4000
 (Balogh et al. 1999) and lines from a band and side bands. As in a raw
@@ -126,13 +129,20 @@ def spectroscopy(
         alist=spectrum.find_alist(path),
         rows=rows,
         spectra_out=spec,
-        frame="obs",
         progress_cb=progress_cb,
         **kw,
     )
     with h5py.File(path, "r", locking=False) as f:
         hub = float(f["SageOutputHeader"]["Simulation"].attrs["hubble_h"])
         dist = f["distance"][:][rows]
+        mass = f["StellarMass"][:][rows].astype(float)
+        bt = (
+            np.clip(
+                f["BulgeMass"][:][rows] / np.maximum(mass, 1e-30), 0.0, 1.0
+            )
+            if "BulgeMass" in f
+            else np.zeros(len(rows))
+        )
     d_l = (1 + cat["z_obs"]) * dist / hub * MPC_TO_CM
     w_d, w_b = fibre_weights(cat["rd"], cat["rb"], sel.fibre)
     wave = spec["wave"]
@@ -148,9 +158,8 @@ def spectroscopy(
         if i % 50 == 0:
             print(f"PROGRESS {60 + 40 * i // len(rows)}", flush=True)
         z = float(cat["z_obs"][i])
-        lnu = w_d[i] * spec["disk"][i] + w_b[i] * spec["bulge"][i]
-        if "agn" in spec:  # the narrow-line region is nuclear
-            lnu = lnu + spec["agn"][i]
+        inside = w_d[i] * (1 - bt[i]) + w_b[i] * bt[i]
+        lnu = inside * spec["observed"][i]
         loglam, clean = observe(wave, lnu, z, d_l[i], use_igm)
         noisy = clean + rng.normal(0, sigma)
         out.append(noisy.astype(np.float32))

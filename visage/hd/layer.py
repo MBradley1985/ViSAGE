@@ -96,13 +96,15 @@ def _on_stellar_locus(x: float, y: float) -> np.ndarray:
 
 def photometry_gain(rc, maps, pts, gal, spin, threads=1) -> tuple:
     """Per-channel gain matching the galaxy's integrated colour, seen
-    from the observer with its photometry's dust, to its observed
-    magnitudes on HD's colour scale (SED_COLOUR); brightness unchanged."""
-    if not gal.sed_ratio or not gal.los:
+    from the observer with SAGE26's dust (face-on in a box, which has no
+    observer), to SAGE26's magnitudes on HD's colour scale (SED_COLOUR);
+    brightness unchanged."""
+    if not gal.sed_ratio:
         return (1.0, 1.0, 1.0)
     from visage.hd.raymarch import render
 
-    R = observer_rotation(gal.los, spin, rc.seed)
+    los = gal.los or tuple(galaxy_basis(spin, rc.seed)[:, 2])
+    R = observer_rotation(los, spin, rc.seed)
     lay = render(rc, maps, pts, R=R, npix=96, threads=threads)
     # Starlight only: emission-line regions and the AGN are off the
     # stellar colour line (as the target is put on it, below).
@@ -147,8 +149,9 @@ def _gain_to(sed, rgb) -> np.ndarray | None:
 def photometry_closure(rc, maps, pts, gal, spin, threads=1):
     """The recipe with its light set to the lightcone's photometry, seen
     from the observer: the disk's and bulge's colours and ratio, and the
-    shares of Halpha, the AGN and intracluster stars. HD's structure is
-    unchanged. Returns the recipe and the points."""
+    shares of Halpha and intracluster stars. HD's structure, and its own
+    nucleus (from SAGE26's quasar-mode accretion), are unchanged. Returns
+    the recipe and the points."""
     import dataclasses
 
     from visage.hd.raymarch import render
@@ -193,9 +196,6 @@ def photometry_closure(rc, maps, pts, gal, spin, threads=1):
         for i, p in enumerate(pts):
             if p.name in ("hii", "ring_hii"):
                 pts[i] = dataclasses.replace(p, lum=p.lum * f)
-    if rc.agn > 0 and "agn" in lay.points:
-        seen = float(lay.points["agn"][..., 1].sum())
-        new["agn"] = rc.agn * gal.agn_share * host / seen
     if rc.l_icl > 0 and "icl" in lay.points:
         seen = float(lay.points["icl"][..., 1].sum())
         # Share of it inside the frame (a Hernquist profile's mass).
@@ -371,7 +371,7 @@ class HDGalaxyLayer:
                 ctx.get("spin"),
                 threads=8 if quality == "full" else 1,
             )
-        elif gal.sed_ratio and gal.los:
+        elif gal.sed_ratio:
             import dataclasses
 
             rc = dataclasses.replace(

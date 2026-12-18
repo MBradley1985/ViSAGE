@@ -1,12 +1,11 @@
-"""Photometry in worker processes: the cone split into chunks, and the SSP
-grids kept on disk so no worker rebuilds them."""
+"""Photometry in worker processes: the cone split into chunks, the same
+numbers as one process."""
 
 from __future__ import annotations
 
 import numpy as np
 
 from visage.sed import photometry as ph
-from visage.sed import ssp_grid
 
 
 def test_chunks_cover_every_row_once():
@@ -21,28 +20,14 @@ def test_chunks_cover_every_row_once():
     assert len(chunks[0]) >= len(chunks[-1])  # biggest first
 
 
-def test_grid_settings_follow_the_dust_model():
-    cf = ph._grid_settings(dict(dust_model="charlot_fall"))
-    assert len(cf) == len(ssp_grid.METALLICITY_NODES)
-    assert not any(args[1] for args in cf)  # bare SSPs: dust applied later
-    calz = ph._grid_settings(dict(dust=True))
-    assert all(args[1] for args in calz)
-    solar = ph._grid_settings(dict(use_metallicity=False))
-    assert [a[0] for a in solar] == [0.0]
+def test_workers_give_the_serial_numbers(tmp_path, monkeypatch):
+    from test_sed_photometry import make_cone
 
-
-def test_grid_cache_round_trips_exactly(tmp_path, monkeypatch):
-    monkeypatch.setenv("VISAGE_CACHE", str(tmp_path))
-    wave, ages, cum = np.linspace(1e3, 1e4, 7), np.arange(5.0), np.ones((5, 7))
-    ssp_grid._save("abc", wave, ages, cum)
-    got = ssp_grid._load("abc")
-    for a, b in zip(got, (wave, ages, cum), strict=True):
-        np.testing.assert_array_equal(a, b)
-    assert ssp_grid._load("missing") is None
-    base = dict(logzsol=0.0, dust_type=0, imf_type=1)
-    k1 = ssp_grid._cache_key(base, ("mist", "miles"))
-    assert k1 == ssp_grid._cache_key(dict(base), ("mist", "miles"))
-    assert k1 != ssp_grid._cache_key(
-        base | {"logzsol": -0.4}, ("mist", "miles")
-    )
-    assert k1 != ssp_grid._cache_key(base, ("padova", "miles"))
+    monkeypatch.setattr(ph, "CHUNK_MIN", 50)
+    path, _, _ = make_cone(tmp_path, n=300)
+    kw = dict(bands=("sdss_g", "sdss_r"), lines=True)
+    one = ph.compute_photometry(path, **kw)
+    many = ph.compute_photometry_parallel(path, workers=2, **kw)
+    for k, v in one.items():
+        if not k.startswith("_"):
+            np.testing.assert_array_equal(many[k], v)

@@ -3,11 +3,12 @@ without ViSAGE.
 
 After photometry, each redshift piece (visage.io.cone_split) is finished:
 
-- The 50-bin star-formation and metal histories (SFHMass*, MHMetals*),
-  about 80% of a piece's bytes, move to ``<piece>_histories.h5``: row i
-  there is row i of the piece.  Photometry has used them; most users
-  won't, so the pieces they download are small.  The index still opens
-  both as one catalogue.
+- The 50-bin star-formation and metal histories (SFHMass*, MHMetals*) and
+  SAGE26's spectra (Spectrum, SpectrumYoung, SpectrumOld; its Mentari
+  post-processing), most of a piece's bytes, move to
+  ``<piece>_histories.h5``: row i there is row i of the piece.  Photometry
+  has used them; most users won't, so the pieces they download are small.
+  The index still opens both as one catalogue.
 - SAGE26's columns keep SAGE26's own types (float32 mostly; LightSAGE
   writes doubles) and units and descriptions.
 - Every file carries a ``ReleaseHeader``: cosmology and the h
@@ -34,8 +35,13 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-HISTORY_PREFIXES = ("SFHMass", "MHMetals")
-HEADERS = ("SageOutputHeader", "LightconeOutputHeader", "PhotometryHeader")
+HISTORY_PREFIXES = ("SFHMass", "MHMetals", "Spectrum")
+HEADERS = (
+    "SageOutputHeader",
+    "LightconeOutputHeader",
+    "PhotometryHeader",
+    "MentariHeader",
+)
 
 # Published references only.  The simulation's is added when its name says
 # which; SAGE26's own papers are added once given.
@@ -44,8 +50,16 @@ CITE_CONE = (
     "Kitzbichler M. G., White S. D. M., 2007, MNRAS, 376, 2 (snapshot shells)",
 )
 CITE_PHOTOMETRY = (
-    "Conroy C., Gunn J. E., White M., 2009, ApJ, 699, 486 (FSPS)",
-    "Conroy C., Gunn J. E., 2010, ApJ, 712, 833 (FSPS)",
+    "Triani D. P., Croton D. J., Sinha M., 2020, Proc. IAU Symp. 341, 119 "
+    "(Mentari, SAGE26's galaxy light)",
+    "Triani D. P., et al., 2023, MNRAS, 519, 2500 (Mentari's dust and its "
+    "infrared)",
+    "Bruzual G., Charlot S., 2003, MNRAS, 344, 1000 (stellar populations)",
+    "Charlot S., Fall S. M., 2000, ApJ, 539, 718 (dust)",
+    "Lagos C. d. P., et al., 2019, MNRAS, 489, 4196 (birth clouds)",
+    "Trayford J. W., et al., 2020, MNRAS, 491, 3937 (diffuse-ISM dust)",
+    "Dale D. A., et al., 2014, ApJ, 784, 83 (mid-infrared)",
+    "Safarzadeh M., et al., 2016, ApJ, 818, 62 (far-infrared)",
     "Davis T. M., et al., 2011, ApJ, 741, 67 (luminosity distance with "
     "peculiar velocities)",
 )
@@ -76,22 +90,30 @@ def histories_path(piece: Path) -> Path:
 
 def sage_columns(sage_dir: str | Path | None) -> dict:
     """{column: (dtype, {attr: value})} as SAGE26 writes them, from the
-    run's first rank file; {} when it can't be found."""
+    run's first rank file and the SED file beside it (MentariSEDOn); {}
+    when it can't be found."""
     if not sage_dir:
         return {}
-    files = sorted(Path(sage_dir).glob("*_0.hdf5"))
+    from visage.io.sage_files import first_files
+
+    files = first_files(sage_dir)
     if not files:
         return {}
+    from visage.io.sage_files import sed_file
+
     out: dict = {}
-    with h5py.File(files[0], "r", locking=False) as f:
-        snaps = sorted(
-            (k for k in f if k.startswith("Snap_") and k[5:].isdigit()),
-            key=lambda k: int(k[5:]),
-        )
-        for s in reversed(snaps):  # the last snapshot that has the columns
-            for name, d in f[s].items():
-                if isinstance(d, h5py.Dataset) and name not in out:
-                    out[name] = (d.dtype, dict(d.attrs))
+    for path in (files[0], sed_file(files[0])):
+        if path is None:
+            continue
+        with h5py.File(path, "r", locking=False) as f:
+            snaps = sorted(
+                (k for k in f if k.startswith("Snap_") and k[5:].isdigit()),
+                key=lambda k: int(k[5:]),
+            )
+            for s in reversed(snaps):  # the last snapshot with the columns
+                for name, d in f[s].items():
+                    if isinstance(d, h5py.Dataset) and name not in out:
+                        out[name] = (d.dtype, dict(d.attrs))
     return out
 
 
@@ -561,7 +583,9 @@ def readme(
         "Each .h5 piece stands alone, with units and descriptions on every "
         "column; the .fits copy holds the same galaxies (no histories).",
         "A piece's _histories.h5 holds the 50-bin star-formation and metal "
-        "histories: row i matches row i of the piece.",
+        "histories, and SAGE26's spectra where its run wrote them "
+        "(Spectrum, on MentariHeader/Wavelength): row i matches row i of "
+        "the piece.",
         "",
         f"Sky         RA {meta['RA_deg'][0]:g} to {meta['RA_deg'][1]:g} deg, "
         f"Dec {meta['Dec_deg'][0]:g} to {meta['Dec_deg'][1]:g} deg, "

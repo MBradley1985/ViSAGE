@@ -75,9 +75,6 @@ class Cluster:
             return []
         return [(p.cpus, p.memory_mb // 1024, p.tmp_mb // 1024)]
 
-    def gpu_partitions(self) -> list:
-        return [p for p in self.partitions if "gpu" in p.gpus.lower()]
-
 
 def _run(cmd: list[str]) -> str:
     """A command's output, or "" if it isn't there or fails."""
@@ -166,8 +163,6 @@ SITES = (
             # One compiler each (GSL exists only up to gcc 12.3 there).
             modules={
                 "visage": ["gcc/14.2.0", "python/3.13.1"],
-                # Photometry on a GPU (CuPy, cupy-cuda12x).
-                "visage-gpu": ["gcc/14.2.0", "python/3.13.1", "cuda/12.6.0"],
                 "sage26": [
                     "gcc/12.3.0",
                     "openmpi/4.1.5",

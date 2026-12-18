@@ -166,25 +166,16 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # photometry: the 16 asked (each has ~300k galaxies); the split and
     # report: one core, as they use.
     assert kd.cpus == 1 and cone.cpus == 1 and cone.mpi
-    # No SSP tables yet: the first photometry job makes them over 23
-    # workers; once they're there, the 16 asked.
-    assert phot.cpus == 23 and split.cpus == 1 and rep.cpus == 1
+    assert phot.cpus == 16 and split.cpus == 1 and rep.cpus == 1
     # The cone: 125% of its measured 0.6 GB, written in MB.
-    assert cone.memory_gb == 0.75 and phot.memory_gb == 70.5
-    assert cone.mem() == "768M" and phot.mem() == "72192M"
-    tables = tmp_path / "env" / "photometry_tables" / "ssp"
-    s = _settings(tmp_path)
-    tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
-    tables.mkdir(parents=True)
-    (tables / "made.npz").write_bytes(b"x")
-    again = lightcone_chain(plan, s).jobs[4]
-    assert again.cpus == 16 and again.memory_gb == 49.5
+    assert cone.memory_gb == 0.75 and phot.memory_gb == 49.5
+    assert cone.mem() == "768M"
     assert all(j.hours < 24 for j in chain.jobs)
     ctext = "\n".join(cone.commands)
     assert "LIGHTCONE_MPIRUN" in ctext and "--ramax 12" in ctext
     # Nothing kept that isn't needed: the KD-tree, its parts and their logs
     # after the last cone; LightSAGE's run logs after each cone; the
-    # by-snapshot files once the KD-tree is built; the SSP cache at the end.
+    # by-snapshot files once the KD-tree is built.
     assert "rm -f" in ctext and "kdtree.part" in ctext and "*.h5*" in ctext
     assert "rm -rf" in ctext and "/log" in ctext
     # (the build stage removes each part's by-snapshot file once built)
@@ -198,14 +189,9 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert any(
         c.startswith("test -s") and "-bysnap.h5" in c for c in kd.commands
     )
-    # The SSP tables are kept, in the ViSAGE checkout, for every later run.
-    assert (
-        "VISAGE_CACHE=" in phot.commands[0]
-        and "photometry_tables" in phot.commands[0]
-    )
-    assert not any(
-        "photometry_tables" in c and "rm " in c for c in phot.commands
-    )
+    # Photometry observes SAGE26's own spectra: its folder is passed on.
+    assert "--sage-dir" in "\n".join(phot.commands)
+    assert "--dust-model" not in "\n".join(phot.commands)
     # Split by observed redshift; photometry file by file; then the index.
     assert "visage.io.cone_split" in split.commands[0]
     assert "--gb 3.5" in split.commands[0]
@@ -789,38 +775,6 @@ def test_kdtree_join_matches_one_process(tmp_path):
         )
         for k in names:
             assert np.array_equal(a[k][()], b[k][()]), k
-
-
-def test_photometry_on_a_gpu(tmp_path, monkeypatch):
-    """With a GPU: one GPU, four workers feeding it, CUDA loaded,
-    VISAGE_GPU=1; no partition line (OzSTAR routes GPU jobs itself)."""
-    from visage.hpc import cluster as cl
-    from visage.hpc import tasks
-    from visage.hpc.jobs import render
-
-    monkeypatch.setattr(tasks, "cone_galaxies", lambda *a: 5_000_000)
-    s = _settings(tmp_path)
-    s.modules = dict(cl.SITES[0][1].modules)
-    plan = tasks.ConePlan(
-        par="/r.par",
-        output_dir="/o",
-        alist="/a",
-        out_dir=str(tmp_path / "c"),
-        nodes=[(64, 250, 0)],
-        gpu=True,
-    )
-    tables = Path(s.visage_dir or plan.out_dir) / "photometry_tables" / "ssp"
-    tables.mkdir(parents=True)
-    (tables / "made.npz").write_bytes(b"x")
-    phot = next(
-        j
-        for j in tasks.lightcone_chain(plan, s).jobs
-        if j.name == "photometry"
-    )
-    assert phot.gpus == 1 and phot.cpus == 2  # OzSTAR: at most 2 cores a GPU
-    text = render(phot, tmp_path, "c")
-    assert "#SBATCH --gres=gpu:1" in text and "--partition" not in text
-    assert "cuda/12.6.0" in text and "export VISAGE_GPU=1" in text
 
 
 def test_jobs_are_sized_for_the_default_partition():

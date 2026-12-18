@@ -79,9 +79,9 @@ def module_lines(s: Settings, tool: str) -> list[str]:
     return out
 
 
-def setup_lines(s: Settings, gpu: bool = False) -> list[str]:
-    """Shell lines that give a job ViSAGE's Python (and CUDA, for `gpu`)."""
-    out = (gpu and module_lines(s, "visage-gpu")) or module_lines(s, "visage")
+def setup_lines(s: Settings) -> list[str]:
+    """Shell lines that give a job ViSAGE's Python."""
+    out = module_lines(s, "visage")
     if s.venv:
         out.append(
             f"source {shlex.quote(str(Path(s.venv) / 'bin' / 'activate'))}"
@@ -98,7 +98,8 @@ def _gb(nbytes: float, least: int = 10) -> int:
 
 
 def run_bytes(output_dir) -> int:
-    """The size of a SAGE26 run's rank files."""
+    """The size of a SAGE26 run's rank files (and its SED files: their
+    columns go into the KD-tree too)."""
     total = 0
     for f in Path(output_dir).glob("*_[0-9]*.hdf5"):
         try:
@@ -196,7 +197,7 @@ SPLIT_BYTES_PER_GALAXY = 800
 # disc columns left out): ~700 bytes a galaxy.
 PIECE_BYTES_PER_GALAXY = 700
 # Photometry (4 workers, 194,824 galaxies): ~12 s to start each file's
-# workers, 0.74 ms a galaxy on a core, ~7 s of AGN and intracluster light;
+# workers, 0.74 ms a galaxy on a core, ~7 s of intracluster light;
 # up to 2.8 GB a worker.  A worker is worth its start with ~30k galaxies.
 PHOT_START_S = 12.0
 PHOT_S_PER_GALAXY = 7.4e-4
@@ -204,14 +205,6 @@ PHOT_TAIL_S = 10.0
 PHOT_GB_PER_WORKER = 3.0
 PHOT_MAIN_GB = 1.5  # the main process: 4.5 GB in all with one worker
 PHOT_GALAXIES_PER_WORKER = 30_000
-# On a GPU: two CPU workers feed it (OzSTAR: at most 2 cores a GPU; time
-# limits as on the CPU until a GPU job is measured).
-PHOT_GPU_WORKERS = 2
-# The SSP tables, made once (kept in photometry_tables/): 23 independent
-# steps, ~25 min on one core; the first photometry job makes them with up
-# to this many workers when they aren't there yet.
-SSP_TABLE_STEPS = 23
-SSP_TABLE_S = 1500.0
 # Report (one process): 5.7 s and 0.46 GB for 826,748 galaxies; but 0.74 GB
 # in all (with its shell) on micro-Uchuu G09: asks 125% of that at least.
 REPORT_S_PER_GALAXY = 7.0e-6
@@ -235,9 +228,13 @@ def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
     import h5py
     import numpy as np
 
+    from visage.io.sage_files import is_sed_file
+
     counts: dict[int, int] = {}
     box = om = None
     for f in sorted(Path(output_dir).glob("*_[0-9]*.hdf5")):
+        if is_sed_file(f):
+            continue  # (the same galaxies, their light)
         try:
             with h5py.File(f, "r") as h:
                 if box is None and "Header/Simulation" in h:
@@ -382,7 +379,6 @@ class ConePlan:
     # index opening them as one (visage.io.cone_split); 0 = one file.
     split_gb: float = 3.5
     photometry: bool = True
-    gpu: bool = False  # photometry on one GPU (visage.sed.xp: CuPy)
     report: bool = True
     cores: int = 16
     # The cluster's CPU node types, [(cores, memory GB, local disk GB)], for
@@ -609,27 +605,14 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 )
             )
         if plan.photometry:
-            # The photometry's SSP tables (FSPS, ~25 min to make on a core):
-            # made once, kept in the ViSAGE checkout for every later run
-            # (a set per photometry setting).
-            cache = Path(s.visage_dir or out) / "photometry_tables"
+            # Observing SAGE26's own light (MentariSEDOn, MentariOutput 2):
+            # its spectra, carried into the cone by LightSAGE.
             phot = (
-                " --bands " + plan.bands + " --frame both"
-                " --dust-model charlot_fall --dust-emission"
+                f" --bands {plan.bands}"
+                f" --sage-dir {_q(plan.output_dir)}"
                 f" --alist {_q(plan.alist)} --workers $SLURM_CPUS_PER_TASK"
             )
             workers = phot_workers(n_gal, node_cpus, node_mem, plan.cores)
-            build = k == 0 and not any((cache / "ssp").glob("*"))
-            if build:  # the first job makes the tables: over the node
-                fit = int(
-                    (NODE_MEM_SHARE * node_mem - PHOT_MAIN_GB)
-                    // PHOT_GB_PER_WORKER
-                )
-                workers = max(
-                    workers, min(SSP_TABLE_STEPS, node_cpus, max(1, fit))
-                )
-            if plan.gpu:  # the GPU does the arithmetic: two workers feed it
-                workers = PHOT_GPU_WORKERS
             # Split pieces are done one after another (workers kept).
             files = 1
             if plan.split_gb > 0:
@@ -644,8 +627,7 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                     ),
                 )
             phot_s = (
-                (SSP_TABLE_S / workers if build else 0)
-                + PHOT_START_S
+                PHOT_START_S
                 + files * PHOT_TAIL_S
                 + n_gal * PHOT_S_PER_GALAXY / workers
             )
@@ -664,9 +646,6 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 cmds = [
                     f"python -m visage.sed.photometry --input {_q(cone)}{phot}"
                 ]
-            cmds.insert(0, f"export VISAGE_CACHE={_q(cache)}")
-            if plan.gpu:
-                cmds.insert(1, "export VISAGE_GPU=1")
             jobs.append(
                 Job(
                     "photometry" + tag,
@@ -676,11 +655,9 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                         PHOT_MAIN_GB + workers * PHOT_GB_PER_WORKER, 2
                     ),
                     hours=_hours(phot_s),
-                    gpus=1 if plan.gpu else 0,
-                    setup=setup_lines(s, gpu=plan.gpu),
+                    setup=setup_lines(s),
                     note=f"{fname}: photometry, {workers} worker"
-                    f"{'s' if workers > 1 else ''}"
-                    + (" sharing a GPU" if plan.gpu else ""),
+                    f"{'s' if workers > 1 else ''}",
                 )
             )
         if plan.report:
