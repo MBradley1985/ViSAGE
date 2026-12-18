@@ -251,6 +251,8 @@ class GalaxyLayer:
         self._dim_cached: np.ndarray | None = None
         self._snapshot: GalaxySnapshot | None = None
         self._thin: dict = {"frac": 1.0}  # dilution's cache
+        # (key, drawn galaxies) worked out ahead by prepare_sample.
+        self._prepared: tuple | None = None
         self._focus_mask: np.ndarray | None = None
         self._filter_mask: np.ndarray | None = None
         self._offset: np.ndarray = np.zeros(3, dtype=np.float32)
@@ -457,6 +459,27 @@ class GalaxyLayer:
             out = out & m
         return out
 
+    def prepare_sample(self) -> None:
+        """Work out the sample for the current view and the galaxies it
+        draws (numpy only, so it can run off the server's thread); the next
+        redraw finds them ready."""
+        snap = self._snapshot
+        if snap is None:
+            return
+        mask = self._combined_mask()
+        if mask is not None and len(mask) == snap.count:
+            key = (id(snap), hash(np.packbits(mask).tobytes()))
+            self._prepared = (key, self._subset(snap, mask))
+
+    def _drawn_snapshot(self, snap, mask):
+        """`snap` where `mask`, prepared ahead (prepare_sample) if it was."""
+        prep, self._prepared = self._prepared, None
+        if prep is not None:
+            key = (id(snap), hash(np.packbits(mask).tobytes()))
+            if prep[0] == key:
+                return prep[1]
+        return self._subset(snap, mask)
+
     def _combined_mask(self) -> np.ndarray | None:
         """What is drawn: the focus, filter and slice masks, then (with
         dilution on and too many points) a random sample of those."""
@@ -575,7 +598,7 @@ class GalaxyLayer:
         # redshift/time cut removes galaxies here just like a property filter.
         mask = self._combined_mask()
         if mask is not None and len(mask) == snap.count:
-            snap = self._subset(snap, mask)
+            snap = self._drawn_snapshot(snap, mask)
             if snap.count == 0:
                 self._clear_actors()
                 self._cloud = None

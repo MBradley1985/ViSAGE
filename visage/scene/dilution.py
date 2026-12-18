@@ -222,6 +222,16 @@ def full_frame(shown: str) -> str:
     return FULL_FRAMES.get(shown, shown)
 
 
+def prepare_all(scene) -> None:
+    """Work out every layer's sample for the current view, without drawing
+    (numpy only: run off the server's thread before redraw_all)."""
+    for model in list(getattr(scene, "_models", {}).values()):
+        for name in ("galaxy_layer", "halo_layer"):
+            layer = getattr(model, name, None)
+            if layer is not None and hasattr(layer, "prepare_sample"):
+                layer.prepare_sample()
+
+
 def redraw_all(scene) -> None:
     """Redraw every box's galaxies and haloes (after the sample changes)."""
     for model in list(getattr(scene, "_models", {}).values()):

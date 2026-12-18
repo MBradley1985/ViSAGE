@@ -1140,6 +1140,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
         DILUTION,
         full_detail,
         full_frame,
+        prepare_all,
         redraw_all,
     )
     from visage.utils import frame_delivery as _fd
@@ -1248,6 +1249,13 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 if time.monotonic() - _fd.last_frame[0] < _REST_S:
                     continue
                 _look_now()
+                key = _lod_key[0]
+                # The chances off the server's thread (numpy), the
+                # drawing on it (VTK); a view that moves meanwhile waits
+                # for its own rest.
+                await asyncio.to_thread(prepare_all, scene)
+                if _cam_key() != key or not DILUTION.active:
+                    continue
                 _redraw_layers()
                 _dilute_refresh()
                 _push()

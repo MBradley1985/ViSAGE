@@ -202,3 +202,38 @@ def test_each_drawn_galaxy_stands_for_one_over_its_chance(d):
     # Light kept: the drawn galaxies, each brightened by 1/p, total about
     # as many as there are.
     assert abs(float(np.sum(1 / p[keep])) / len(pos) - 1) < 0.1
+
+
+def test_a_sample_worked_out_ahead_is_the_one_drawn(
+    mini_par_path, monkeypatch
+):
+    """prepare_sample (off the server's thread) leaves the drawn galaxies
+    ready, and the redraw draws exactly those."""
+    monkeypatch.setenv("VISAGE_NO_RECENT", "1")
+    from visage.app import create_app
+
+    server, scene = create_app(
+        par_path=str(mini_par_path), min_particles=20, min_stellar_mass=0.0
+    )
+    try:
+        layer = scene.active_model.galaxy_layer
+        dl.DILUTION.switch_on(1)
+        dl.DILUTION.target = max(layer._snapshot.count // 5, 10)
+        c = scene.plotter.camera
+        dl.DILUTION.look_from(c.position, c.focal_point, c.view_angle)
+        dl.prepare_all(scene)
+        ready = layer._prepared[1]
+        seen = []
+        orig = layer._render_composition
+        monkeypatch.setattr(
+            layer,
+            "_render_composition",
+            lambda snap, *a: (seen.append(snap), orig(snap, *a)),
+        )
+        layer._redraw()
+        assert seen and seen[0] is ready and layer._prepared is None
+        assert ready.count < layer._snapshot.count
+    finally:
+        dl.DILUTION.switch_off()
+        for m in scene._models.values():
+            m.loader.shutdown()

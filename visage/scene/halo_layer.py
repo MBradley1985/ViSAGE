@@ -124,6 +124,37 @@ class HaloLayer:
         if self._snapshot is not None:
             self._redraw()
 
+    def _sampled_mask(self) -> tuple:
+        """(what is drawn, each drawn halo's chance or None): the combined
+        mask, then (dilution following the camera) a sample of it."""
+        from visage.scene.dilution import DILUTION
+
+        snap = self._snapshot
+        mask = self._combined_mask()
+        if (
+            snap is None
+            or not DILUTION.active
+            or DILUTION.camera is None
+            or (mask is not None and len(mask) != snap.count)
+        ):
+            return mask, None
+        keep, p = DILUTION.thin(
+            self._thin,
+            snap,
+            mask,
+            None,
+            positions=snap.positions + self._offset,
+        )
+        if isinstance(p, np.ndarray):
+            return keep, p[keep]
+        return mask, None
+
+    def prepare_sample(self) -> None:
+        """Work out the sample for the current view (numpy only, so it can
+        run off the server's thread); the next redraw finds it ready."""
+        if self._snapshot is not None:
+            self._sampled_mask()
+
     def _combined_mask(self) -> np.ndarray | None:
         masks = [
             m
@@ -159,24 +190,7 @@ class HaloLayer:
         # Combined focus + filter mask, then (dilution following the
         # camera) a sample of those, each halo kept enlarged to cover the
         # ones it stands for, as the galaxies (GalaxyLayer._redraw).
-        mask = self._combined_mask()
-        chance = None
-        from visage.scene.dilution import DILUTION
-
-        if (
-            DILUTION.active
-            and DILUTION.camera is not None
-            and (mask is None or len(mask) == snap.count)
-        ):
-            keep, p = DILUTION.thin(
-                self._thin,
-                snap,
-                mask,
-                None,
-                positions=snap.positions + self._offset,
-            )
-            if isinstance(p, np.ndarray):
-                mask, chance = keep, p[keep]
+        mask, chance = self._sampled_mask()
         if mask is not None and len(mask) == snap.count:
             from visage.io.halo_reader import HaloSnapshot as _HS
 
