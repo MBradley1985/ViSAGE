@@ -237,3 +237,31 @@ def test_a_sample_worked_out_ahead_is_the_one_drawn(
         dl.DILUTION.switch_off()
         for m in scene._models.values():
             m.loader.shutdown()
+
+
+def test_big_boxes_open_with_the_sample_on(d, monkeypatch):
+    monkeypatch.delenv("VISAGE_DILUTE_TARGET", raising=False)
+    assert not d.auto_on(dl.AUTO_POINTS, software=False)  # not big
+    assert not d.enabled
+    assert d.auto_on(dl.AUTO_POINTS + 1, software=False)
+    assert d.enabled and d.target == dl.START_TARGET
+    d.switch_off()
+    assert d.auto_on(40_000_000, software=True)  # drawn on the CPU
+    assert d.target == dl.SOFTWARE_TARGET
+    # Already on (the user's choice of size kept): left alone.
+    d.target = 123
+    assert not d.auto_on(40_000_000, software=True) and d.target == 123
+
+
+def test_software_rendering_is_expected_on_a_headless_cpu_node(monkeypatch):
+    from visage import system
+
+    monkeypatch.setattr(system, "IS_LINUX", True)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("VTK_DEFAULT_OPENGL_WINDOW", raising=False)
+    assert system.software_rendering_likely()
+    monkeypatch.setenv("VTK_DEFAULT_OPENGL_WINDOW", "vtkEGLRenderWindow")
+    assert not system.software_rendering_likely()  # a GPU node, via EGL
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert not system.software_rendering_likely()

@@ -592,7 +592,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.dust_glow = False
     state.disc_shapes = False
     # Point dilution (visage.scene.dilution): off unless asked for.
-    state.dilute = False
+    from visage.scene.dilution import DILUTION as _DIL
+
+    # (On already for a big box: visage.scene.model, before its first draw.)
+    state.dilute = bool(_DIL.enabled)
     state.dilute_ok = False  # offered when a snapshot is big
     state.dilute_note = ""  # "drawing 1.9M of 18M"
     state.dilute_hint = False  # frames are slow: suggest it
@@ -1190,9 +1193,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
         total = max((layer._snapshot.count for layer in _layers()), default=0)
         state.dilute_ok = total >= _DILUTE_OFFER or bool(state.dilute)
         if DILUTION.active:
-            state.dilute_note = (
-                f"Drawing {_drawn() / 1e6:.2f}M of {total / 1e6:.2f}M"
-            )
+            state.dilute_note = f"Drawing {_drawn():,} of {total:,}"
         else:
             state.dilute_note = ""
 
@@ -1231,6 +1232,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
     def _on_frame() -> None:
         ms = _fd.last_render_s[0]
         DILUTION.note_frame(ms)
+        if DILUTION.enabled and _lod_task[0] is None:
+            # Switched on before the app ran (a big box): follow the
+            # camera from the first frame on.
+            _look_now()
+            _lod_task[0] = asyncio.ensure_future(_lod_loop())
+            _redraw_layers()
+            _dilute_refresh()
+            _push()
         if DILUTION.enabled or not state.dilute_ok or state.dilute_hint:
             return
         _slow.append(ms * 1000.0)

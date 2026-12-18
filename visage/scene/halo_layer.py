@@ -134,7 +134,6 @@ class HaloLayer:
         if (
             snap is None
             or not DILUTION.active
-            or DILUTION.camera is None
             or (mask is not None and len(mask) != snap.count)
         ):
             return mask, None
@@ -143,10 +142,19 @@ class HaloLayer:
             snap,
             mask,
             None,
-            positions=snap.positions + self._offset,
+            positions=(
+                snap.positions + self._offset
+                if DILUTION.camera is not None
+                else None
+            ),
         )
         if isinstance(p, np.ndarray):
             return keep, p[keep]
+        if p < 1.0:
+            # The same fraction everywhere (before the camera is known):
+            # each halo kept stands for 1/p of them all the same.
+            n = int(np.count_nonzero(keep))
+            return keep, np.full(n, p, dtype=np.float32)
         return mask, None
 
     def prepare_sample(self) -> None:

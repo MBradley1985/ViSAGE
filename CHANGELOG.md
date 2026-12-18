@@ -10,6 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Big boxes (more than 4 M galaxies and haloes in a snapshot) open with level of detail on, before anything is drawn: drawing all of miniUchuu's 20 M galaxies and 24 M haloes took 23 s a frame on an OzSTAR CPU node (software OpenGL) and minutes to the first frame. The budget is 2 M of each on a GPU and 50 k when drawing on the CPU; a click shows everything.
 - Draw a sample (big boxes) is now level of detail: every galaxy and halo near the camera is drawn and a thinner sample further away, each kept one enlarged to stand for the ones it replaces, chosen again when the view comes to rest. On a 9.6-million-galaxy box (mini-Millennium tiled to miniUchuu's size) it draws 1.5 M at 34 fps instead of 4-6 fps, matching the full view's brightness within 8% (haloes within 1%).
 
 - **The galaxies' light now comes from SAGE26.** Run SAGE26 with `MentariSEDOn 1` and `MentariOutput 2` (its Mentari post-processing: Triani et al. 2020, 2023) and LightSAGE carries its magnitudes, dust and rest-frame spectra into the cone. ViSAGE's photometry observes those spectra: magnitudes at each galaxy's own redshift through the filters and the intergalactic medium, survey noise, catalogues, mock images, the spectrum view and fibre spectra, as before. FSPS is no longer used or installed, and the `[sed]` extra is astropy alone.

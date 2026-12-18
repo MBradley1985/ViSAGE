@@ -3,11 +3,10 @@ when a box has too many to draw smoothly.
 
 Off by default; with it off nothing here changes what is drawn.
 
-With the same fraction everywhere only galaxies are sampled: the haloes'
-glow is a smooth haze made of many faint overlapping splats, which a
-sample turns blotchy however it is brightened.  Following the camera
-(below) the haloes are sampled too, each one kept enlarged to cover the
-ones it stands for, which keeps the haze smooth.
+The haloes are sampled too.  Their glow is a smooth haze of many faint
+overlapping splats, which a sample brightened would turn blotchy; each
+halo kept is enlarged instead, to cover the ones it stands for, which
+keeps the haze smooth.
 
 When it is switched on, the sample's size is chosen once, from the frame
 times measured just before (aiming at TARGET_MS per frame on this
@@ -46,6 +45,12 @@ from contextlib import contextmanager
 import numpy as np
 
 START_TARGET = 2_000_000  # galaxies drawn when there's nothing to go on
+# Drawing on the CPU (software OpenGL, an HPC CPU node): about 1.2 us a
+# galaxy at full composition (OzSTAR, miniUchuu), so ~8 frames a second.
+SOFTWARE_TARGET = 50_000
+# Boxes with more galaxies and haloes than this in their biggest snapshot
+# open with the sample on (a click shows everything).
+AUTO_POINTS = 4_000_000
 OFF_VIEW = 0.25  # outside the field of view, the chance of being drawn
 _SAMPLE = 200_000  # galaxies the distance scale d0 is solved on
 MIN_TARGET = 100_000
@@ -101,6 +106,21 @@ class Dilution:
             self.target = START_TARGET
         self.enabled = True
         self.generation += 1
+
+    def auto_on(self, points: int, software: bool) -> bool:
+        """Switch on for a big model (more than AUTO_POINTS galaxies and
+        haloes in its biggest snapshot) before anything is drawn: drawing
+        it all would take seconds to minutes a frame.  Whether it did."""
+        if points <= AUTO_POINTS or self.enabled:
+            return False
+        fixed = os.environ.get("VISAGE_DILUTE_TARGET", "")
+        if fixed.isdigit() and int(fixed) > 0:
+            self.target = int(fixed)
+        else:
+            self.target = SOFTWARE_TARGET if software else START_TARGET
+        self.enabled = True
+        self.generation += 1
+        return True
 
     def switch_off(self) -> None:
         self.enabled = False

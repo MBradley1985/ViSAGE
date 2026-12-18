@@ -368,6 +368,19 @@ def use_gpu_when_headless() -> str | None:
     return "vtkEGLRenderWindow"
 
 
+def software_rendering_likely() -> bool:
+    """Whether OpenGL will run on the CPU, before any window is made: a
+    Linux machine with no display that won't draw through EGL on a GPU
+    (an HPC CPU node, as OzSTAR's: OSMesa)."""
+    if (
+        not IS_LINUX
+        or os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        return False
+    return os.environ.get("VTK_DEFAULT_OPENGL_WINDOW") != "vtkEGLRenderWindow"
+
+
 # Renderer strings that mean OpenGL is running on the CPU.
 _SOFTWARE_RENDERERS = (
     "llvmpipe",

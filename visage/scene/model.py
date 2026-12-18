@@ -130,6 +130,18 @@ class Model:
             self.loader.shutdown()
             raise budget.TooBig(self.name, need, points)
         budget.note_snapshot(budget.BYTES_PER_OBJECT * points, points)
+        # A big box opens with level of detail on (visage.scene.dilution),
+        # before its first, otherwise very slow, draw.
+        from visage import system
+        from visage.scene.dilution import DILUTION
+
+        if DILUTION.auto_on(points, system.software_rendering_likely()):
+            print(
+                f"Level of detail on: {points:,} galaxies and haloes in the "
+                f"biggest snapshot; drawing {DILUTION.target:,} of each, "
+                "everything near the camera",
+                flush=True,
+            )
 
     # ------------------------------------------------------------------
     # Field availability detection
