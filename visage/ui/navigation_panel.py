@@ -1128,11 +1128,12 @@ def build_navigation_panel(server, scene: Scene) -> None:
         _push()
 
     # ── Point dilution (visage.scene.dilution) ─────────────────────────
-    # An option for big boxes: draw a fixed random sample of the galaxies
-    # (every halo is always drawn).  Its size is chosen once, when switched
-    # on; after that
-    # the view never changes by itself.  Screenshots and recordings are
-    # made at full detail (_full_detail) without the view showing it.
+    # An option for big boxes: draw a sample of the galaxies and haloes,
+    # all of them near the camera and fewer further away (level of
+    # detail).  Its size is chosen once, when switched on; the sample is
+    # chosen again when the view comes to rest.  Screenshots and
+    # recordings are made at full detail (_full_detail) without the view
+    # showing it.
     import numpy as _np
 
     from visage.scene.dilution import (
@@ -1185,6 +1186,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
             return
         if dilute:
             DILUTION.switch_on(_drawn())
+            _look_now()
+            if _lod_task[0] is None:
+                _lod_task[0] = asyncio.ensure_future(_lod_loop())
             # The browser records a Whole window capture as shown, so full
             # detail needs View only.
             if state.movie_capture == "window":
@@ -1213,6 +1217,42 @@ def build_navigation_panel(server, scene: Scene) -> None:
             state.dilute_hint = True
 
     _fd.on_frame.append(_on_frame)
+
+    # The sample follows the camera (visage.scene.dilution): chosen again
+    # once the view has moved and come to rest, never while it moves.
+    _REST_S = 0.4  # no frame for this long: the view is at rest
+    _lod_task: list = [None]
+    _lod_key: list = [None]
+
+    def _cam_key():
+        c = scene.plotter.camera
+        return (
+            tuple(round(float(v), 6) for v in c.position),
+            tuple(round(float(v), 6) for v in c.focal_point),
+            round(float(c.view_angle), 4),
+        )
+
+    def _look_now() -> None:
+        c = scene.plotter.camera
+        DILUTION.look_from(c.position, c.focal_point, c.view_angle)
+        _lod_key[0] = _cam_key()
+
+    async def _lod_loop():
+        import time
+
+        try:
+            while DILUTION.enabled:
+                await asyncio.sleep(0.25)
+                if not DILUTION.active or _cam_key() == _lod_key[0]:
+                    continue
+                if time.monotonic() - _fd.last_frame[0] < _REST_S:
+                    continue
+                _look_now()
+                _redraw_layers()
+                _dilute_refresh()
+                _push()
+        finally:
+            _lod_task[0] = None
 
     def _dilute_model_change(*_):
         DILUTION.renew()
@@ -6359,11 +6399,13 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     color="transparent",
                     style=_TICK,
                     title=(
-                        "Big boxes: draw a fixed random sample of the "
-                        "galaxies, as many as keep the view smooth on this "
-                        "machine (every halo is still drawn). Screenshots, "
-                        "recordings, plots and exports always use every "
-                        "galaxy."
+                        "Big boxes: draw every galaxy and halo near the "
+                        "camera and a thinner sample further away, each "
+                        "kept one enlarged to stand for the rest, as many "
+                        "as keep the view smooth on this machine. The "
+                        "sample follows the camera when the view comes to "
+                        "rest. Screenshots, recordings, plots and exports "
+                        "always use every galaxy."
                     ),
                 ):
                     v3.VCheckbox(

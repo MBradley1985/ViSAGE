@@ -57,6 +57,12 @@ _CROWD_POWER = 0.7
 # the galaxy's largest gas component, to `_SHARE_POWER`, never below
 # `_SHARE_FLOOR`: the main component keeps its brightness.
 _SHARE_POWER = 0.15
+
+# Level of detail (dilution following the camera): a galaxy drawn with
+# chance p has its glow's radius times p^-_LOD_GROW, to cover the ones it
+# stands for.
+_LOD_GROW = 0.4
+
 _SHARE_FLOOR = 0.65
 
 
@@ -464,7 +470,15 @@ class GalaxyLayer:
         if base is not None and len(base) != snap.count:
             return base
         mask, frac = DILUTION.thin(
-            self._thin, snap, base, getattr(snap, "galaxy_id", None)
+            self._thin,
+            snap,
+            base,
+            getattr(snap, "galaxy_id", None),
+            positions=(
+                snap.positions + self._offset
+                if DILUTION.camera is not None
+                else None
+            ),
         )
         self._thin["frac"] = frac
         return mask
@@ -570,6 +584,12 @@ class GalaxyLayer:
         radii = galaxy_world_radii_rvir(
             snap.rvir, snap.mvir, scale=self._radius_scale
         )
+        chance = self._thin.get("frac", 1.0)
+        if isinstance(chance, np.ndarray) and mask is not None:
+            # A sample following the camera: each galaxy drawn covers the
+            # area of the ones it stands for (point-cloud level of detail,
+            # as Potree), so their light is kept without saturating.
+            radii = radii * np.maximum(chance[mask], 1e-4) ** -_LOD_GROW
         eff_pos = snap.positions + self._offset
 
         # Every mode shares the same Structure composition (BH core, cold-gas
@@ -821,13 +841,18 @@ class GalaxyLayer:
             and int(np.count_nonzero(self._filter_mask)) < 0.7 * full.count
         )
         reuse = self._radius_scale == 1.0 and not thinned
-        # Dilution draws a fraction of the galaxies: see below.
-        frac = float(self._thin.get("frac", 1.0))
+        # Dilution draws a fraction of the galaxies (one number, or each
+        # galaxy's own chance when it follows the camera): see below.
+        frac = self._thin.get("frac", 1.0)
         key = (
             None if mask is None else hash(np.packbits(mask).tobytes()),
             self._radius_scale,
             reuse,
-            frac,
+            (
+                hash(frac.tobytes())
+                if isinstance(frac, np.ndarray)
+                else float(frac)
+            ),
         )
         if full is self._dim_snap and key == self._dim_key:
             return self._dim_cached
@@ -841,7 +866,11 @@ class GalaxyLayer:
                 )
             n = full.crowding if mask is None else full.crowding[mask]
         dim = np.minimum(1.0, (n / _CROWD_FREE) ** -_CROWD_POWER)
-        if frac < 1.0:
+        if isinstance(frac, np.ndarray):
+            # (Following the camera, a galaxy drawn is enlarged instead, to
+            # cover the ones it stands for: _redraw.)
+            pass
+        elif frac < 1.0:
             # Each galaxy drawn stands for 1/frac of them: as bright as
             # they were together (colours still clip at full).
             dim = dim / frac

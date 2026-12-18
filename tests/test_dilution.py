@@ -86,13 +86,16 @@ def test_full_detail_draws_everything_then_puts_the_sample_back(monkeypatch):
             calls.append(dl.DILUTION.active)
 
     scene = SimpleNamespace(
-        _models={"m": SimpleNamespace(galaxy_layer=Layer(), halo_layer=None)}
+        _models={
+            "m": SimpleNamespace(galaxy_layer=Layer(), halo_layer=Layer())
+        }
     )
     monkeypatch.setattr(dl.DILUTION, "enabled", True)
     with dl.full_detail(scene):
         assert not dl.DILUTION.active
     assert dl.DILUTION.active
-    assert calls == [False, True]  # drawn in full, then the sample again
+    # Galaxies and haloes drawn in full, then the sample again.
+    assert calls == [False, False, True, True]
 
 
 def test_full_frames_fall_back_to_the_shown_frame():
@@ -126,6 +129,11 @@ def test_the_app_wiring_runs(mini_par_path, monkeypatch):
         state.dilute = True
         state.flush()
         assert dl.DILUTION.enabled and dl.DILUTION.target == 5
+        # The sample follows the real camera, haloes as well as galaxies.
+        assert dl.DILUTION.camera is not None
+        m = scene.active_model
+        for layer in (m.galaxy_layer, m.halo_layer):
+            assert isinstance(layer._thin.get("p"), np.ndarray)
         for fn in callbacks:
             fn()
         state.snap_num = scene.active_model.current_snap - 1
@@ -138,3 +146,59 @@ def test_the_app_wiring_runs(mini_par_path, monkeypatch):
         dl.DILUTION.switch_off()
         for m in scene._models.values():
             m.loader.shutdown()
+
+
+def _cloud(n=200_000, seed=1):
+    rng = np.random.default_rng(seed)
+    return rng.uniform(0, 100, (n, 3)).astype(np.float32)
+
+
+def test_the_sample_follows_the_camera(d):
+    """Seen from inside the box: near galaxies all drawn, far ones thinned,
+    the budget kept, and fewer drawn behind the camera than ahead."""
+    pos = _cloud()
+    snap = SimpleNamespace(count=len(pos))
+    d.switch_on(1)
+    d.target = 20_000
+    d.look_from((50, 50, 50), (50, 50, 100), 30)
+    keep, p = d.thin({}, snap, None, np.arange(len(pos)) + 1, positions=pos)
+    assert isinstance(p, np.ndarray) and len(p) == len(pos)
+    assert abs(keep.sum() - 20_000) < 0.05 * 20_000
+    dist = np.linalg.norm(pos - 50, axis=1)
+    in_view = (pos[:, 2] - 50) / np.maximum(dist, 1e-6) > np.cos(
+        np.radians(20)
+    )
+    near = (dist < 10) & in_view
+    assert near.any() and np.all(p[near] == 1) and np.all(keep[near])
+    far = (dist > 40) & in_view
+    assert p[far].max() < 0.5  # thinned: everything within ~20 drawn
+    behind = (dist > 20) & (pos[:, 2] < 40)
+    assert keep[behind].mean() < keep[far & (dist < 45)].mean() * 2
+
+
+def test_moving_closer_only_adds_galaxies(d):
+    pos = _cloud()
+    snap = SimpleNamespace(count=len(pos))
+    ids = np.arange(len(pos)) + 1
+    d.switch_on(1)
+    d.target = 20_000
+    owner: dict = {}
+    d.look_from((50, 50, -50), (50, 50, 50), 30)
+    far, p_far = d.thin(owner, snap, None, ids, positions=pos)
+    d.look_from((50, 50, -10), (50, 50, 50), 30)
+    near, p_near = d.thin(owner, snap, None, ids, positions=pos)
+    # The same draw for every galaxy: one with a higher chance stays drawn.
+    up = p_near >= p_far
+    assert np.all(near[up] | ~far[up])
+
+
+def test_each_drawn_galaxy_stands_for_one_over_its_chance(d):
+    pos = _cloud(50_000)
+    snap = SimpleNamespace(count=len(pos))
+    d.switch_on(1)
+    d.target = 5_000
+    d.look_from((50, 50, 0), (50, 50, 50), 30)
+    keep, p = d.thin({}, snap, None, np.arange(len(pos)) + 1, positions=pos)
+    # Light kept: the drawn galaxies, each brightened by 1/p, total about
+    # as many as there are.
+    assert abs(float(np.sum(1 / p[keep])) / len(pos) - 1) < 0.1

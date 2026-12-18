@@ -44,6 +44,7 @@ class HaloLayer:
         self._filter_mask: np.ndarray | None = None
         self._slice_mask: np.ndarray | None = None  # lightcone redshift cut
         self._offset: np.ndarray = np.zeros(3, dtype=np.float32)
+        self._thin: dict = {}  # dilution's cache
 
     # ------------------------------------------------------------------
     # Public API
@@ -155,8 +156,27 @@ class HaloLayer:
             self._clear_actors()
             return
 
-        # Combined focus + filter mask
+        # Combined focus + filter mask, then (dilution following the
+        # camera) a sample of those, each halo kept enlarged to cover the
+        # ones it stands for, as the galaxies (GalaxyLayer._redraw).
         mask = self._combined_mask()
+        chance = None
+        from visage.scene.dilution import DILUTION
+
+        if (
+            DILUTION.active
+            and DILUTION.camera is not None
+            and (mask is None or len(mask) == snap.count)
+        ):
+            keep, p = DILUTION.thin(
+                self._thin,
+                snap,
+                mask,
+                None,
+                positions=snap.positions + self._offset,
+            )
+            if isinstance(p, np.ndarray):
+                mask, chance = keep, p[keep]
         if mask is not None and len(mask) == snap.count:
             from visage.io.halo_reader import HaloSnapshot as _HS
 
@@ -174,6 +194,10 @@ class HaloLayer:
 
         colors = self._compute_colors(snap)
         radii = halo_world_radii(snap.masses)
+        if chance is not None:
+            # Alpha-blended, the haze keeps its look when each halo kept
+            # covers the area of the ones it stands for.
+            radii = radii * np.maximum(chance, 1e-4) ** -0.5
 
         # Full rebuild every redraw — the layered NFW-style stack has
         # three actors per halo population so the in-place fast-path
