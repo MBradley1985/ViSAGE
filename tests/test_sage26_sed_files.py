@@ -113,3 +113,21 @@ def test_a_box_galaxys_young_and_old_colours(tmp_path):
     assert young[1] > 1 > young[0]  # blue: more B, less I than V
     assert old[0] > 1 > old[1]
     assert galaxy_young_old(first, 4, snap_num=62) == ((), ())
+
+
+def test_box_sed_columns_are_read_only_when_used(tmp_path):
+    from visage.io.galaxy_reader import box_sed
+
+    first = _run(tmp_path)
+    mags, _ = box_sed(first, 63, np.array([1, 4, 5]))
+    col = mags["mag_rest_sdss_r"]
+    assert not col.loaded
+    assert col[1] == -20.0 and not col.loaded  # one row: read alone
+    np.testing.assert_array_equal(np.asarray(col), [-19, -20, -19])
+    assert col.loaded
+    shared: dict = {}
+    a = col.subset(np.array([True, False, True]), shared)
+    b = mags["mag_rest_2mass_ks"].subset(np.array([True, False, True]), shared)
+    assert a.rows is b.rows  # one copy of the rows for every column
+    np.testing.assert_array_equal(np.asarray(a), [-19, -19])
+    assert not b.loaded and len(b) == 2

@@ -665,6 +665,9 @@ def _app(par: str, n_jobs: int | None) -> dict:
     asyncio.run(main())
     out["peak_rss_gb"] = _peak_rss_gb()
     scene.active_model.loader.shutdown()
+    from visage import procs
+
+    procs.cleanup()  # as the app closes: HD's pool and the rest
     return out
 
 

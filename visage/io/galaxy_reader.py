@@ -246,11 +246,16 @@ class GalaxySnapshot:
             if isinstance(v, np.ndarray) and len(v) == n:
                 v = v[mask]
             elif isinstance(v, dict):
+                shared: dict = {}
                 v = {
                     k: (
-                        a[mask]
-                        if isinstance(a, np.ndarray) and len(a) == n
-                        else a
+                        a.subset(mask, shared)
+                        if hasattr(a, "subset") and len(a) == n
+                        else (
+                            a[mask]
+                            if isinstance(a, np.ndarray) and len(a) == n
+                            else a
+                        )
                     )
                     for k, a in v.items()
                 }
@@ -1174,25 +1179,28 @@ def box_sed(hdf5_path, snap_num: int, indices) -> tuple[dict, dict]:
     """SAGE26's SED (MentariSEDOn) of these rows: its magnitudes (Mag_<band>,
     absolute, rest frame, through the dust) as ``mag_rest_<band>`` in
     ViSAGE's band names, and its dust and infrared columns; ({}, {}) when
-    the run has no SED files."""
+    the run has no SED files.  Each column is a SedColumn: only listed now,
+    read when used (visage.io.sed_columns)."""
     from visage.io.sage_files import open_sed_snapshot
+    from visage.io.sed_columns import SedColumn
     from visage.sed.filters import mentari_band
 
     mags: dict = {}
     other: dict = {}
+    rows = np.asarray(indices)
     try:
         with open_sed_snapshot(hdf5_path, snap_num) as grp:
             if grp is None:
                 return mags, other
-            rows = np.asarray(indices)
-            for name in grp:
-                if name.startswith("Mag_"):
-                    col = np.asarray(grp[name][:], dtype=np.float32)
-                    mags[f"mag_rest_{mentari_band(name[4:])}"] = col[rows]
-                elif name in SAGE_SED_COLUMNS:
-                    other[name] = np.asarray(grp[name][:], np.float32)[rows]
+            names = list(grp)
     except (OSError, KeyError):
         return {}, {}
+    for name in names:
+        col = SedColumn(hdf5_path, snap_num, name, rows)
+        if name.startswith("Mag_"):
+            mags[f"mag_rest_{mentari_band(name[4:])}"] = col
+        elif name in SAGE_SED_COLUMNS:
+            other[name] = col
     return mags, other
 
 
