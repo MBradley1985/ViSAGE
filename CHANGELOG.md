@@ -10,6 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The galaxy cache (`visage --index` / `--prepare`) also holds what drawing a snapshot reads next: its gas, bulge, star formation, motion and the activity markers, 18 columns that were read from every rank file at each snapshot change (27-37 s of miniUchuu's 32 s on Lustre). The cache is about 2.5 times larger (112 bytes a galaxy) and is rebuilt once; the glow crowding already worked out is kept.
 - Big boxes (more than 4 M galaxies and haloes in a snapshot) open with level of detail on, before anything is drawn: drawing all of miniUchuu's 20 M galaxies and 24 M haloes took 23 s a frame on an OzSTAR CPU node (software OpenGL) and minutes to the first frame. The budget is 2 M of each on a GPU and 50 k when drawing on the CPU; a click shows everything.
 - Draw a sample (big boxes) is now level of detail: every galaxy and halo near the camera is drawn and a thinner sample further away, each kept one enlarged to stand for the ones it replaces, chosen again when the view comes to rest. On a 9.6-million-galaxy box (mini-Millennium tiled to miniUchuu's size) it draws 1.5 M at 34 fps instead of 4-6 fps, matching the full view's brightness within 8% (haloes within 1%).
 

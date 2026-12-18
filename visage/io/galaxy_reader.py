@@ -760,10 +760,13 @@ class _ColumnSource:
         read, or a transient() block), else opened for this read."""
         from contextlib import nullcontext
 
+        from visage.io import galaxy_cache
+
         grp = self.__dict__.get("_grp") or _open_groups().get(id(self))
         if grp is None:
             grp = snapshot_group(self.path, self.snap_num)
-        return nullcontext(grp)
+        cached = galaxy_cache.cached_file(self.path, self.snap_num)
+        return nullcontext(grp if cached is None else _Cached(cached, grp))
 
     def _raw(self, grp, name, rows, dtype):
         if name in grp:
@@ -823,6 +826,30 @@ class _ColumnSource:
     def extra(self, name: str, rows) -> np.ndarray:
         with self._open() as grp:
             return read_rows(grp[name], rows)
+
+
+class _Cached:
+    """A snapshot group whose columns come from its cache file when that
+    holds them (a few large reads), else from the run's files: the same
+    values."""
+
+    def __init__(self, cached, grp) -> None:
+        self._cached = cached
+        self._grp = grp
+
+    def __getitem__(self, name):
+        if name in self._cached:
+            return self._cached[name]
+        return self._grp[name]
+
+    def __contains__(self, name) -> bool:
+        return name in self._grp
+
+    def __iter__(self):
+        return iter(self._grp)
+
+    def __getattr__(self, name):
+        return getattr(self._grp, name)
 
 
 # Snapshot groups held open by the current thread (GalaxySnapshot.transient),

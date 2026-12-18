@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,10 +26,12 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-VERSION = 1
-# What loading a snapshot reads (galaxy_reader.load_galaxy_snapshot); the
-# columns read later on demand (colour by a property) still come from the
-# run's own files.
+VERSION = 2
+CROWDING_VERSION = 1
+# What loading a snapshot reads (galaxy_reader.load_galaxy_snapshot), and
+# what drawing it reads next (its gas, bulge, star formation, motion and
+# the activity markers); the columns read later on demand (colour by
+# another property) still come from the run's own files.
 COLUMNS = (
     "Mvir",
     "Type",
@@ -39,6 +42,25 @@ COLUMNS = (
     "Rvir",
     "GalaxyIndex",
     "CentralGalaxyIndex",
+    # Drawn
+    "ColdGas",
+    "HotGas",
+    "CGMgas",
+    "BulgeMass",
+    "SfrDisk",
+    "SfrBulge",
+    "StarFormationRate",
+    "Velx",
+    "Vely",
+    "Velz",
+    "CentralMvir",
+    "BlackHoleMass",
+    "IntraClusterStars",
+    "mergeType",
+    "QuasarModeBHaccretionMass",
+    "FFBRegime",
+    "Heating",
+    "OutflowRate",
 )
 
 
@@ -82,6 +104,34 @@ def is_current(path: Path, srcs: list) -> bool:
             )
     except (OSError, KeyError, ValueError):
         return False
+
+
+_OPEN: dict = {}  # path -> (sources, open file), for the reads drawing makes
+_OPEN_MAX = 4
+_open_lock = threading.Lock()
+
+
+def cached_file(first: str | Path, snap: int):
+    """The snapshot's cache file, kept open for the column reads that
+    follow loading, if it is current; else None."""
+    path = str(snap_path(first, snap))
+    srcs = sources(first)
+    with _open_lock:
+        hit = _OPEN.get(path)
+        if hit is not None:
+            if hit[0] == srcs and hit[1].id.valid:
+                return hit[1]
+            _OPEN.pop(path)[1].close()
+        if not is_current(Path(path), srcs):
+            return None
+        try:
+            f = h5py.File(path, "r")
+        except OSError:
+            return None
+        while len(_OPEN) >= _OPEN_MAX:
+            _OPEN.pop(next(iter(_OPEN)))[1].close()
+        _OPEN[path] = (srcs, f)
+        return f
 
 
 @contextmanager
@@ -178,7 +228,7 @@ def write_crowding(first, snap, key, indices, crowding) -> Path:
         with h5py.File(tmp, "w") as f:
             f.create_dataset("indices", data=np.asarray(indices))
             f.create_dataset("crowding", data=np.asarray(crowding))
-            f.attrs["version"] = VERSION
+            f.attrs["version"] = CROWDING_VERSION
             f.attrs["cuts"] = key
             f.attrs["sources"] = json.dumps(sources(first))
         os.replace(tmp, path)
@@ -197,7 +247,7 @@ def read_crowding(first, snap, key, indices) -> np.ndarray | None:
     try:
         with h5py.File(path, "r") as f:
             if (
-                int(f.attrs.get("version", 0)) != VERSION
+                int(f.attrs.get("version", 0)) != CROWDING_VERSION
                 or f.attrs.get("cuts") != key
                 or json.loads(f.attrs["sources"]) != sources(first)
             ):

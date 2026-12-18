@@ -92,3 +92,26 @@ def test_a_changed_run_is_read_from_its_files(run):
     assert (
         np.asarray(_load(cfg, table, first, snaps[-1]).positions)[:, 0] != -1
     ).any()
+
+
+def test_drawn_columns_come_from_the_cache(run):
+    """What drawing reads after loading (the gas) is read from the cache
+    file too, while it matches the run; from the run's files once not."""
+    import h5py
+
+    cfg, table, first = run
+    snap = written_snapshots(first)[-1]
+    raw = np.asarray(_load(cfg, table, first, snap).cold_gas)
+    galaxy_cache.build(first, [snap])
+    path = galaxy_cache.snap_path(first, snap)
+    with h5py.File(path, "r+") as f:
+        f["ColdGas"][...] = 7.0  # spoiled: shows where it was read
+    galaxy_cache._SOURCES.clear()
+    cached = np.asarray(_load(cfg, table, first, snap).cold_gas)
+    np.testing.assert_allclose(cached, 7.0e10 / cfg.hubble_h, rtol=1e-6)
+    st = os.stat(first)
+    os.utime(first, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    galaxy_cache._SOURCES.clear()
+    np.testing.assert_array_equal(
+        np.asarray(_load(cfg, table, first, snap).cold_gas), raw
+    )
