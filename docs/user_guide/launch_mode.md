@@ -54,9 +54,8 @@ What **Install** does:
   serial build when there's no MPI compiler. On Debian/Ubuntu/WSL the build is
   pointed at the system HDF5.
 - **LightSAGE:** the libraries its tools need (CMake, Boost and HDF5, through
-  Homebrew on macOS or apt inside WSL), the photometry packages (`fsps`,
-  `astropy`) and the FSPS stellar libraries they read (into `~/.visage/fsps`
-  when `SPS_HOME` isn't set; about 1 GB), then the two tools, `sage2kdtree` and
+  Homebrew on macOS or apt inside WSL), astropy for the photometry (the
+  galaxies' light itself comes from SAGE26's SED files), then the two tools, `sage2kdtree` and
   `cli_lightcone`. SAGE itself is never built from LightSAGE: ViSAGE feeds it
   your SAGE26 output.
 - **SAGEswarm:** its Python packages (`requirements.txt`). It runs SAGE26, so
@@ -73,11 +72,12 @@ What **Install** does:
   MPI (`mpirun -np N`). MPI is offered when `mpirun` is installed and SAGE26 was
   built with it; otherwise the row says why.
 - **LightSAGE:** which model to build from: a SAGE26 model or a MIMIC box
-  (see [MIMIC](mimic.md#lightcones)). Models without saved star-formation
-  histories are greyed out: they can't have photometry, so choosing one
-  switches photometry off and the surveys and light with it. Then how much sky
-  and how deep (presets, or Custom), the surveys to observe it with, and the
-  light: photometry, dust, infrared glow, emission lines, disk & bulge.
+  (see [MIMIC](mimic.md#lightcones)). Models without SAGE26's spectra (a
+  run with `MentariSEDOn 1` and `MentariOutput 2`) are greyed out: they can't
+  have photometry, so choosing one switches photometry off and the surveys
+  with it. Then how much sky and how deep (presets, or Custom), the surveys to
+  observe it with, and whether to add emission lines and survey noise. The
+  light itself, dust included, is SAGE26's.
   A DarkSAGE or DustySAGE run is refused.
 - **SAGEswarm:** the observations to match (each constraint, grouped), how hard
   to search (particles × iterations, with the number of SAGE26 runs that

@@ -24,6 +24,73 @@ _SAGESWARM_REPO = "https://github.com/MBradley1985/SAGEswarm.git"
 # patches/lightsage/ still apply to one that hasn't been.
 _LIGHTSAGE_REPO = "https://github.com/MBradley1985/LightSAGE"
 _LIGHTSAGE_UPSTREAM = "https://github.com/sage-home/sage-lightcone"
+# The fork's first release that reads SAGE26's SED files (and takes any
+# snapshots a run wrote): a checkout without it can't make ViSAGE's cones.
+_LIGHTSAGE_MIN_TAG = "visage-11"
+
+
+def lightsage_follow_fork(lc: str | Path) -> bool:
+    """Point a LightSAGE checkout of upstream at ViSAGE's fork (upstream kept
+    as the remote 'upstream'); True when it did.  The wizard's own,
+    _lc_follow_fork, says so in its terminal."""
+    import subprocess
+
+    def git(*args) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(lc), *args], capture_output=True, text=True
+        )
+
+    try:
+        url = git("remote", "get-url", "origin").stdout.strip()
+        if url.removesuffix(".git").rstrip("/").lower() != (
+            _LIGHTSAGE_UPSTREAM.lower()
+        ):
+            return False
+        git("remote", "set-url", "origin", _LIGHTSAGE_REPO)
+        if git("remote", "get-url", "upstream").returncode != 0:
+            git("remote", "add", "upstream", _LIGHTSAGE_UPSTREAM)
+        return True
+    except OSError:
+        return False
+
+
+def lightsage_too_old(
+    lc: str | Path,
+    fix: str = "On the LightSAGE page: Check for update, then Update, then "
+    "Install.",
+) -> str:
+    """Why the LightSAGE checkout at `lc` can't make ViSAGE's lightcones
+    ("" when it can): it isn't the fork, or predates _LIGHTSAGE_MIN_TAG.
+    A copy that isn't a git checkout can't be told: ""."""
+    import subprocess
+
+    def git(*args) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(lc), *args], capture_output=True, text=True
+        )
+
+    try:
+        if git("rev-parse", "--git-dir").returncode != 0:
+            return ""
+        tag = git(
+            "rev-parse", "-q", "--verify", f"{_LIGHTSAGE_MIN_TAG}^{{commit}}"
+        )
+        if tag.returncode != 0 or (
+            git(
+                "merge-base", "--is-ancestor", tag.stdout.strip(), "HEAD"
+            ).returncode
+            != 0
+        ):
+            return (
+                f"This LightSAGE ({lc}) isn't ViSAGE's fork at "
+                f"{_LIGHTSAGE_MIN_TAG} or later ({_LIGHTSAGE_REPO}), which "
+                "carries SAGE26's light into the cone and takes any snapshots "
+                f"a run wrote. {fix}"
+            )
+    except OSError:
+        return ""
+    return ""
+
 
 import html as _html_mod
 import re as _re
@@ -1147,6 +1214,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         proc = self._run_proc
         if proc is None or proc.poll() is not None:
             return
+        self._run_cancelled = True
         try:
             proc.interrupt()
             self._emit("^C  — interrupt sent to the running process", "warn")
@@ -1708,6 +1776,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._sw_dir = self._find_sageswarm()
         self._sw_sage_bin = self._locate_sage_bin()
         self._lc_dir = self._find_sagelightcone()
+        # A checkout of upstream follows ViSAGE's fork from now on, so its
+        # Update brings the fork.
+        await self._lc_follow_fork(self._lc_dir)
         compiled = (
             self._sage26_compiled(self._sage26_dir)[0]
             if self._sage26_dir
@@ -1723,6 +1794,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sagelightcone": {
                 "dir": self._lc_dir,
                 "ready": built,
+                "too_old": bool(
+                    self._lc_dir and lightsage_too_old(self._lc_dir)
+                ),
                 "n": len(self._discover_lightcones()),
             },
             "sageswarm": {
@@ -1766,6 +1840,8 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
                 ("Installed", True) if st["ready"] else ("Not compiled", False)
             )
         if mode == "sagelightcone":
+            if st.get("too_old"):
+                return "Update needed", False
             return ("Installed", True) if st["ready"] else ("Not built", False)
         return "Installed", True
 
@@ -1826,7 +1902,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sagelightcone": {
                 "run": "Configure and build a lightcone",
                 "load": "Open an existing lightcone",
-                "install": "Libraries, photometry (FSPS) and the two tools",
+                "install": "Libraries, photometry (astropy) and the two tools",
             },
             "sageswarm": {
                 "run": "Configure and run a calibration",
@@ -3136,7 +3212,15 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         # Watch the PSO output directory (from run_pso.sh) for plot PNGs.
         watch_dir = self._sw_output_dir()
         self._start_plot_watch(watch_dir)
-        rc = await self._run_cmd(["bash", _SW_RUN_SCRIPT], cwd=self._sw_dir)
+        # run_pso.sh calls python3: ViSAGE's own, which has SAGEswarm's
+        # packages (Install), not whichever python3 comes first on PATH.
+        env = None
+        shims = terminal.python_shim_dir() if os.name != "nt" else None
+        if shims:
+            env = {"PATH": shims + os.pathsep + os.environ.get("PATH", "")}
+        rc = await self._run_cmd(
+            ["bash", _SW_RUN_SCRIPT], cwd=self._sw_dir, env=env
+        )
         # Final sweep to catch plots written just before exit, then stop.
         self._scan_plots(watch_dir)
         self._stop_plot_watch()
@@ -3843,6 +3927,14 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._st.flush()
         if not self._lc_dir:
             self._emit("LightSAGE directory not set.", "err")
+            self._set_choices([self._back_choice("lc_back_scan")])
+            return
+        # Upstream, or an old fork, can't read SAGE26's SED files or a run
+        # without every snapshot: say so now rather than fail part way.
+        await self._lc_follow_fork(Path(self._lc_dir))
+        why = lightsage_too_old(self._lc_dir)
+        if why:
+            self._emit(why, "err")
             self._set_choices([self._back_choice("lc_back_scan")])
             return
 

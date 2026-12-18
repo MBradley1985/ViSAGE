@@ -92,3 +92,41 @@ def test_an_upstream_checkout_moves_to_the_fork(tmp_path):
     said.clear()
     asyncio.run(follow(wiz, lc))  # already the fork: nothing more
     assert not said
+
+
+def test_a_lightsage_before_the_fork_release_is_refused(tmp_path):
+    """A cone needs the fork at _LIGHTSAGE_MIN_TAG or later (SAGE26's light,
+    any snapshots); upstream or an older fork is refused before it runs."""
+    from visage.wizard import controller as c
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, capture_output=True)
+
+    assert c.lightsage_too_old(tmp_path) == ""  # not a checkout: can't tell
+    git("init", "-q")
+    git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "upstream",
+    )
+    why = c.lightsage_too_old(tmp_path, "Update it.")
+    assert c._LIGHTSAGE_MIN_TAG in why and why.endswith("Update it.")
+    git("tag", c._LIGHTSAGE_MIN_TAG)
+    git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "later",
+    )
+    assert c.lightsage_too_old(tmp_path) == ""

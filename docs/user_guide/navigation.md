@@ -62,6 +62,10 @@ The rail's **Info** button opens the card:
 | `B` / `Shift+B` | Back / forward |
 | `Esc` | Cancel an HD build, or leave HD |
 
+## Big boxes: Draw a sample
+
+A box with more than 4 M galaxies and haloes in a snapshot opens with **Draw a sample** (Structure tab) ticked: every galaxy and halo near the camera is drawn and a thinner sample further away, each kept one enlarged to stand for the ones it replaces, so the view's brightness matches the full one. The sample is chosen again whenever the view comes to rest, and the note under the checkbox says how many are drawn. The budget is 2 M of each on a GPU and 50 k when drawing on the CPU (an HPC node without a GPU). Untick it to draw everything; screenshots, recordings, plots and exports always use every galaxy.
+
 ## Environment filter and Find
 
 The **Environment filter** at the end of the Structure tab shows only galaxies in the ticked environments, as Van Kempen et al. (2024) classify galaxies in 2dFGRS and GAMA:

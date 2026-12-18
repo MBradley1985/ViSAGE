@@ -123,8 +123,10 @@ def local_sample(req: dict, rows: np.ndarray) -> cat.Sample:
     area = cat.cone_area(read("ra"), read("dec"))
     volume = None
     if req["has_volume"]:
+        # The cone's volume out to the depth it reaches, not past it.
+        z_hi = min(float(req["zmax"]), float(np.max(z)))
         volume = cat.shell_volume(
-            area, req["zmin"], req["zmax"], h, req["omega_m"], req["omega_l"]
+            area, req["zmin"], z_hi, h, req["omega_m"], req["omega_l"]
         )
     s = cat.Sample(read, pick, h, float(np.median(z[pick])), volume)
     s.area = area

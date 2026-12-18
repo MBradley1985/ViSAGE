@@ -28,6 +28,8 @@ import sys
 import threading
 import time
 
+from pathlib import Path
+
 from visage import procs
 
 IS_WINDOWS = sys.platform == "win32"
@@ -380,3 +382,50 @@ class _PipeProcess(TerminalProcess):
                 f.close()
             except Exception:
                 pass
+
+
+def python_shim_dir() -> str | None:
+    """Create a bin dir of python/python3/pip/pip3 shims pointing at the
+    interpreter running ViSAGE, so the Console's `python3` (etc.) sees all
+    of ViSAGE's installed packages (h5py, numpy, scipy, matplotlib, …)
+    rather than whatever the login shell's default python happens to be."""
+    exe = sys.executable
+    if not exe:
+        return None
+    shim = Path.home() / ".visage" / "shims"
+    if sys.platform == "win32":
+        # Windows: .cmd shims (symlinks need admin rights there), and a
+        # python3 that beats the Microsoft Store stub of the same name.
+        try:
+            shim.mkdir(parents=True, exist_ok=True)
+            for _name, _args in (
+                ("python3", ""),
+                ("pip", " -m pip"),
+                ("pip3", " -m pip"),
+            ):
+                (shim / f"{_name}.cmd").write_text(
+                    f'@"{exe}"{_args} %*\r\n', encoding="utf-8"
+                )
+        except OSError:
+            return None
+        return str(shim)
+    try:
+        shim.mkdir(parents=True, exist_ok=True)
+        for _name in ("python", "python3"):
+            link = shim / _name
+            try:
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(exe)
+            except OSError:
+                pass
+        for _name in ("pip", "pip3"):
+            f = shim / _name
+            try:
+                f.write_text(f'#!/bin/sh\nexec "{exe}" -m pip "$@"\n')
+                f.chmod(0o755)
+            except OSError:
+                pass
+    except OSError:
+        return None
+    return str(shim)

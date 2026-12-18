@@ -36,6 +36,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A spectrum plot's credit line (models and dust) wraps instead of running off the right edge.
+- A lightcone's rest-frame luminosity functions (and anything else per volume) were 5-10 times low for a cone shallower than the Plotting tab's z range (0-0.2): the volume was the range's, not the cone's. It now stops at the cone's depth, and the tab's range starts at it.
+- The colour-magnitude and colour-colour diagrams and the rest-frame luminosity functions were greyed out for catalogues with SAGE26's `Mag_*` (a cone, or a box's SED files): the tab looked for ViSAGE's old `mag_rest_*` names.
+- The Survey view (survey catalogue, catalogue export, fibre spectra) works on cones whose light is SAGE26's: with no disk and bulge magnitudes, the total is shared by bulge-to-total stellar mass, as the mock images already did.
+- ViSAGE uses its LightSAGE fork everywhere: an upstream checkout follows the fork when ViSAGE finds it (on the HPC menu's update too), the LightSAGE card says "Update needed" until it holds release `visage-11` or later, and a lightcone isn't started with an older one (it can't carry SAGE26's light, or a run without every snapshot).
+- SAGEswarm runs with ViSAGE's own Python (where Install put its packages), not whichever `python3` comes first on the PATH.
+- A run's elapsed clock keeps counting while the run prints nothing (SAGEswarm's particles), and a run you cancel says "Cancelled." instead of "It stopped with an error (exit code -2)".
+
+- LightSAGE's setup greyed out models, and switched photometry off, by whether they saved star-formation histories; it is now by whether SAGE26 wrote its spectra (`MentariSEDOn 1`, `MentariOutput 2`), which photometry observes.
+- The README and the user guide no longer say photometry needs FSPS, and describe running big boxes on HPC: preparing a run, the galaxy cache, level of detail (Draw a sample) and viewing on a CPU node.
 - Opening a big box no longer waits on work nothing needs yet (miniUchuu on an OzSTAR CPU node, 194 s before the first frame): the Regions tab counts its region's galaxies only while it is open; in a Slurm job memory is read from the job's cgroup instead of walking every process on the node (1.5 s a call); the trees' cosmology is checked in one tree file, not all of them (512); and the filters' ranges for extra fields come from the first rank file, not all of them.
 - No "leaked semaphore objects" warning when ViSAGE closes: its last-resort exit releases what multiprocessing holds first.
 - Reading a run's rank files from Python fed on stdin (`python - <<EOF`) reads them one by one instead of failing (worker processes can't load a script with no file).

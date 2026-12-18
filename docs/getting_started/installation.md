@@ -13,25 +13,25 @@ cd ViSAGE
 pip install -e ".[dev]"
 ```
 
-## Optional: synthetic photometry (SED)
+## Optional: observing a lightcone's light
 
-The LightSAGE synthetic-photometry stage (forward-modelling AB magnitudes for
-lightcone galaxies, used by [Lightcone Mode](../user_guide/lightcone.md)'s
-Photometry tab) needs [FSPS](https://github.com/dfm/python-fsps) and astropy,
-which are **not** installed by default:
+Galaxy light comes from SAGE26 itself: run it with `MentariSEDOn 1` and
+`MentariOutput 2` (its Mentari post-processing; Triani et al. 2020, 2023) and
+it writes `model_sed_N.hdf5` beside each rank file, with each galaxy's
+magnitudes, dust and spectra. A box shows them as they are (SAGE26's `Mag_*`,
+colours, spectra); LightSAGE carries them into a lightcone. Observing a
+lightcone (observed-frame magnitudes through survey filters and the
+intergalactic medium, noise, mock images, spectra, fibre spectroscopy) needs
+astropy, which is **not** installed by default:
 
 ```bash
 pip install "sage-viewer[sed]"      # or, from source:  pip install -e ".[sed]"
 ```
 
-`python-fsps` also requires its stellar-population data, found through the
-`SPS_HOME` environment variable (see the python-fsps install docs).
-
-**Launch Mode does all of this for you:** LightSAGE's **Install** button
-installs `fsps` and `astropy` into ViSAGE's Python and, when `SPS_HOME` isn't
-set, downloads the FSPS stellar libraries (about 1 GB) into `~/.visage/fsps`,
-which ViSAGE then uses without `SPS_HOME`. Nothing else in ViSAGE depends on
-FSPS; the viewer and every other flow run without it.
+**Launch Mode does this for you:** LightSAGE's **Install** button installs
+astropy into ViSAGE's Python. There is no stellar-population code or data to
+install. Without SAGE26's SED files ViSAGE makes no magnitudes, spectra or
+mock images, and says why; nothing falls back.
 
 ## Verifying the install
 
@@ -137,9 +137,11 @@ ViSAGE into it (editable, so `git pull` updates it), and asks where SAGE26
 and LightSAGE live and which Slurm account and partition to use. Then it
 asks what you want to do: run a SAGE26 box, make a lightcone (cone,
 photometry and validation report), make a validation report, open ViSAGE on
-a compute node, or build the halo index. It writes the Slurm scripts, shows
-them with their resources for you to change, and submits them, chained so
-each stage waits for the one before.
+a compute node, or prepare a run for viewing. It writes the Slurm scripts,
+shows them with their resources for you to change, and submits them,
+chained so each stage waits for the one before. Everything works from the
+terminal alone; in an interactive session with a display, ViSAGE's start
+page offers the same tasks in the browser first.
 
 ```bash
 ./visage-hpc.sh watch           # the jobs it submitted, and their logs
@@ -155,6 +157,29 @@ ssh -N -L 8765:localhost:8765 -J you@login-node you@compute-node
 # then open http://localhost:8765
 ```
 
+**Big runs** (miniUchuu-sized: tens of millions of galaxies and haloes a
+snapshot):
+
+- **Prepare the run once** (`Prepare a run` in the menu, or
+  `visage --prepare --par run.par` in a batch job): the halo index, a galaxy
+  cache holding the columns that loading and drawing a snapshot read, and
+  every snapshot's glow crowding, kept in `visage_index/` beside the run's
+  output, one snapshot to a core. On a parallel filesystem (Lustre) this
+  turns tens of thousands of small reads per snapshot into a few large ones.
+  Viewing after only reads, so it fits a small allocation. The cache is
+  used only while the run's files are unchanged.
+- **Level of detail** comes on by itself when a snapshot holds more than
+  4 M galaxies and haloes: everything near the camera is drawn, and a thinner
+  sample further away, each kept point enlarged to stand for the ones it
+  replaces, chosen again whenever the view comes to rest. The budget is 2 M
+  of each on a GPU and 50 k when drawing on the CPU. Untick **Draw a
+  sample** (Structure tab) to draw everything. Screenshots, recordings,
+  plots and exports always use every galaxy.
+- **Viewing on a CPU node** (no GPU) draws with software OpenGL; ViSAGE
+  notices and skips anti-aliasing there.
+- **Memory:** in a Slurm job ViSAGE keeps within the job's own allocation
+  (its cgroup), what Slurm stops a job for.
+
 ## Dependencies
 
 | Package | Purpose |
@@ -169,4 +194,4 @@ ssh -N -L 8765:localhost:8765 -J you@login-node you@compute-node
 | joblib | Parallel halo file loading |
 | pywinpty | *Windows only* — real terminal for Launch Mode and the Console |
 | imageio-ffmpeg | *Windows only* — bundled ffmpeg for MOV recording |
-| fsps, astropy | *Optional* (`[sed]`) — synthetic photometry / SED synthesis |
+| astropy | *Optional* (`[sed]`) — observing a lightcone's light (photometry, mock images, spectra) |

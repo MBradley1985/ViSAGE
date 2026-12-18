@@ -294,6 +294,18 @@ def review(
 
 def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     from visage.io.par_reader import parse_par
+    from visage.wizard import controller as ctl
+
+    why = (
+        ctl.lightsage_too_old(
+            s.lightsage_dir, "Update it with 'Install / update tools'."
+        )
+        if s.lightsage_dir
+        else ""
+    )
+    if why:
+        ui.say(why)
+        return
 
     par = choose_par(ui, s)
     cfg = parse_par(par)
@@ -548,6 +560,14 @@ def do_update(ui: UI, s: tk.Settings, c: cl.Cluster) -> None:
             check=False,
         )
     else:
+        from visage.wizard import controller as ctl
+
+        if ctl.lightsage_follow_fork(ls):
+            ui.say(
+                f"LightSAGE now updates from ViSAGE's fork ({ctl._LIGHTSAGE_REPO});"
+                " upstream is kept as 'upstream'."
+            )
+        _git(str(ls), "fetch", "--tags", "origin")
         ui.say(_git(str(ls), "pull", "--ff-only") or "LightSAGE: no change")
     if ui.yes("Build LightSAGE now (with MPI when available)?", True):
         from visage.wizard import controller as ctl

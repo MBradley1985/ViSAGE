@@ -30,6 +30,14 @@ Drag it inward from the maximum to peel away the near side of the cone and see w
 
 ## Synthetic photometry (SED)
 
+The galaxies' light is SAGE26's own: a SAGE26 run with `MentariSEDOn 1`
+and `MentariOutput 2` writes each galaxy's magnitudes (`Mag_*`), dust and
+spectra, and LightSAGE carries them into the cone. The photometry stage
+observes those spectra at each galaxy's redshift, through the survey's filters
+and the intergalactic medium; the rest-frame magnitudes and colours are
+SAGE26's `Mag_*`. Without SAGE26's SED there are no magnitudes, spectra or
+mock images, and the tab says why.
+
 If the lightcone was built with photometry (see
 [Launch Mode → Setting up a run](launch_mode.md#setting-up-a-run)), Lightcone Mode adds a **Photometry** tab — a false-colour **image builder**.
 
@@ -85,22 +93,21 @@ smaller than the same galaxy's profile, which uses SAGE's disk radius.
 
 **Make spectrum** (in the Photometry tab) makes the
 selected galaxy's spectrum as it would be observed: f<sub>ν</sub> in µJy
-against observed wavelength, with rest wavelength along the top. It is made
-the way the cone's photometry was, with the same settings recorded in the
-file (IMF, recycling, metallicity, dust and its infrared glow, emission
-lines), so the catalogue's own magnitudes, marked as circles, sit on it. The
-stars' light without dust and the disk and bulge (when the cone has them) are
-drawn too. It passes through the intergalactic medium and starts at
+against observed wavelength, with rest wavelength along the top. It is
+SAGE26's own spectrum (its Mentari post-processing, carried into the cone by
+LightSAGE), observed the way the cone's photometry was, so the catalogue's own
+magnitudes, marked as circles, sit on it. The stars' light without dust
+(SAGE26's young and old stars) is drawn too. It passes through the intergalactic medium and starts at
 the rest-frame Lyman limit. The plot opens in a Library card and is saved in
 `sage_library/spectra/` as a PNG and a CSV table (rest and observed
 wavelength, the flux of each part, and the rest-frame L<sub>ν</sub>). A card
 shows what is being done and how far it has got, with a Cancel button. The
-first spectrum at each stellar metallicity takes about a minute while FSPS
-builds its stellar populations; later ones in the same session are
-immediate. Spectra are made in a separate worker process, so the viewer stays
-responsive while one builds. The cone needs its
-star-formation histories (`SFHMassDisk`/`SFHMassBulge`) and the run's
-scale-factor list on disk.
+spectrum takes a moment. Spectra are made in a separate worker process, so
+the viewer stays responsive while one builds. The cone needs SAGE26's spectra
+(`MentariOutput 2`) and the run's scale-factor list on disk.
+
+In a box, the Photometry tab's spectrum is SAGE26's as it wrote it: rest
+frame, at 10 pc, with its `Mag_*` marked.
 
 ## Camera
 

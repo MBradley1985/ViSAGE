@@ -749,14 +749,14 @@ class SetupRunMixin:
             chosen_sfh = True
             for m in self._lc_models():
                 out = Path(m["hdf5"]).parent
-                sfh = self._has_sfh(Path(m["hdf5"]))
+                sfh = self._has_light(Path(m["hdf5"]))
                 on = self._tc_path(out).rstrip("/") == cur_out.rstrip("/")
                 if on:
                     chosen_sfh = sfh
                 history = (
-                    "star-formation histories saved"
+                    "SAGE26's light saved"
                     if sfh
-                    else "no star-formation histories: no photometry"
+                    else "no SAGE26 spectra (MentariOutput 2): no photometry"
                 )
                 from visage.io.sage_files import no_lightcone
 
@@ -785,13 +785,15 @@ class SetupRunMixin:
                     "items": models,
                 }
             )
-            # Photometry needs each galaxy's star-formation history; a
-            # model that didn't save one (MIMIC never does) gets none.
+            # Photometry observes SAGE26's own spectra (its SED files,
+            # MentariOutput 2); a model without them (MIMIC never has them)
+            # gets none.
             no_light = (
                 None
                 if chosen_sfh
-                else "This model saved no star-formation histories, so "
-                "its lightcone has no photometry."
+                else "This model has no SAGE26 spectra (run SAGE26 with "
+                "MentariSEDOn 1 and MentariOutput 2), so its lightcone has "
+                "no photometry."
             )
             cur = {
                 k: _num(vals.get(k, {}).get("value"))
@@ -970,15 +972,20 @@ class SetupRunMixin:
             return [m["name"] for m in self._mimic_models()]
         return []
 
-    def _has_sfh(self, hdf5: Path) -> bool:
-        """True when the run saved star-formation histories (SAGE26's
-        SaveFullSFH), which photometry needs."""
+    def _has_light(self, hdf5: Path) -> bool:
+        """True when SAGE26 wrote its spectra beside the run (its SED files,
+        MentariSEDOn 1 with MentariOutput 2), which photometry observes."""
+        from visage.io.sage_files import galaxy_files, sed_file
+
         try:
             import h5py
 
-            with h5py.File(hdf5, "r") as h:
+            seds = [sed_file(p) for p in galaxy_files(hdf5)]
+            if not seds or any(p is None for p in seds):
+                return False
+            with h5py.File(seds[0], "r") as h:
                 snaps = [k for k in h.keys() if k.startswith("Snap_")]
-                return bool(snaps) and "SFHMassDisk" in h[snaps[0]]
+                return any("Spectrum" in h[k] for k in snaps)
         except Exception:
             return False
 
@@ -1036,7 +1043,7 @@ class SetupRunMixin:
             )
             if m is not None:
                 self._cfg_set(mode, self._lc_model_paths(m))
-                self._lc_photometry(mode, self._has_sfh(Path(m["hdf5"])))
+                self._lc_photometry(mode, self._has_light(Path(m["hdf5"])))
         elif what.startswith("preset:"):
             pv = next(
                 p[3] for p in _LC_PRESETS if p[0] == what[len("preset:") :]
@@ -1099,7 +1106,7 @@ class SetupRunMixin:
         return out
 
     def _lc_photometry(self, mode: str, sfh: bool) -> None:
-        """Photometry off for a model without star-formation histories; the
+        """Photometry off for a model without SAGE26's spectra; the
         user's own choice back for one with them."""
         vals = self._cfg_values(mode)
         cur = str(vals.get("SED_ENABLED", {}).get("value", "1")).strip()
@@ -1555,6 +1562,7 @@ class SetupRunMixin:
         self._wiz_buf = bytearray()
         self._push_bytes(b"\x1b[2J\x1b[3J\x1b[H")
         self._last_rc = None
+        self._run_cancelled = False
         info = dict(self._st.wiz_run)
         info["live_note"] = _LIVE_NOTE[mode]
         self._st.wiz_run = info
@@ -1568,7 +1576,19 @@ class SetupRunMixin:
             "sageswarm": self._step_sw_run,
             "mimic": self._step_mimic_run,
         }[mode]
-        await step()
+
+        async def _tick() -> None:
+            # The clock keeps counting while a run prints nothing
+            # (SAGEswarm's particles).
+            while True:
+                await asyncio.sleep(1.0)
+                self._run_publish(force=True)
+
+        ticker = asyncio.ensure_future(_tick())
+        try:
+            await step()
+        finally:
+            ticker.cancel()
         self._st.pso_gallery_show = False
         await self._run_finish(mode)
 
@@ -1641,6 +1661,9 @@ class SetupRunMixin:
         if rc is None and info["status"] == "running":
             info["status"] = "failed"
             info["error"] = "It didn't start: see the full terminal."
+        elif rc not in (0, None) and getattr(self, "_run_cancelled", False):
+            info["status"] = "failed"
+            info["error"] = "Cancelled."
         elif rc not in (0, None):
             info["status"] = "failed"
             info["error"] = (

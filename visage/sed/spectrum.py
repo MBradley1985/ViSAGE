@@ -460,16 +460,23 @@ def _plot(s: GalaxySpectrum, dpi: int, dark: bool) -> bytes:
             va="top",
             fontsize=8,
         )
-    fig.text(
-        0.01,
-        0.01,
+    import textwrap
+
+    # The credit, wrapped so it all fits the figure's width.
+    credit = textwrap.wrap(
         "SAGE26 (Mentari: Bruzual & Charlot 2003, Chabrier IMF)"
         + ("" if s.rest else " / LightSAGE")
         + f"; dust: {str(s.settings.get('Dust', 'none')).split(';')[0]}",
+        180,
+    )
+    fig.text(
+        0.01,
+        0.01,
+        "\n".join(credit),
         fontsize=6.5,
         color="0.6" if dark else "0.4",
     )
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.tight_layout(rect=(0, 0.015 + 0.018 * len(credit), 1, 1))
     buf = io.BytesIO()
     fig.savefig(buf, format="png")
     return buf.getvalue()
