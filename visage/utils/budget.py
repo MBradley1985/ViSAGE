@@ -15,6 +15,7 @@ much of the cap is in use.
 from __future__ import annotations
 
 import os
+import sys
 
 GB = 1024**3
 DEFAULT_GB = 4.0
@@ -202,11 +203,31 @@ def hd_mb() -> int:
     return max(0, int(free // 1024**2))
 
 
+def process_bytes(proc) -> int:
+    """Memory one process (a psutil.Process) holds.  On macOS its physical
+    footprint, what Activity Monitor shows and memory pressure counts:
+    the resident size also counts freed pages the allocator keeps for
+    reuse (an HD build worker: 1.6 GB resident, 0.15 GB footprint), which
+    the system takes back when it needs them.  Elsewhere the resident
+    size."""
+    if sys.platform == "darwin":
+        try:
+            import ctypes
+
+            buf = (ctypes.c_uint64 * 64)()  # rusage_info_v2 fits
+            lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+            if lib.proc_pid_rusage(int(proc.pid), 2, ctypes.byref(buf)) == 0:
+                return int(buf[9])  # ri_phys_footprint: after a 16-byte uuid
+        except Exception:
+            pass
+    return int(proc.memory_info().rss)
+
+
 def used_bytes() -> int:
     """Memory ViSAGE and every process it started are using now: in a
     Slurm job, what its cgroup holds that can't be given back (shared
     memory and tmpfs files count there, and the job is killed by that
-    count); else their resident set sizes summed; 0 if neither can be
+    count); else each one's process_bytes summed; 0 if neither can be
     read."""
     from visage import system
 
@@ -222,10 +243,10 @@ def used_bytes() -> int:
         import psutil
 
         me = psutil.Process()
-        total = me.memory_info().rss
+        total = process_bytes(me)
         for child in me.children(recursive=True):
             try:
-                total += child.memory_info().rss
+                total += process_bytes(child)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
     except Exception:  # psutil missing, or a process gone

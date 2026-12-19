@@ -62,3 +62,26 @@ def test_a_job_counts_its_cgroup(monkeypatch):
     assert budget.used_bytes() == 10 * 1024**4
     monkeypatch.setattr(system, "cgroup_memory_in_use", lambda: 0)
     assert budget.used_bytes() > 1  # its processes' own memory
+
+
+def test_process_memory_is_what_the_system_counts():
+    """On macOS a process's memory is its physical footprint (freed pages
+    the allocator keeps for reuse don't count); elsewhere its resident
+    size."""
+    import sys
+
+    import numpy as np
+    import psutil
+
+    from visage.utils import budget
+
+    me = psutil.Process()
+    kept = [np.ones(1_000_000) for _ in range(50)]
+    del kept[:45]  # ~360 MB freed, often kept resident by the allocator
+    got = budget.process_bytes(me)
+    rss = me.memory_info().rss
+    assert got > 0
+    if sys.platform == "darwin":
+        assert got <= rss * 1.05
+    else:
+        assert abs(got - rss) < 64 * 2**20
