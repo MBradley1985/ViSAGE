@@ -183,13 +183,24 @@ ssh -N -L 8765:localhost:8765 -J you@login-node you@compute-node
 snapshot):
 
 - **Prepare the run once** (`Prepare a run` in the menu, or
-  `visage --prepare --par run.par` in a batch job): the halo index, a galaxy
-  cache holding the columns that loading and drawing a snapshot read, and
-  every snapshot's glow crowding, kept in `visage_index/` beside the run's
-  output, one snapshot to a core. On a parallel filesystem (Lustre) this
-  turns tens of thousands of small reads per snapshot into a few large ones.
-  Viewing after only reads, so it fits a small allocation. The cache is
-  used only while the run's files are unchanged.
+  `visage --prepare --par run.par` in a batch job), kept in `visage_index/`
+  beside the run's output and used only while the run's files are
+  unchanged:
+  - the **halo index**, its scratch file on the node's own disk (`$JOBFS`)
+    when that has room;
+  - the **galaxy cache**, built the way SAGE26 writes its output under MPI:
+    one worker per rank file (`model_N.hdf5`), reading it front to back in
+    large reads into a lean copy of the columns that loading and drawing a
+    snapshot need. SAGE26 spreads every snapshot through every rank file in
+    small pieces, so on a parallel filesystem (Lustre) reading a snapshot
+    straight from the run is tens of thousands of small reads;
+  - every snapshot's **glow crowding**, one snapshot to a core.
+
+  Viewing after that only reads, so it fits a small allocation. The menu
+  sizes the prepare job from the run (memory from the largest rank file,
+  node-local disk from the trees; 8 cores by default). It prints how many
+  cores each stage kept busy. miniUchuu (64 rank files, ~20 M galaxies a
+  snapshot) on an OzSTAR CPU node with 8 cores: about 19 minutes.
 - **Level of detail** comes on by itself when a snapshot holds more than
   4 M galaxies and haloes: everything near the camera is drawn, and a thinner
   sample further away, each kept point enlarged to stand for the ones it
