@@ -185,10 +185,10 @@ def build_snapshot(first: str | Path, snap: int) -> Path | None:
     return path
 
 
-# A worker holds a snapshot's columns while it writes them: measured 1.14x
-# the columns' bytes (5 M rows, SAGE26's 8,192-row gzip chunks), with a
-# margin; and its own cost.
-WORKER_COPIES = 1.25
+# A worker holds a snapshot's columns while it writes them: measured 1.47x
+# the columns' bytes (5 M rows over 4 rank files, SAGE26's 8,192-row gzip
+# chunks; 1.14x from one file), with a margin; and its own cost.
+WORKER_COPIES = 1.6
 WORKER_BASE_BYTES = 256 * 1024**2
 
 
@@ -207,6 +207,16 @@ def _worker_bytes(first, snaps) -> int:
                 np.dtype(grp[n].dtype).itemsize for n in COLUMNS if n in grp
             )
     return int(WORKER_BASE_BYTES + WORKER_COPIES * rows * per_row)
+
+
+def _init_worker(parent: int) -> None:
+    """A cache worker: one core, reading its rank files itself (no pool
+    of its own: pools within pools multiply the memory)."""
+    from visage import procs
+
+    os.environ["VISAGE_CPUS"] = "1"
+    os.environ["VISAGE_RANK_READERS"] = "0"
+    procs.watch_parent(parent)
 
 
 def build_workers(first, snaps) -> int:
@@ -256,7 +266,7 @@ def build(first: str | Path, snaps, progress=None, workers=None) -> int:
     pool = ProcessPoolExecutor(
         max_workers=n,
         mp_context=mp.get_context("spawn"),
-        initializer=procs.watch_parent,
+        initializer=_init_worker,
         initargs=(os.getpid(),),
         max_tasks_per_child=1,  # each worker's memory returned after
     )

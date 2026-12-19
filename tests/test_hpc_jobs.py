@@ -848,10 +848,10 @@ def test_prepare_job_is_sized_from_the_run(tmp_path, monkeypatch):
     s.jobfs = True
     job = tasks.index_chain("/runs/mini.par", s).jobs[0]
     assert job.cpus == 8
-    # ~125% of 8 workers' peak, of which ViSAGE uses 85%.
-    assert job.memory_gb == 66
+    # 8 workers (sized with a margin), of which ViSAGE uses 85%.
+    assert job.memory_gb == 53
     assert job.tmp_gb == 44
     # A run that can't be read here: the old per-core sizing.
     monkeypatch.undo()
     job = tasks.index_chain(str(tmp_path / "none.par"), s).jobs[0]
-    assert (job.memory_gb, job.tmp_gb) == (39, 4)
+    assert (job.memory_gb, job.tmp_gb) == (31, 4)

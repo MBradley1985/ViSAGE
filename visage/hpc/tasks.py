@@ -789,8 +789,9 @@ def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
         "prepare",
         [f"python -m visage --prepare --par {_q(par)}"],
         cpus=cores,
-        # ViSAGE uses 85% of the job's memory; ~125% of the workers' peak.
-        memory_gb=int(-(-1.25 * worker * cores // 0.85)),
+        # The workers' sizes carry a margin, and ViSAGE uses 85% of the
+        # job's memory: ~125% of their measured peak.
+        memory_gb=int(-(-worker * cores // 0.85)),
         hours=0.5,
         tmp_gb=tmp if s.jobfs else 0,
         setup=setup_lines(s),
