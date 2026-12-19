@@ -25,13 +25,18 @@ def galaxy_mask(galaxies, fields: dict, state) -> np.ndarray:
     def _lgr(x):
         return np.log10(np.maximum(x, 1e-6))
 
-    def _apply(lo, hi, arr, mn, mx):
+    # `values` is a function giving the column, called only when the slider
+    # is active: a lean snapshot reads a column from disk when first used,
+    # so an untouched filter must not touch its column.
+    def _apply(lo, hi, values, mn, mx):
         if _active(lo, hi, mn, mx):
+            arr = values()
             g_mask.__iand__((arr >= float(lo)) & (arr <= float(hi)))
 
-    def _apply_nz(lo, hi, raw, mn, mx):
+    def _apply_nz(lo, hi, values, mn, mx):
         # Zero/negative raw values always pass (not "below range", just absent).
         if _active(lo, hi, mn, mx):
+            raw = values()
             log_v = np.log10(np.maximum(raw, 1e-30))
             g_mask.__iand__(
                 (raw <= 0) | ((log_v >= float(lo)) & (log_v <= float(hi)))
@@ -137,39 +142,39 @@ def galaxy_mask(galaxies, fields: dict, state) -> np.ndarray:
     # ── Conditional filters ────────────────────────────────────────────
     if fields.get("bh_mass", False):
         lo, hi = state.filter_gal_bhmass
-        _apply(lo, hi, _lg(galaxies.bh_mass), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.bh_mass), 0.0, 14.0)
 
     if fields.get("ics_mass", False):
         lo, hi = state.filter_gal_ics
-        _apply(lo, hi, _lg(galaxies.ics_mass), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.ics_mass), 0.0, 14.0)
 
     if fields.get("h2_mass", False):
         lo, hi = state.filter_gal_h2
-        _apply(lo, hi, _lg(galaxies.h2_mass), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.h2_mass), 0.0, 14.0)
 
     if fields.get("cgm_gas", False):
         lo, hi = state.filter_gal_cgmgas
-        _apply(lo, hi, _lg(galaxies.cgm_gas), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.cgm_gas), 0.0, 14.0)
 
     if fields.get("hot_gas", False):
         lo, hi = state.filter_gal_hotgas
-        _apply(lo, hi, _lg(galaxies.hot_gas), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.hot_gas), 0.0, 14.0)
 
     if fields.get("h1_gas", False):
         lo, hi = state.filter_gal_h1gas
-        _apply(lo, hi, _lg(galaxies.h1_gas), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.h1_gas), 0.0, 14.0)
 
     if fields.get("ejected_mass", False):
         lo, hi = state.filter_gal_ejected
-        _apply(lo, hi, _lg(galaxies.ejected_mass), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.ejected_mass), 0.0, 14.0)
 
     if fields.get("outflow_rate", False):
         lo, hi = state.filter_gal_outflow
-        _apply_nz(lo, hi, galaxies.outflow_rate, -6.0, 5.0)
+        _apply_nz(lo, hi, lambda: galaxies.outflow_rate, -6.0, 5.0)
 
     if fields.get("mass_loading", False):
         lo, hi = state.filter_gal_massload
-        _apply_nz(lo, hi, galaxies.mass_loading, -3.0, 5.0)
+        _apply_nz(lo, hi, lambda: galaxies.mass_loading, -3.0, 5.0)
 
     # Cooling and Heating are log10 erg/s already (0: none, always passes).
     # (A range from before, -7 to 7 as log10 "SAGE units", means no filter.)
@@ -184,71 +189,71 @@ def galaxy_mask(galaxies, fields: dict, state) -> np.ndarray:
 
     if fields.get("disk_radius", False):
         lo, hi = state.filter_gal_diskrad
-        _apply_nz(lo, hi, galaxies.disk_radius, -4.0, 1.0)
+        _apply_nz(lo, hi, lambda: galaxies.disk_radius, -4.0, 1.0)
 
     if fields.get("bulge_radius", False):
         lo, hi = state.filter_gal_bulgerad
-        _apply_nz(lo, hi, galaxies.bulge_radius, -4.0, 1.0)
+        _apply_nz(lo, hi, lambda: galaxies.bulge_radius, -4.0, 1.0)
 
     if fields.get("merger_bulge_mass", False):
         lo, hi = state.filter_gal_mb_mass
-        _apply(lo, hi, _lg(galaxies.merger_bulge_mass), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.merger_bulge_mass), 0.0, 14.0)
 
     if fields.get("merger_bulge_radius", False):
         lo, hi = state.filter_gal_mb_rad
-        _apply_nz(lo, hi, galaxies.merger_bulge_radius, -4.0, 1.0)
+        _apply_nz(lo, hi, lambda: galaxies.merger_bulge_radius, -4.0, 1.0)
 
     if fields.get("instability_bulge_mass", False):
         lo, hi = state.filter_gal_ib_mass
-        _apply(lo, hi, _lg(galaxies.instability_bulge_mass), 0.0, 14.0)
+        _apply(lo, hi, lambda: _lg(galaxies.instability_bulge_mass), 0.0, 14.0)
 
     if fields.get("instability_bulge_radius", False):
         lo, hi = state.filter_gal_ib_rad
-        _apply_nz(lo, hi, galaxies.instability_bulge_radius, -4.0, 1.0)
+        _apply_nz(lo, hi, lambda: galaxies.instability_bulge_radius, -4.0, 1.0)
 
     if fields.get("sfr_bulge", False):
         lo, hi = state.filter_gal_sfr_bulge
-        _apply(lo, hi, _lgr(galaxies.sfr_bulge), -6.0, 5.0)
+        _apply(lo, hi, lambda: _lgr(galaxies.sfr_bulge), -6.0, 5.0)
 
     if fields.get("sfr_disk", False):
         lo, hi = state.filter_gal_sfr_disk
-        _apply(lo, hi, _lgr(galaxies.sfr_disk), -6.0, 5.0)
+        _apply(lo, hi, lambda: _lgr(galaxies.sfr_disk), -6.0, 5.0)
 
     if fields.get("sfr_bulge_z", False):
         lo, hi = state.filter_gal_sfr_blg_z
-        _apply(lo, hi, _lgr(galaxies.sfr_bulge_z), -6.0, 1.0)
+        _apply(lo, hi, lambda: _lgr(galaxies.sfr_bulge_z), -6.0, 1.0)
 
     if fields.get("sfr_disk_z", False):
         lo, hi = state.filter_gal_sfr_dsk_z
-        _apply(lo, hi, _lgr(galaxies.sfr_disk_z), -6.0, 1.0)
+        _apply(lo, hi, lambda: _lgr(galaxies.sfr_disk_z), -6.0, 1.0)
 
     if fields.get("metals_cold_gas", False):
         lo, hi = state.filter_gal_met_cg
-        _apply(lo, hi, _lg(galaxies.metals_cold_gas), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_cold_gas), -2.0, 12.0)
 
     if fields.get("metals_stellar_mass", False):
         lo, hi = state.filter_gal_met_sm
-        _apply(lo, hi, _lg(galaxies.metals_stellar_mass), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_stellar_mass), -2.0, 12.0)
 
     if fields.get("metals_bulge_mass", False):
         lo, hi = state.filter_gal_met_bm
-        _apply(lo, hi, _lg(galaxies.metals_bulge_mass), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_bulge_mass), -2.0, 12.0)
 
     if fields.get("metals_hot_gas", False):
         lo, hi = state.filter_gal_met_hg
-        _apply(lo, hi, _lg(galaxies.metals_hot_gas), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_hot_gas), -2.0, 12.0)
 
     if fields.get("metals_ejected_mass", False):
         lo, hi = state.filter_gal_met_em
-        _apply(lo, hi, _lg(galaxies.metals_ejected_mass), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_ejected_mass), -2.0, 12.0)
 
     if fields.get("metals_ics", False):
         lo, hi = state.filter_gal_met_ics
-        _apply(lo, hi, _lg(galaxies.metals_ics), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_ics), -2.0, 12.0)
 
     if fields.get("metals_cgm_gas", False):
         lo, hi = state.filter_gal_met_cgm
-        _apply(lo, hi, _lg(galaxies.metals_cgm_gas), -2.0, 12.0)
+        _apply(lo, hi, lambda: _lg(galaxies.metals_cgm_gas), -2.0, 12.0)
 
     if fields.get("ffb_regime", False):
         ffb = str(state.filter_gal_ffb)
@@ -264,8 +269,11 @@ def galaxy_mask(galaxies, fields: dict, state) -> np.ndarray:
         elif cgm == "hot":
             g_mask &= galaxies.cgm_regime == 1
 
-    if fields.get("mean_age", False):
-        age_lo, age_hi = state.filter_gal_age
+    # At its default extent (0-14 Gyr, beyond the age of the universe) the
+    # age slider keeps every galaxy, so the ages (which need the SFH
+    # arrays) are only read once it has been moved.
+    age_lo, age_hi = state.filter_gal_age
+    if fields.get("mean_age", False) and _active(age_lo, age_hi, 0.0, 14.0):
         ages = galaxies.mean_age
         # 0-age galaxies are those with no SFH data — keep them visible
         # only when the slider includes 0 to avoid hiding everything.

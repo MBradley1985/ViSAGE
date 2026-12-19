@@ -78,19 +78,95 @@ def _windows_total_memory() -> int | None:
     return None
 
 
+_CGROUP_ROOT = Path("/sys/fs/cgroup")
+_NO_LIMIT = 1 << 60  # cgroup v1 writes a huge number for "none"
+
+
+def _cgroup_dirs(proc_cgroup: str, root: Path = _CGROUP_ROOT) -> list[Path]:
+    """This process's memory cgroup folder and its parents, nearest first,
+    from /proc/self/cgroup text (v2 "0::/path", or v1 "N:...memory...:/path").
+    A Slurm job's limit is set a level or two above its processes'."""
+    v2 = v1 = None
+    for line in proc_cgroup.splitlines():
+        bits = line.split(":", 2)
+        if len(bits) != 3:
+            continue
+        if bits[0] == "0" and bits[1] == "":
+            v2 = bits[2]
+        elif "memory" in bits[1].split(","):
+            v1 = bits[2]
+    if v1 is not None:
+        base, rel = root / "memory", v1
+    elif v2 is not None:
+        base, rel = root, v2
+    else:
+        return [root, root / "memory"]
+    here = base / rel.strip("/")
+    out = [here, *here.parents]
+    return [d for d in out if d == base or base in d.parents] or [base]
+
+
+def _read_int(path: Path) -> int | None:
+    try:
+        raw = path.read_text().strip()
+    except OSError:
+        return None
+    return int(raw) if raw.isdigit() else None
+
+
+def _cgroup_limit_dir(dirs: list[Path]) -> tuple[int | None, Path | None]:
+    """The tightest memory limit among `dirs`, and the folder it is set on."""
+    best, where = None, None
+    for d in dirs:
+        for name in ("memory.max", "memory.limit_in_bytes"):
+            v = _read_int(d / name)
+            if v is not None and v < _NO_LIMIT and (best is None or v < best):
+                best, where = v, d
+    return best, where
+
+
+def _proc_cgroup() -> str:
+    try:
+        return Path("/proc/self/cgroup").read_text()
+    except OSError:
+        return ""
+
+
 def _cgroup_memory_limit() -> int | None:
     """Memory cap imposed on this process by a container or batch scheduler
     (Slurm, Docker, Kubernetes), or None when uncapped."""
-    for f in (
-        "/sys/fs/cgroup/memory.max",  # cgroup v2
-        "/sys/fs/cgroup/memory/memory.limit_in_bytes",  # cgroup v1
-    ):
+    return _cgroup_limit_dir(_cgroup_dirs(_proc_cgroup()))[0]
+
+
+def cgroup_memory_in_use(dirs: list[Path] | None = None) -> int | None:
+    """Memory the job's cgroup holds that can't be given back (process
+    memory and shared memory such as /dev/shm and tmpfs files, not the
+    file cache, which is freed under pressure): what a Slurm job is killed
+    for exceeding.  Read where its limit is set; None off Linux or when it
+    can't be read."""
+    if not IS_LINUX and dirs is None:
+        return None
+    dirs = dirs if dirs is not None else _cgroup_dirs(_proc_cgroup())
+    _, where = _cgroup_limit_dir(dirs)
+    for d in [where] if where is not None else dirs[:1]:
         try:
-            raw = Path(f).read_text().strip()
+            stat = dict(
+                line.split()[:2]
+                for line in (d / "memory.stat").read_text().splitlines()
+                if len(line.split()) >= 2
+            )
         except OSError:
             continue
-        if raw.isdigit():
-            return int(raw)
+        if "anon" in stat:  # cgroup v2
+            keys = ("anon", "shmem")
+        elif "total_rss" in stat:  # cgroup v1, this group and below
+            keys = ("total_rss", "total_shmem")
+        else:
+            keys = ("rss", "shmem")
+        try:
+            return sum(int(stat.get(k, 0)) for k in keys)
+        except ValueError:
+            return None
     return None
 
 
@@ -120,7 +196,14 @@ def total_memory_bytes() -> int | None:
 
 def cpu_count() -> int:
     """CPUs this process may run on — the job's allocation on a cluster
-    (CPU affinity), not every core in the node."""
+    (CPU affinity), not every core in the node; in a reader process, its
+    share of them (VISAGE_CPUS, set when it starts)."""
+    share = os.environ.get("VISAGE_CPUS")
+    if share:
+        try:
+            return max(1, int(share))
+        except ValueError:
+            pass
     n = None
     fn = getattr(os, "process_cpu_count", None)  # Python 3.13+
     if fn is not None:
@@ -133,10 +216,27 @@ def cpu_count() -> int:
     return max(1, n or os.cpu_count() or 1)
 
 
+# On a desktop or laptop, parallel work uses at most this many cores, so the
+# machine stays cool and usable (VISAGE_CPUS overrides it); on HPC, every
+# core the job was given.
+DESKTOP_MAX_WORKERS = 4
+
+
+def workers() -> int:
+    """Cores for ViSAGE's parallel work: on HPC the job's; on a desktop at
+    most DESKTOP_MAX_WORKERS, keeping one for the view; VISAGE_CPUS (if
+    set) chooses."""
+    from visage.utils import budget
+
+    n = cpu_count()
+    if budget.hpc_mode() or os.environ.get("VISAGE_CPUS"):
+        return n
+    return max(1, min(DESKTOP_MAX_WORKERS, n - 1))
+
+
 def default_workers() -> int:
-    """Worker threads for parallel loading: every CPU but one, so the UI
-    and render loop keep a core to themselves."""
-    return max(1, cpu_count() - 1)
+    """Worker threads for parallel loading (workers())."""
+    return workers()
 
 
 def system_summary(
@@ -242,6 +342,43 @@ def prefer_offscreen_rendering() -> bool:
     ):
         return True
     return False
+
+
+def software_render_threads() -> None:
+    """When OpenGL runs on the CPU (Mesa's llvmpipe: no GPU, or a GPU with
+    no OpenGL), have it draw with every core; left alone it uses a few.  It
+    has no effect on a GPU.  Call before the first render window is made; a
+    choice already made in LP_NUM_THREADS is kept."""
+    os.environ.setdefault("LP_NUM_THREADS", str(cpu_count()))
+
+
+def use_gpu_when_headless() -> str | None:
+    """On a Linux machine with no display but an NVIDIA GPU (an HPC GPU
+    node), have VTK draw on the GPU through EGL: left alone it falls back to
+    OSMesa, software rendering on the CPU, and the GPU sits idle.  Call
+    before the first render window is made.  Returns the window class set,
+    or None (a choice already made in VTK_DEFAULT_OPENGL_WINDOW is kept)."""
+    if not IS_LINUX or os.environ.get("VTK_DEFAULT_OPENGL_WINDOW"):
+        return None
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return None
+    if not (Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()):
+        return None
+    os.environ["VTK_DEFAULT_OPENGL_WINDOW"] = "vtkEGLRenderWindow"
+    return "vtkEGLRenderWindow"
+
+
+def software_rendering_likely() -> bool:
+    """Whether OpenGL will run on the CPU, before any window is made: a
+    Linux machine with no display that won't draw through EGL on a GPU
+    (an HPC CPU node, as OzSTAR's: OSMesa)."""
+    if (
+        not IS_LINUX
+        or os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        return False
+    return os.environ.get("VTK_DEFAULT_OPENGL_WINDOW") != "vtkEGLRenderWindow"
 
 
 # Renderer strings that mean OpenGL is running on the CPU.
@@ -555,6 +692,7 @@ def relaunch_visage(argv: list[str]):
 
     # This process's workers and runs don't carry over to the new one.
     procs.cleanup()
+    procs.release_multiprocessing()
     argv = [*argv, *SESSION_ARGS]
     cmd = [sys.executable, "-m", "visage.cli", *argv]
     env = dict(os.environ)

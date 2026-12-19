@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -10,6 +11,12 @@ import numpy as np
 import pytest
 
 from visage.io.halo_reader import HALO_DTYPE
+
+# Background snapshot loads on threads in tests (each loader would start its
+# own reader processes otherwise); the reader-process tests turn them on.
+os.environ.setdefault("VISAGE_READERS", "0")
+# Rank files read in turn too (test_rank_reads turns the pool on).
+os.environ.setdefault("VISAGE_RANK_READERS", "0")
 
 FIXTURE_DIR = Path(__file__).parent / "data"
 
@@ -198,3 +205,28 @@ def _free_vtk_on_main_thread():
     import gc
 
     gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_budget():
+    """Each test starts with no snapshot sizes remembered by the budget, and
+    leaves no loader still loading in the background (its loads would
+    reach into the next test's budget)."""
+    from visage.parallel import loader as ld
+    from visage.utils import budget
+
+    def reset():
+        # All of the budget's session state: snapshot sizes, HD open,
+        # reader reserves and any cap a test set.
+        budget.forget_snapshots()
+        budget.set_hd_open(False)
+        budget.set_cap_gb(None)
+
+    reset()
+    yield
+    for left in list(ld._LOADERS):
+        try:
+            left._executor.shutdown(wait=True, cancel_futures=True)
+        except Exception:
+            pass
+    reset()

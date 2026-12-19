@@ -156,18 +156,15 @@ EXTRA_FIELDS = (
     "dec",
     "distance",
     "redshift_observed",
-    # Dust and AGN from the photometry (visage.sed).
+    # Dust and lines from the photometry (visage.sed).
     "TauV_ISM",
     "LineFlux_Halpha",
-    "AGNObscured",
     "CosInclination",
     "DustMassCold",
     "DustToGas",
     "FibreLight",
     "W50_HI",
     "LDust",
-    "LAGN",
-    "EddingtonRatio",
 )
 
 
@@ -279,6 +276,15 @@ def load_lightcone_snapshot(
             n for n in present if n.startswith(("mag_rest_", "mag_obs_"))
         )
         sed_cols = {name: raw(name, np.float32) for name in sed_names}
+        # SAGE26's own rest-frame magnitudes (MentariSEDOn: Mag_<band>,
+        # carried in by LightSAGE), where ViSAGE's photometry hasn't
+        # written that band: colours with no further work.
+        from visage.sed.filters import mentari_band
+
+        for name in sorted(n for n in present if n.startswith("Mag_")):
+            key = f"mag_rest_{mentari_band(name[4:])}"
+            if key not in sed_cols:
+                sed_cols[key] = raw(name, np.float32)
         stellar_raw = cols.get("StellarMass")
         stellar_mass_all = (
             stellar_raw * mfac if stellar_raw is not None else np.zeros(n_all)
@@ -587,9 +593,7 @@ def _build_halos(
 
 _EXTRA_LOWER = {n.lower() for n in EXTRA_FIELDS}
 # A galaxy's light by component, read when HD asks.
-_PART_PREFIXES = tuple(
-    f"{part}_mag_obs_" for part in ("disk", "bulge", "agn", "ics")
-)
+_PART_PREFIXES = tuple(f"{part}_mag_obs_" for part in ("disk", "bulge", "ics"))
 
 # Raw HDF5 field names we read (used for presence detection + bulk read).
 _RAW_FIELDS = (

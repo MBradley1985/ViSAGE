@@ -233,6 +233,7 @@ def build_toolbar(server, scene: Scene) -> None:
         _suppress_snap[0] = False  # cancel any in-flight prerender
         _frames["key"] = None
         _frames["data"] = {}
+        _drop_full_frames()
         _preload_started[0] = False
         _preload_done[0] = False
         state.snap_min = _snap_lo[0]
@@ -257,6 +258,10 @@ def build_toolbar(server, scene: Scene) -> None:
             scene.set_snapshot(int(snap_num))
             if _track_on():
                 _track_view(int(snap_num))
+            # A run that wrote only some snapshots: the slider settles on
+            # the one shown (the nearest written).
+            if int(snap_num) != scene.current_snap:
+                state.snap_num = scene.current_snap
             state.snap_label = scene.snap_label
             state.flush()
             _push()
@@ -337,6 +342,29 @@ def build_toolbar(server, scene: Scene) -> None:
             _rotate_task[0] is None or _rotate_task[0].done()
         ):
             _rotate_task[0] = asyncio.ensure_future(_rotate_loop())
+
+    def _drop_full_frames() -> None:
+        from visage.scene.dilution import FULL_FRAMES
+
+        FULL_FRAMES.clear()
+
+    def _full_copy(url: str, make) -> None:
+        """With dilution on, the frame just shown was drawn from the
+        sample: render a full-detail copy for recordings and screenshots
+        (visage.scene.dilution.FULL_FRAMES).  `make()` gives the image."""
+        from PIL import Image
+
+        from visage.scene.dilution import DILUTION, FULL_FRAMES, full_detail
+
+        if not DILUTION.active:
+            return
+        with full_detail(scene):
+            img = make()
+        buf = io.BytesIO()
+        Image.fromarray(img).save(buf, format="JPEG", quality=95)
+        FULL_FRAMES[url] = "data:image/jpeg;base64," + base64.b64encode(
+            buf.getvalue()
+        ).decode("ascii")
 
     def _capture_frame() -> np.ndarray:
         """Grab the current render-window image as an (H, W, 3) uint8 array.
@@ -423,6 +451,7 @@ def build_toolbar(server, scene: Scene) -> None:
                     buf.getvalue()
                 ).decode("ascii")
                 _frames["data"][s] = url
+                _full_copy(url, lambda: _capture_frame()[..., :3])
                 if s == first:
                     # Cover the rest of the render with the starting frame.
                     state.playback_frame = url
@@ -502,6 +531,10 @@ def build_toolbar(server, scene: Scene) -> None:
                     buf.getvalue()
                 ).decode("ascii")
                 _frames["data"][s] = url
+                _full_copy(
+                    url,
+                    lambda s=s, lines=lines: _stamp(_capture_frame(), lines),
+                )
                 if s == order[0]:
                     state.playback_frame = url
                     state.playback_active = True
@@ -620,6 +653,11 @@ def build_toolbar(server, scene: Scene) -> None:
             order = list(range(start, _snap_lo[0] - 1, -1))
         else:
             order = list(range(start, _snap_hi[0] + 1))
+        # Only the snapshots the run wrote.
+        written = getattr(scene.active_model, "written", None)
+        if written:
+            keep = set(written)
+            order = [n for n in order if n in keep] or [start]
         # Invalidate the frame cache if the camera, rotation, or start position
         # changed. Start is included because rotation bakes the angle by frame
         # position — the same snapshot lands at a different angle when playback
@@ -630,6 +668,7 @@ def build_toolbar(server, scene: Scene) -> None:
         if _frames["key"] != key:
             _frames["key"] = key
             _frames["data"] = {}
+            _drop_full_frames()
         # Freeze the slider + redshift readout while rendering — the snapshot
         # sweep below shouldn't drag them around.
         _suppress_snap[0] = True
@@ -743,7 +782,11 @@ def build_toolbar(server, scene: Scene) -> None:
         if _play_task[0] is not None and not _play_task[0].done():
             return
         n = max(_snap_lo[0], int(state.snap_num) - 1)
+        m = scene.active_model
+        if hasattr(m, "nearest_written"):  # the prev snapshot the run wrote
+            n = m.nearest_written(int(state.snap_num), -1)
         scene.set_snapshot(n)
+        n = scene.current_snap
         state.snap_num = n
         state.snap_label = scene.snap_label
         state.flush()
@@ -754,7 +797,11 @@ def build_toolbar(server, scene: Scene) -> None:
         if _play_task[0] is not None and not _play_task[0].done():
             return
         n = min(_snap_hi[0], int(state.snap_num) + 1)
+        m = scene.active_model
+        if hasattr(m, "nearest_written"):  # the next snapshot the run wrote
+            n = m.nearest_written(int(state.snap_num), 1)
         scene.set_snapshot(n)
+        n = scene.current_snap
         state.snap_num = n
         state.snap_label = scene.snap_label
         state.flush()
@@ -776,6 +823,7 @@ def build_toolbar(server, scene: Scene) -> None:
         state.snap_max = _snap_hi[0]
         _frames["key"] = None
         _frames["data"] = {}
+        _drop_full_frames()
 
     @ctrl.set("refresh_snap_range")
     def on_refresh_snap_range():
@@ -793,6 +841,7 @@ def build_toolbar(server, scene: Scene) -> None:
         # Invalidate pre-rendered frame cache; reset preload so it reruns
         _frames["key"] = None
         _frames["data"] = {}
+        _drop_full_frames()
         _preload_started[0] = False
         _preload_done[0] = False
         state.flush()

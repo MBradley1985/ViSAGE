@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
-# Surveys the LightSAGE flow offers, as presets of FSPS filters:
+# Surveys the LightSAGE flow offers, as presets of filters (FSPS's curves,
+# shipped with ViSAGE):
 # (key, label, filters, on by default). The wizard's run script gets one
 # SURVEY_<key>_ENABLED checkbox per survey. DESI's Legacy Imaging uses
 # DECam (the DES filters); HSC isn't in FSPS.
@@ -20,6 +23,12 @@ SURVEYS = (
         "WISE (W1-W4)",
         ("wise_w1", "wise_w2", "wise_w3", "wise_w4"),
         True,
+    ),
+    (
+        "KIDS",
+        "KiDS (VST OmegaCAM ugri)",
+        ("kids_u", "kids_g", "kids_r", "kids_i"),
+        False,
     ),
     (
         "DECAM",
@@ -122,34 +131,145 @@ SURVEYS = (
 DEFAULT_BANDS = tuple(f for _, _, fs, on in SURVEYS if on for f in fs)
 
 
+# Mentari's filter names (SAGE26's Mag_<band> columns) as ViSAGE's.
+_MENTARI_BANDS = {
+    "GALEX_FUV": "galex_fuv",
+    "GALEX_NUV": "galex_nuv",
+    **{f"Sdss_{b}": f"sdss_{b}" for b in "ugriz"},
+    "TwoMass_J": "2mass_j",
+    "TwoMass_H": "2mass_h",
+    "TwoMass_Ks": "2mass_ks",
+    **{f"WISE_W{i}": f"wise_w{i}" for i in range(1, 5)},
+    **{f"DES_{b}": f"des_{b.lower()}" for b in ("g", "r", "i", "z", "Y")},
+    **{f"PanSTARRS1_{b}": f"ps1_{b}" for b in "grizy"},
+    **{f"VIRCAM_{b}": f"vista_{b.lower()}" for b in "YJHK"},
+    **{f"WFCAM_{b}": f"wfcam_{b.lower()}" for b in "ZYJHK"},
+    **{f"IRAC_{i}": f"irac_{i}" for i in range(1, 5)},
+    "MIPS_24um": "mips_24",
+    "PACS_70um": "pacs_70",
+    "PACS_100um": "pacs_100",
+    "PACS_160um": "pacs_160",
+    "SPIRE_250um": "spire_250",
+    "SPIRE_350um": "spire_350",
+    "SPIRE_500um": "spire_500",
+}
+
+
+_MENTARI_PREFIXES = {
+    "WFCACS_": "wfc_acs_",
+    "WFC3IR_": "wfc3_ir_",
+    "WFC3UVIS_": "wfc3_uvis_",
+    "WFPC2_": "wfpc2_",
+}
+
+
+def mentari_band(name: str) -> str:
+    """ViSAGE's name for one of Mentari's filters (SAGE26's Mag_<band>)."""
+    if name in _MENTARI_BANDS:
+        return _MENTARI_BANDS[name]
+    for pre, ours in _MENTARI_PREFIXES.items():
+        if name.startswith(pre):
+            return ours + name[len(pre) :].lower()
+    return name.lower()
+
+
 def survey_bands(keys) -> tuple[str, ...]:
-    """FSPS filters of the given survey keys, in survey order."""
+    """Filters of the given survey keys, in survey order."""
     want = {k.upper() for k in keys}
     return tuple(f for k, _, fs, _ in SURVEYS if k in want for f in fs)
 
 
-def available_bands() -> list[str]:
-    import fsps
+# Every filter curve of FSPS (Conroy, Gunn & White 2009; python-fsps 0.4.7's
+# set), shipped with ViSAGE in data/filters/fsps_filters.npz as
+# <name>__wave (A) and <name>__trans; and filters FSPS doesn't have
+# (visage/sed/data/filters, each file's header gives its source): band name
+# -> file.
+_FSPS_FILE = "fsps_filters.npz"
+# Mentari's curves come first wherever it has the band (data/filters/
+# mentari_filters.npz); FSPS's for the rest.
+_MENTARI_FILE = "mentari_filters.npz"
+BUNDLED_FILTERS = {
+    f"kids_{b}": f"kids_{b}.dat" for b in "ugri"  # VST OmegaCAM, from SVO
+}
 
-    return list(fsps.list_filters())
+
+@functools.cache
+def _mentari_curves() -> dict:
+    """Mentari's filter curves, as SAGE26 packs them (its sed/data/
+    mentari_tables.hdf5, with its corrections), under ViSAGE's band names:
+    the curves SAGE26's own magnitudes use, so the two agree."""
+    from pathlib import Path
+
+    path = Path(__file__).parent / "data" / "filters" / _MENTARI_FILE
+    with np.load(path) as d:
+        return {k: d[k] for k in d.files}
+
+
+@functools.cache
+def _fsps_curves() -> dict:
+    from pathlib import Path
+
+    path = Path(__file__).parent / "data" / "filters" / _FSPS_FILE
+    with np.load(path) as d:
+        return {k: d[k] for k in d.files}
+
+
+def available_bands() -> list[str]:
+    names = {
+        k[: -len("__wave")]
+        for c in (_mentari_curves(), _fsps_curves())
+        for k in c
+        if k.endswith("__wave")
+    }
+    return sorted(names) + list(BUNDLED_FILTERS)
+
+
+def expand_bands(text: str) -> tuple[tuple[str, ...], list[str]]:
+    """A comma list of bands and/or survey keys (SDSS, KiDS, ...) as filter
+    names, in order without repeats, and the names that are neither."""
+    known = set(BUNDLED_FILTERS) | set(EFFECTIVE_WAVELENGTH_A)
+    known |= {f for _, _, fs, _ in SURVEYS for f in fs}
+    known |= set(available_bands())
+    surveys = {k.upper(): fs for k, _, fs, _ in SURVEYS}
+    out, unknown = [], []
+    for name in (n.strip() for n in text.split(",")):
+        if not name:
+            continue
+        if name.upper() in surveys:
+            got = surveys[name.upper()]
+        elif name.lower() in known:
+            got = (name.lower(),)
+        else:
+            unknown.append(name)
+            continue
+        out += [f for f in got if f not in out]
+    return tuple(out), unknown
 
 
 def filter_transmission(name: str) -> tuple[np.ndarray, np.ndarray]:
-    """(wavelength [Angstrom], transmission) for a named FSPS filter."""
-    import fsps
+    """(wavelength [Angstrom], transmission) for a named filter: FSPS's
+    curve, or one of BUNDLED_FILTERS."""
+    if name in BUNDLED_FILTERS:
+        from pathlib import Path
 
-    filt = fsps.filters.get_filter(name)
-    wave, trans = filt.transmission
-    return np.asarray(wave, dtype=np.float64), np.asarray(
-        trans, dtype=np.float64
-    )
+        path = (
+            Path(__file__).parent / "data" / "filters" / BUNDLED_FILTERS[name]
+        )
+        wave, trans = np.loadtxt(path, unpack=True)
+        return np.asarray(wave, np.float64), np.asarray(trans, np.float64)
+    for curves in (_mentari_curves(), _fsps_curves()):
+        if f"{name}__wave" in curves:
+            return (
+                np.asarray(curves[f"{name}__wave"], np.float64),
+                np.asarray(curves[f"{name}__trans"], np.float64),
+            )
+    raise KeyError(f"unknown filter {name!r}")
 
 
 # Effective (transmission-weighted mean) wavelength in Angstrom, precomputed
 # from each filter's real FSPS transmission curve. Used only to order colour
 # indices blue-to-red in the UI (visage.ui.navigation_panel) — NOT used in
-# any flux/magnitude calculation — so this module never needs to import fsps
-# just to view an already-computed lightcone. Add an entry here (compute it
+# any flux/magnitude calculation. Add an entry here (compute it
 # once with filter_transmission()) for any other band you want ordered
 # correctly; unlisted bands still work, just sort after the known ones.
 EFFECTIVE_WAVELENGTH_A = {
@@ -158,6 +278,10 @@ EFFECTIVE_WAVELENGTH_A = {
     "sdss_u": 3561.8,
     "sdss_g": 4718.9,
     "sdss_r": 6185.2,
+    "kids_u": 3573.7,
+    "kids_g": 4728.1,
+    "kids_r": 6299.3,
+    "kids_i": 7569.5,
     "sdss_i": 7499.7,
     "sdss_z": 8961.5,
     "2mass_j": 12407.2,
@@ -232,6 +356,7 @@ EFFECTIVE_WAVELENGTH_A = {
 _INSTRUMENT = (
     ("galex_", "GALEX"),
     ("sdss_", "SDSS"),
+    ("kids_", "KiDS"),
     ("2mass_", "2MASS"),
     ("wise_", "WISE"),
     ("des_", "DECam"),
@@ -307,6 +432,11 @@ BAND_COLOUR = {
     "sdss_r": (0.95, 0.20, 0.15),  # r → red
     "sdss_i": (0.80, 0.10, 0.08),  # i → deep red (near-IR)
     "sdss_z": (0.60, 0.06, 0.06),  # z → dark red (IR)
+    # ── KiDS optical (as SDSS) ──
+    "kids_u": (0.50, 0.10, 0.90),
+    "kids_g": (0.10, 0.85, 0.25),
+    "kids_r": (0.95, 0.20, 0.15),
+    "kids_i": (0.80, 0.10, 0.08),
     # ── Johnson–Cousins optical/NIR ──
     "u": (0.50, 0.10, 0.90),
     "b": (0.10, 0.35, 1.00),  # B → blue

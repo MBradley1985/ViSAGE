@@ -37,6 +37,8 @@ dependencies = [
     "scipy>=1.11",
     # Fast JPEG encoding of the frames streamed to the browser.
     "pillow>=9.0",
+    # Reads the memory ViSAGE and its child processes use (the memory cap).
+    "psutil>=5.9",
     # SAGE plotting/analysis stack — so the Console's interpreter can run the
     # SAGE26 plotting scripts and SAGEswarm without extra installs.
     "matplotlib>=3.7",
@@ -54,9 +56,8 @@ docs = [
     "mkdocs-macros-plugin>=1.0",
 ]
 sed = [
-    # Synthetic photometry for LightSAGE lightcones (visage/sed/) — kept
-    # optional so the base viewer install stays lean.
-    "fsps>=0.4",
+    # Observing SAGE26's galaxy light in LightSAGE lightcones (visage/sed/)
+    # — kept optional so the base viewer install stays lean.
     "astropy>=5.0",
 ]
 dev = [
@@ -89,7 +90,7 @@ include = ["visage*"]
 # Include nested static assets too (e.g. vendored KaTeX under static/katex/
 # and its fonts) — "static/*" alone does not recurse into subdirectories.
 # Also bundle the example Story Mode stories so they ship with the package.
-visage = ["static/*", "static/**/*", "examples/*.json", "wizard/patches/**/*", "wizard/family_pars/*", "sed/data/*", "plots/data/*", "plots/*.mplstyle"]
+visage = ["static/*", "static/**/*", "examples/*.json", "wizard/patches/**/*", "wizard/family_pars/*", "sed/data/*", "sed/data/filters/*", "plots/data/*", "plots/*.mplstyle"]
 
 [tool.ruff]
 line-length = 79
@@ -106,6 +107,3 @@ target-version = ["py311", "py312", "py313"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
-markers = [
-    "slow: runs a real FSPS SSP-grid build (~15-20s); still runs by default, filter with -m 'not slow' to skip",
-]

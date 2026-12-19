@@ -1,4 +1,5 @@
-"""Reader for SAGE's HDF5 merger trees (``TreeType lhalo_hdf5``).
+"""Reader for SAGE's HDF5 merger trees (``TreeType lhalo_hdf5``, and
+Gadget4's ``gadget4_hdf5`` -- see _build_gadget4_index).
 
 Same halo content as the lhalo_binary trees that :mod:`visage.io.halo_reader`
 reads, but the datasets are named differently and stored per tree:
@@ -154,9 +155,51 @@ _cache_locks: dict[tuple, Lock] = {}
 _locks_guard = Lock()
 
 
+def _build_gadget4_index(f: h5py.File, box_size: float) -> _TreeIndex:
+    """Gadget4's merger trees (``TreeType gadget4_hdf5``): every halo of
+    every tree in one flat ``TreeHalos`` group.  Read as SAGE26's
+    read_tree_gadget4_hdf5.c reads it: mass from Group_M_Crit200, positions
+    from SubhaloPos in the run's length unit, Vmax from SubhaloVmax.  FOF
+    centrals are the haloes that are their group's first halo
+    (TreeFirstHaloInFOFgroup equals their TreeIndex, both tree-local)."""
+    t = f["TreeHalos"]
+    mass_field = _resolve(t, MASS_ALIASES)
+    if mass_field is None:
+        raise KeyError(
+            f"{f.filename}: no halo-mass dataset in TreeHalos (tried "
+            f"{', '.join(MASS_ALIASES)})"
+        )
+    if halo_reader.VERBOSE:
+        print(
+            f"  Haloes: indexing Gadget4 trees in {Path(f.filename).name} "
+            f"(mass from {mass_field}; first load only)..."
+        )
+    keep = t["TreeFirstHaloInFOFgroup"][:] == t["TreeIndex"][:]
+    vmax_field = _resolve(t, VMAX_ALIASES)
+    positions = t["SubhaloPos"][:][keep].astype(np.float32, copy=False)
+    scale = _position_scale(
+        float(positions.max()) if len(positions) else 0.0, box_size
+    )
+    if scale != 1.0:
+        positions = positions * np.float32(scale)
+    return _TreeIndex(
+        positions=positions,
+        mass_raw=t[mass_field][:][keep].astype(np.float32, copy=False),
+        vmax=(
+            t[vmax_field][:][keep].astype(np.float32, copy=False)
+            if vmax_field is not None
+            else np.zeros(int(keep.sum()), dtype=np.float32)
+        ),
+        snapnum=t["SnapNum"][:][keep].astype(np.int32, copy=False),
+        mass_field=mass_field,
+    )
+
+
 def _build_index(path: Path, box_size: float) -> _TreeIndex:
     """Scan one HDF5 tree file into a per-snapshot-searchable index."""
     with h5py.File(path, "r") as f:
+        if isinstance(f.get("TreeHalos"), h5py.Group):
+            return _build_gadget4_index(f, box_size)
         groups = _halo_groups(f)
         mass_field = _pick_mass_dataset(f, groups)
         if mass_field is None:
@@ -265,6 +308,7 @@ def read_snapshot(
     mass_cut_msun: float,
     hubble_h: float,
     box_size: float = 0.0,
+    min_mass_raw: float | None = None,
 ) -> tuple:
     """Halo columns for one snapshot, matching ``halo_reader._read_tree_file``.
 
@@ -277,7 +321,7 @@ def read_snapshot(
 
     mass_raw = index.mass_raw[sel]
     masses = mass_raw * 1.0e10 / hubble_h  # Msun
-    keep = masses > mass_cut_msun
+    keep = halo_reader.halo_keep(mass_raw, masses, mass_cut_msun, min_mass_raw)
     rvir = _compute_rvir(mass_raw[keep])
     return (
         index.positions[sel][keep],

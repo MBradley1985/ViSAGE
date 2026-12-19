@@ -278,6 +278,8 @@ _GAL_CB = {
     "bh_mass": ("Mbh", "10^4", "10^10 Msun"),
     "ics_mass": ("Mics", "10^6", "10^12 Msun"),
     "age": ("Age", "0", "14 Gyr"),
+    "colour_gr": ("g − r", "0.0", "0.9 mag"),
+    "colour_ur": ("u − r", "0.8", "2.8 mag"),
     "bulge_mass": ("Mbulge", "10^7", "10^12 Msun"),
     "type": ("Type", "Central", "Satellite"),
     # Gas / outflows
@@ -328,6 +330,8 @@ _GAL_CMAP_DEFAULTS = {
     "ssfr": "RdBu",
     "bt": "YlOrRd",
     "age": "YlOrRd",
+    "colour_gr": "RdYlBu_r",
+    "colour_ur": "RdYlBu_r",
     "type": "coolwarm",  # fixed — dropdown disabled in this mode
     "bh_mass": "cividis",
     "bulge_mass": "cividis",
@@ -587,6 +591,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.galaxies_visible = True
     state.dust_glow = False
     state.disc_shapes = False
+    # Point dilution (visage.scene.dilution): off unless asked for.
+    from visage.scene.dilution import DILUTION as _DIL
+
+    # (On already for a big box: visage.scene.model, before its first draw.)
+    state.dilute = bool(_DIL.enabled)
+    state.dilute_ok = False  # offered when a snapshot is big
+    state.dilute_note = ""  # "drawing 1.9M of 18M"
+    state.dilute_hint = False  # frames are slow: suggest it
     scene.halo_layer.opacity = _HALO_OPACITY
     scene.galaxy_layer.opacity = 1.0
     state.halo_opacity = scene.halo_layer.opacity
@@ -700,6 +712,19 @@ def build_navigation_panel(server, scene: Scene) -> None:
             out.append({"title": title, "value": f"extra:{f['key']}"})
         return out
 
+    def _colour_modes() -> list:
+        """Rest-frame colours, where SAGE26's magnitudes give them."""
+        from visage.scene.galaxy_layer import COLOUR_INDICES
+
+        layer = getattr(scene.active_model, "galaxy_layer", None)
+        snap = getattr(layer, "_snapshot", None)
+        mags = (getattr(snap, "sed_mags", None) or {}) if snap else {}
+        return [
+            {"title": labels.name(key), "value": key}
+            for key, bands in COLOUR_INDICES.items()
+            if all(f"mag_rest_{b}" in mags for b in bands)
+        ]
+
     def _sorted_modes(modes: list) -> list:
         return sorted(modes, key=lambda m: str(m["title"]).lower())
 
@@ -732,7 +757,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
         # SED bands live only in the dedicated Synthetic Photometry section
         # below, not in the general "Colour by" dropdown.
         # Structure first, ruled off: the default view, not a property.
-        modes = _filter_modes(_GALAXY_MODES, fields) + _extra_modes()
+        modes = (
+            _filter_modes(_GALAXY_MODES, fields)
+            + _extra_modes()
+            + _colour_modes()
+        )
         state.galaxy_color_modes = [
             {
                 "title": "Structure",
@@ -886,17 +915,62 @@ def build_navigation_panel(server, scene: Scene) -> None:
             for d in items.get(side, [])
         }
 
+    # Each dial's histogram needs its property's whole column, and a lean
+    # snapshot reads columns from disk: so the histograms are made only
+    # while the Filters panel is open, off the main thread after a
+    # snapshot change (the dials show at once, their rings fill in), and
+    # kept per snapshot (they're tiny) so going back is instant.
+    _dial_cache: dict = {}
+    _dial_job = [0]
+
+    def _filters_open() -> bool:
+        return bool(state.panel_open) and state.nav_active_tab == "filters"
+
     def _dial_items() -> None:
         """The dials' properties for this model and snapshot."""
-        halos, galaxies = scene.active_model.loader.get(scene.current_snap)
-        state.dial_items = dials.items(
+        model = scene.active_model
+        snap = scene.current_snap
+        key = (id(model), snap)
+        _dial_job[0] += 1
+        hit = _dial_cache.get(key)
+        if hit is not None:
+            state.dial_items = hit
+            _dial_values()
+            return
+        halos, galaxies = model.loader.get(snap)
+        args = (
             halos,
             galaxies,
-            scene.active_model.fields_available,
+            model.fields_available,
             state.extra_halo_filters,
             state.extra_gal_filters,
         )
+        state.dial_items = dials.items(*args, hist=False)
         _dial_values()
+        if not _filters_open():
+            return
+        job = _dial_job[0]
+
+        async def _fill():
+            full = await asyncio.to_thread(dials.items, *args)
+            if len(_dial_cache) > 512:
+                _dial_cache.clear()
+            _dial_cache[key] = full
+            if job == _dial_job[0]:
+                state.dial_items = full
+                _dial_values()
+                state.flush()
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no event loop (start-up): rings stay empty
+            return
+        loop.create_task(_fill())
+
+    @state.change("nav_active_tab", "panel_open")
+    def _on_panel(**_):
+        if _filters_open():
+            _dial_items()
 
     scene.register_snap_change_callback(lambda _n: _dial_items())
     _dial_items()
@@ -1077,6 +1151,210 @@ def build_navigation_panel(server, scene: Scene) -> None:
         scene.galaxy_layer.set_disc_shapes(bool(disc_shapes))
         _push()
 
+    # ── Point dilution (visage.scene.dilution) ─────────────────────────
+    # An option for big boxes: draw a sample of the galaxies and haloes,
+    # all of them near the camera and fewer further away (level of
+    # detail).  Its size is chosen once, when switched on; the sample is
+    # chosen again when the view comes to rest.  Screenshots and
+    # recordings are made at full detail (_full_detail) without the view
+    # showing it.
+    import numpy as _np
+
+    from visage.scene.dilution import (
+        DILUTION,
+        full_detail,
+        full_frame,
+        prepare_all,
+        redraw_all,
+    )
+    from visage.utils import frame_delivery as _fd
+
+    _DILUTE_OFFER = 500_000  # offer it from this many points in a layer
+    _SLOW_MS = 66.0  # frames slower than this (15 fps): suggest it
+    _slow: list[float] = []
+
+    def _layers():  # (haloes are never sampled)
+        layer = scene.galaxy_layer
+        return [layer] if layer._snapshot is not None and layer.visible else []
+
+    def _drawn() -> int:
+        out = 0
+        for layer in _layers():
+            m = layer._combined_mask()
+            n = (
+                layer._snapshot.count
+                if m is None
+                else int(_np.count_nonzero(m))
+            )
+            out = max(out, n)
+        return out
+
+    def _dilute_refresh() -> None:
+        total = max((layer._snapshot.count for layer in _layers()), default=0)
+        state.dilute_ok = total >= _DILUTE_OFFER or bool(state.dilute)
+        if DILUTION.active:
+            state.dilute_note = f"Drawing {_drawn():,} of {total:,}"
+        else:
+            state.dilute_note = ""
+
+    def _redraw_layers() -> None:
+        redraw_all(scene)
+
+    def _full_detail():
+        return full_detail(scene)
+
+    @state.change("dilute")
+    def on_dilute(dilute, **_):
+        if bool(dilute) == DILUTION.enabled:
+            return
+        if dilute:
+            DILUTION.switch_on(_drawn())
+            _look_now()
+            if _lod_task[0] is None:
+                _lod_task[0] = asyncio.ensure_future(_lod_loop())
+            # The browser records a Whole window capture as shown, so full
+            # detail needs View only.
+            if state.movie_capture == "window":
+                state.movie_capture = "view"
+        else:
+            DILUTION.switch_off()
+        state.dilute_hint = False
+        _slow.clear()
+        _redraw_layers()
+        _dilute_refresh()
+        _push()
+
+    @state.change("movie_capture")
+    def on_capture_with_dilution(movie_capture, **_):
+        if DILUTION.enabled and movie_capture == "window":
+            state.movie_capture = "view"
+
+    def _on_frame() -> None:
+        ms = _fd.last_render_s[0]
+        DILUTION.note_frame(ms)
+        if DILUTION.enabled and _lod_task[0] is None:
+            # Switched on before the app ran (a big box): follow the
+            # camera from the first frame on.
+            _look_now()
+            _lod_task[0] = asyncio.ensure_future(_lod_loop())
+            _redraw_layers()
+            _dilute_refresh()
+            _push()
+        if DILUTION.enabled or not state.dilute_ok or state.dilute_hint:
+            return
+        _slow.append(ms * 1000.0)
+        del _slow[:-20]
+        if len(_slow) == 20 and float(_np.median(_slow)) > _SLOW_MS:
+            state.dilute_hint = True
+
+    _fd.on_frame.append(_on_frame)
+
+    # The sample follows the camera (visage.scene.dilution): chosen again
+    # once the view has moved and come to rest, never while it moves.
+    _REST_S = 0.4  # no frame for this long: the view is at rest
+    _lod_task: list = [None]
+    _lod_key: list = [None]
+
+    def _cam_key():
+        c = scene.plotter.camera
+        return (
+            tuple(round(float(v), 6) for v in c.position),
+            tuple(round(float(v), 6) for v in c.focal_point),
+            round(float(c.view_angle), 4),
+        )
+
+    def _look_now() -> None:
+        c = scene.plotter.camera
+        DILUTION.look_from(c.position, c.focal_point, c.view_angle)
+        _lod_key[0] = _cam_key()
+
+    async def _lod_loop():
+        import time
+
+        try:
+            while DILUTION.enabled:
+                await asyncio.sleep(0.25)
+                if not DILUTION.active or _cam_key() == _lod_key[0]:
+                    continue
+                if time.monotonic() - _fd.last_frame[0] < _REST_S:
+                    continue
+                _look_now()
+                key = _lod_key[0]
+                # The chances off the server's thread (numpy), the
+                # drawing on it (VTK); a view that moves meanwhile waits
+                # for its own rest.
+                await asyncio.to_thread(prepare_all, scene)
+                if _cam_key() != key or not DILUTION.active:
+                    continue
+                _redraw_layers()
+                _dilute_refresh()
+                _push()
+        finally:
+            _lod_task[0] = None
+
+    def _dilute_model_change(*_):
+        DILUTION.renew()
+        _dilute_refresh()
+
+    scene.register_snap_change_callback(lambda _n: _dilute_refresh())
+    scene.register_model_change_callback(_dilute_model_change)
+
+    # ── About this run (visage.utils.provenance) ───────────────────────
+    # What made the loaded box or cone, and anything its stages disagree
+    # on (shown here, and once as a warning when the model loads).
+    state.prov_open = False
+    state.prov_lines = []
+    state.prov_warnings = []
+    _prov_warned: set = set()
+
+    def _refresh_provenance(*_) -> None:
+        from visage.utils import provenance
+
+        model = scene.active_model
+        cfg = getattr(model, "cfg", None)
+        try:
+            if scene.is_lightcone:
+                path = getattr(model, "path", None)
+                prov = provenance.read(path) if path else {}
+                warnings = provenance.cone_warnings(prov)
+            else:
+                from visage.io import halo_reader
+
+                path = cfg.hdf5_path
+                prov = provenance.read(path)
+                trees = halo_reader._resolve_tree_files(
+                    pathlib.Path(cfg.tree_dir),
+                    cfg.tree_name,
+                    cfg.first_file,
+                    cfg.last_file,
+                    getattr(cfg, "tree_type", ""),
+                )
+                warnings = provenance.check(
+                    cfg,
+                    prov,
+                    a_list=model.snap_table.scale_factors,
+                    trees=trees,
+                )
+        except Exception:
+            prov, warnings, path = {}, [], None
+        state.prov_lines = provenance.summary(prov) if prov else []
+        state.prov_warnings = warnings
+        key = str(path)
+        if warnings and key not in _prov_warned:
+            _prov_warned.add(key)
+            more = (
+                f" (and {len(warnings) - 1} more: see About this run in "
+                "Structure)"
+                if len(warnings) > 1
+                else ""
+            )
+            state.notice_text = f"Stages disagree: {warnings[0]}{more}"
+            state.notice_color = "warning"
+            state.notice_show = True
+
+    _refresh_provenance()
+    scene.register_model_change_callback(_refresh_provenance)
+
     @state.change("galaxies_visible")
     def on_galaxy_toggle(galaxies_visible, **_):
         scene.galaxy_layer.visible = bool(galaxies_visible)
@@ -1214,7 +1492,12 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # Clear draw widgets whenever the primary model changes (world coords shift).
     scene.register_model_change_callback(_clear_draw_widgets)
     scene.register_model_change_callback(_rebuild_extra_fields)
-    scene.register_model_change_callback(lambda *_: _dial_items())
+
+    def _on_model_change(*_):
+        _dial_cache.clear()  # a reloaded model may reuse an id
+        _dial_items()
+
+    scene.register_model_change_callback(_on_model_change)
     scene.register_model_change_callback(_rebuild_color_mode_lists)
 
     # ------------------------------------------------------------------
@@ -1434,6 +1717,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.export_snap_hi = 0
     state.export_count = ""
     state.export_format = "csv"  # csv|hdf5|fits|txt
+    state.export_compress = "on"  # HDF5: gzip, as SAGE26's CompressOutputOn
     state.export_filename = ""  # optional custom stem
     state.export_status = ""  # last result path or error
     state.export_busy = False
@@ -1657,16 +1941,35 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     stem if len(snaps) == 1 else f"{stem}_snap{snap_num:03d}"
                 )
                 out_path = out_dir / f"{name}{exts.get(fmt, '.csv')}"
-                last = await asyncio.get_event_loop().run_in_executor(
+                loop = asyncio.get_event_loop()
+                head = (
+                    f"Snapshot {snap_num} ({k + 1}/{len(snaps)}): "
+                    if len(snaps) > 1
+                    else ""
+                )
+
+                def _progress(done, n, head=head, loop=loop):
+                    # (from the export's thread: hand it to the server's)
+                    def show():
+                        state.export_status = (
+                            f"{head}Exporting {done:,} of {n:,} galaxies…"
+                        )
+                        state.flush()
+
+                    loop.call_soon_threadsafe(show)
+
+                last = await loop.run_in_executor(
                     None,
                     functools.partial(
                         write_catalogue,
+                        progress=_progress,
                         hdf5_path=hdf5_path,
                         snap_num=snap_num,
                         snap_label=snap_lbl,
                         sage_indices=sage_idx,
                         out_path=out_path,
                         fmt=fmt,
+                        compress=str(state.export_compress) != "off",
                         hubble_h=cfg.hubble_h,
                         scope_label=_SCOPE_LABELS.get(scope, scope),
                         scope_bounds=scope_bounds,
@@ -2230,6 +2533,43 @@ def build_navigation_panel(server, scene: Scene) -> None:
         outdir.mkdir(parents=True, exist_ok=True)
         return outdir
 
+    def _provenance_note(media) -> None:
+        """Write <media>.provenance.txt beside a saved screenshot or
+        recording: what it shows and what made it (never fails the save)."""
+        try:
+            import datetime
+
+            from visage import _version
+
+            media = pathlib.Path(str(media))
+            if not media.exists():
+                return
+            model = scene.active_model
+            path = getattr(model, "path", None) or getattr(
+                getattr(model, "cfg", None), "par_path", ""
+            )
+            lines = [
+                f"ViSAGE {_version.__version__}, "
+                f"{datetime.datetime.now().isoformat(timespec='seconds')}",
+                f"Model: {getattr(model, 'name', '?')} ({path})",
+                f"Snapshot: {scene.current_snap} ({scene.snap_label})",
+                "Drawn with every galaxy and halo"
+                + (
+                    " (the live view was showing a sample)"
+                    if DILUTION.enabled
+                    else ""
+                )
+                + ".",
+                "",
+                *list(state.prov_warnings or []),
+                *list(state.prov_lines or []),
+            ]
+            stem = media.with_suffix("") if media.suffix else media
+            note = stem.with_name(stem.name + ".provenance.txt")
+            note.write_text("\n".join(lines) + "\n")
+        except Exception:
+            pass
+
     def _take_screenshot(ext: str) -> None:
         try:
             sess = _get_session_dir()
@@ -2241,7 +2581,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 ts = datetime.datetime.now().strftime("%H%M%S")
                 path = sess / f"{name}_{ts}.{ext}"
             pb_active = bool(getattr(state, "playback_active", False))
-            pf = str(getattr(state, "playback_frame", "") or "")
+            pf = full_frame(str(getattr(state, "playback_frame", "") or ""))
             if pb_active and pf.startswith("data:image"):
                 import base64
                 import io as _io
@@ -2250,9 +2590,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 raw = base64.b64decode(pf.split(",", 1)[1])
                 pil = _PIL.open(_io.BytesIO(raw)).convert("RGB")
             else:
-                pil = _vtk_to_pil_ssaa(_SCREENSHOT_SUPERSAMPLE)
+                with _full_detail():
+                    pil = _vtk_to_pil_ssaa(_SCREENSHOT_SUPERSAMPLE)
             pil = _composite_console_overlay(pil)
             save_image(pil, path)
+            _provenance_note(path)
             state.last_screenshot = str(path)
         except Exception as e:
             state.last_screenshot = f"ERROR: {e!s}"
@@ -2322,11 +2664,16 @@ def build_navigation_panel(server, scene: Scene) -> None:
             # panels (Whole window records those as they are).
             sc = _record_state["scale"]
             q = _record_state["quality"]
-            raw = (
-                _vtk_to_pil_rendered(scale=sc)
-                if force_render
-                else _vtk_to_pil_passive(scale=sc)
-            )
+            if DILUTION.active:
+                # The frame buffer holds the sample: draw everything.
+                with _full_detail():
+                    raw = _vtk_to_pil_rendered(scale=sc)
+            else:
+                raw = (
+                    _vtk_to_pil_rendered(scale=sc)
+                    if force_render
+                    else _vtk_to_pil_passive(scale=sc)
+                )
             raw = _rec.clear_view(raw, scene.camera.cover_px() * sc)
             if q["scale"] != 1.0:
                 raw = _rec.half_size(raw)
@@ -2398,8 +2745,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         else:
                             # ── Image-playback: read overlay frames ────────
                             current_snap = int(getattr(state, "snap_num", 0))
-                            pb_frame = str(
-                                getattr(state, "playback_frame", "")
+                            # (its full-detail copy, with dilution on)
+                            pb_frame = full_frame(
+                                str(getattr(state, "playback_frame", ""))
                             )
 
                             # Lazy-init end-snap for one-pass detection
@@ -2767,6 +3115,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
         def _publish(result):
             state.last_movie = result
+            if result and not str(result).startswith("ERROR"):
+                _provenance_note(result)
             state.flush()
 
         def _do_finalize():
@@ -2916,6 +3266,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
         def _publish(result):
             state.last_movie = result
+            if result and not str(result).startswith("ERROR"):
+                _provenance_note(result)
             state.library_files = _scan_library()
             state.flush()
 
@@ -3101,50 +3453,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
     _cmd_ctx = CommandContext(scene=scene, state=state, ctrl=ctrl)
 
     def _python_shim_dir() -> str | None:
-        """Create a bin dir of python/python3/pip/pip3 shims pointing at the
-        interpreter running ViSAGE, so the Console's `python3` (etc.) sees all
-        of ViSAGE's installed packages (h5py, numpy, scipy, matplotlib, …)
-        rather than whatever the login shell's default python happens to be."""
-        exe = _sys.executable
-        if not exe:
-            return None
-        shim = _pathlib_pty.Path.home() / ".visage" / "shims"
-        if _sys.platform == "win32":
-            # Windows: .cmd shims (symlinks need admin rights there), and a
-            # python3 that beats the Microsoft Store stub of the same name.
-            try:
-                shim.mkdir(parents=True, exist_ok=True)
-                for _name, _args in (
-                    ("python3", ""),
-                    ("pip", " -m pip"),
-                    ("pip3", " -m pip"),
-                ):
-                    (shim / f"{_name}.cmd").write_text(
-                        f'@"{exe}"{_args} %*\r\n', encoding="utf-8"
-                    )
-            except OSError:
-                return None
-            return str(shim)
-        try:
-            shim.mkdir(parents=True, exist_ok=True)
-            for _name in ("python", "python3"):
-                link = shim / _name
-                try:
-                    if link.is_symlink() or link.exists():
-                        link.unlink()
-                    link.symlink_to(exe)
-                except OSError:
-                    pass
-            for _name in ("pip", "pip3"):
-                f = shim / _name
-                try:
-                    f.write_text(f'#!/bin/sh\nexec "{exe}" -m pip "$@"\n')
-                    f.chmod(0o755)
-                except OSError:
-                    pass
-        except OSError:
-            return None
-        return str(shim)
+        from visage.utils.terminal import python_shim_dir
+
+        return python_shim_dir()
 
     def _console_shell() -> list[str]:
         """The interactive shell the Console runs: the user's login shell on
@@ -3834,8 +4145,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
             state.survey_busy = False
             state.flush()
 
-    # Fibre spectra take minutes, and FSPS holds the GIL: a process of its
-    # own (visage.sed.spectroscopy), which procs stops with ViSAGE.
+    # Fibre spectra take minutes: a process of their own
+    # (visage.sed.spectroscopy), which procs stops with ViSAGE.
     _fibre = {"proc": None, "cancelled": False}
 
     @ctrl.set("make_fibre_spectra")
@@ -3912,18 +4223,42 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # ── Spectrum of the selected galaxy (Photometry tab) ──
     # Made as the cone's photometry was (visage.sed.spectrum); the plot
     # and its table go to sage_library/spectra/.
-    state.spec_ok = "SFHMassDisk" in _lc_present
+    from visage.sed.photometry import has_spectra as _has_spectra
+
+    def _box_sed_path():
+        """A box's first model file, if its run has SAGE26's SED files."""
+        from visage.io.sage_files import sed_file
+
+        cfg = getattr(scene.active_model, "cfg", None)
+        p = getattr(cfg, "hdf5_path", None)
+        if scene.is_lightcone or not p:
+            return None
+        return p if sed_file(p) is not None else None
+
+    _lc_obj = getattr(scene.active_model, "_lc", None)
+    if scene.is_lightcone:
+        state.spec_ok = bool(
+            _lc_obj is not None
+            and getattr(_lc_obj, "source_path", None)
+            and _has_spectra(_lc_obj.source_path)
+        )
+    else:
+        from visage.sed.spectrum import has_box_spectra
+
+        _bp = _box_sed_path()
+        state.spec_ok = bool(
+            _bp and has_box_spectra(_bp, scene.active_model.current_snap)
+        )
     state.spec_busy = False
     # The build card: what is happening and how far.
     state.spec_title = ""
     state.spec_progress = ""
     state.spec_percent = 0
     # Spectra are made in their own process (visage.sed.spectrum.
-    # SpectrumWorker): FSPS holds the GIL for ~45 s per grid, which would
-    # freeze this server and drop the browser's connection.
-    # Seconds a metallicity's FSPS grid takes to build: the first in a
-    # fresh worker also loads FSPS's libraries (both measured as they go).
-    _spec_run = {"worker": None, "job": None, "first_s": 70.0, "build_s": 25.0}
+    # SpectrumWorker), so this server stays free.
+    # Seconds a step takes: the first in a fresh worker also starts Python
+    # (both measured as they go).
+    _spec_run = {"worker": None, "job": None, "first_s": 4.0, "build_s": 0.5}
 
     def _stop_spec_worker() -> None:
         if _spec_run["worker"] is not None:
@@ -3943,7 +4278,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
         import time
 
         model = scene.active_model
-        path = getattr(model, "path", None)
+        box = not scene.is_lightcone
+        path = _box_sed_path() if box else getattr(model, "path", None)
         if state.spec_busy or path is None or state.nav_gal_idx is None:
             return
         from visage.sed import spectrum as _spec
@@ -3964,9 +4300,15 @@ def build_navigation_panel(server, scene: Scene) -> None:
         if worker is None:
             worker = _spec_run["worker"] = _spec.SpectrumWorker()
         fresh = not worker.alive()
-        cold = fresh  # no FSPS grid built in this worker yet
+        cold = fresh  # a fresh worker: Python still starting
         jid = worker.submit(
-            path, row, label, png, csv, dark=bool(state.plot_dark)
+            path,
+            row,
+            label,
+            png,
+            csv,
+            dark=bool(state.plot_dark),
+            snap=int(gal.snap_num) if box else None,
         )
         _spec_run["job"] = jid
         state.spec_busy = True
@@ -4000,9 +4342,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             t_node = time.monotonic()
                     elif kind == "node":
                         nodes_done, nodes_total, took = msg[2], msg[3], msg[4]
-                        if took > 5.0:  # (a grid was built, not reused)
-                            _spec_run["first_s" if cold else "build_s"] = took
-                            cold = False
+                        _spec_run["first_s" if cold else "build_s"] = took
+                        cold = False
                         t_node = time.monotonic()
                     elif kind == "done":
                         result = msg[2]
@@ -4025,10 +4366,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     )
                     k = min(nodes_done + 1, nodes_total)
                     state.spec_progress = (
-                        "Building its stellar populations (FSPS): "
-                        f"metallicity {k} of {nodes_total}"
+                        "Reading its light (SAGE26's Mentari spectrum): "
+                        f"step {k} of {nodes_total}"
                         if nodes_done < nodes_total
-                        else "Adding its dust and emission lines…"
+                        else "Observing it…"
                     )
                 else:
                     frac = 0.92
@@ -4539,6 +4880,43 @@ def build_navigation_panel(server, scene: Scene) -> None:
         "nb_tok": None,  # the neighbouring-snapshot builds in progress
     }
 
+    # HD shares the memory cap (visage.utils.budget): while it is open the
+    # snapshot caches keep only the snapshot in use, and HD's limit is what
+    # the cap leaves (hd.settings.effective_mb).  The other snapshots come
+    # back from disk, in the background, once HD closes.
+    def _hd_memory(on: bool) -> None:
+        from visage.parallel.loader import trim_caches
+        from visage.utils import budget as _budget
+
+        if bool(on) == _budget.hd_open():
+            return
+        _budget.set_hd_open(on)
+        if on:
+            trim_caches()
+            if _hd["cache"] is not None:
+                from visage.hd.group import default_cache_budget
+
+                _hd["cache"].set_budget(default_cache_budget())
+            # If HD never opens (no selection, cancelled), give the
+            # snapshots their room back.
+            loop = _running_loop()
+            if loop is not None:
+                loop.call_later(
+                    5.0,
+                    lambda: _hd_memory(
+                        bool(state.hd_building) or bool(state.hd_active)
+                    ),
+                )
+        else:
+            try:
+                scene.active_model.loader.preload_all()
+            except Exception:
+                pass
+
+    @state.change("hd_building", "hd_active")
+    def _hd_memory_follows(**_):
+        _hd_memory(bool(state.hd_building) or bool(state.hd_active))
+
     def _hd_cache():
         if _hd["cache"] is None:
             from visage.hd.group import BuildCache, default_cache_budget
@@ -4757,6 +5135,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
             state.notice_color = "warning"
             state.notice_show = True
             return
+        # Make HD's room in the memory cap before anything is planned.
+        _hd_memory(True)
         # (HD isolates; turning it off goes back to Isolate only if it was.)
         _hd["was_isolated"] = bool(state.isolate_active)
 
@@ -5732,7 +6112,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
             v3.VBtn("", id="hd-escape", click=ctrl.hd_escape)
 
         # ── Icon rail: each tab, and a click on the open one closes it ──
-        _phot = [("Photometry", "photometry")] if scene.is_lightcone else []
+        _phot = (
+            [("Photometry", "photometry")]
+            if scene.is_lightcone or _box_sed_path() is not None
+            else []
+        )
         _track = (
             []
             if scene.is_lightcone
@@ -5846,6 +6230,51 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 color="transparent",
                 v_show=("nav_active_tab === 'layers'",),
             ):
+                # About this run: what made it, and any disagreement.
+                with html.Div(
+                    v_show=("prov_lines.length || prov_warnings.length",),
+                ):
+                    with html.Div(
+                        classes="sage-head-toggle",
+                        click="prov_open = !prov_open",
+                        style="cursor:pointer;",
+                    ):
+                        html.Div(
+                            "ABOUT THIS RUN",
+                            style=(
+                                "font-size:0.95rem;font-weight:700;"
+                                "letter-spacing:0.08em;color:#06b6d4;"
+                                "padding:6px 0 8px;display:block;"
+                            ),
+                        )
+                        v3.VIcon(
+                            "mdi-chevron-down",
+                            v_show=("!prov_open",),
+                            color="#06b6d4",
+                            size="small",
+                        )
+                        v3.VIcon(
+                            "mdi-chevron-up",
+                            v_show=("prov_open",),
+                            color="#06b6d4",
+                            size="small",
+                        )
+                    with html.Div(
+                        v_show=("prov_open",),
+                        style="font-size:0.7rem;line-height:1.4;padding:0 0 8px;",
+                    ):
+                        html.Div(
+                            "{{ w }}",
+                            v_for=("w in prov_warnings",),
+                            key=("w",),
+                            style="color:#f59e0b;padding:0 0 4px;",
+                        )
+                        html.Div(
+                            "{{ line }}",
+                            v_for=("line in prov_lines",),
+                            key=("line",),
+                            style="color:#d1d5db;padding:0 0 3px;",
+                        )
                 with html.Div(classes="sage-head-toggle"):
                     html.Div(
                         "DARK MATTER HALOES",
@@ -5961,6 +6390,38 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         color="#FFD700",
                         hide_details=True,
                         density="compact",
+                    )
+                with v3.VSheet(
+                    v_show=("dilute_ok",),
+                    color="transparent",
+                    style=_TICK,
+                    title=(
+                        "Big boxes: draw every galaxy and halo near the "
+                        "camera and a thinner sample further away, each "
+                        "kept one enlarged to stand for the rest, as many "
+                        "as keep the view smooth on this machine. The "
+                        "sample follows the camera when the view comes to "
+                        "rest. Screenshots, recordings, plots and exports "
+                        "always use every galaxy."
+                    ),
+                ):
+                    v3.VCheckbox(
+                        v_model=("dilute",),
+                        label="Draw a sample",
+                        classes="sage-show-hide",
+                        color="#FFD700",
+                        hide_details=True,
+                        density="compact",
+                    )
+                    html.Div(
+                        "{{ dilute_note }}",
+                        v_show=("dilute && dilute_note",),
+                        style="font-size:11px;opacity:0.7;margin-left:32px;",
+                    )
+                    html.Div(
+                        "Frames are slow: try Draw a sample",
+                        v_show=("dilute_hint && !dilute",),
+                        style="font-size:11px;color:#FFD700;margin-left:32px;",
                     )
                 with v3.VSheet(
                     color="transparent", style=_FIELD + "margin-top:10px;"
@@ -6109,24 +6570,24 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "color:#7FDBFF;padding:2px 0 8px;display:block;"
                     ),
                 )
-                # No SED data → just say so: the LightSAGE run had SED off,
-                # or the model saved no star-formation histories (MIMIC).
+                # No photometry → just say so: SAGE26's spectra are there
+                # but the cone wasn't observed, or SAGE26 made none.
                 html.Div(
-                    "This lightcone was built without synthetic photometry. "
-                    "Re-run the LightSAGE flow with SED enabled to use this.",
-                    v_show=("!has_sed_data && spec_ok",),
+                    "This lightcone has SAGE26's spectra but hasn't been "
+                    "observed: re-run the LightSAGE flow with photometry on.",
+                    v_show=("is_lightcone && !has_sed_data && spec_ok",),
                     style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
                 )
                 html.Div(
-                    "This lightcone's model saved no star-formation "
-                    "histories, so it has no photometry.",
-                    v_show=("!has_sed_data && !spec_ok",),
+                    "No photometry: its SAGE26 run made no spectra. Run "
+                    "SAGE26 with MentariSEDOn 1 or 2 and MentariOutput 2.",
+                    v_show=("is_lightcone && !has_sed_data && !spec_ok",),
                     style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
                 )
                 with v3.VBtnToggle(
                     v_model=("phot_view",),
                     mandatory=True,
-                    v_show=("has_sed_data",),
+                    v_show=("is_lightcone && has_sed_data",),
                     density="compact",
                     color="#7FDBFF",
                     style=(
@@ -6147,66 +6608,70 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             style=f"flex:1 1 {basis};height:30px;",
                         )
                 with html.Div(
-                    v_show=("has_sed_data && phot_view === 'photometry'",)
+                    v_show=(
+                        "!is_lightcone || "
+                        "(has_sed_data && phot_view === 'photometry')",
+                    )
                 ):
-                    with v3.VSheet(color="transparent", style=_FIELD):
-                        v3.VCheckbox(
-                            v_model=("photometry_visible",),
-                            label="Visible",
-                            color="#7FDBFF",
-                            hide_details=True,
-                            density="compact",
-                            classes="sage-show-hide",
-                        )
-                    with v3.VSheet(color="transparent", style=_FIELD):
-                        v3.VSlider(
-                            v_model=("photometry_opacity",),
-                            label="Opacity",
-                            min=0.0,
-                            max=1.0,
-                            step=0.01,
-                            thumb_label=True,
-                            color="#7FDBFF",
-                            hide_details=True,
-                        )
-                    with v3.VSheet(color="transparent", style=_FIELD):
-                        # Multi-select: ticking several filters stacks them
-                        # into the composite. Ticks show the current stack.
-                        v3.VSelect(
-                            v_model=("sed_galaxy_bands",),
-                            items=("sed_color_modes",),
-                            label="Bands",
-                            classes="sage-right",
-                            multiple=True,
-                            chips=True,
-                            closable_chips=True,
-                            hide_details=True,
-                            variant="outlined",
-                            color="#7FDBFF",
-                            density="compact",
-                            menu_props=("{contentClass: 'sage-menu'}",),
-                        )
-                    # Legend: one swatch per ticked filter, in its own colour.
-                    with v3.VSheet(
-                        color="transparent",
-                        style="padding:8px 0 0;display:flex;flex-wrap:wrap;gap:6px 12px;",
-                        v_show=("sed_legend.length > 0",),
-                    ):
-                        with html.Div(
-                            v_for=("s in sed_legend",),
-                            key=("s.title",),
-                            style="display:flex;align-items:center;gap:5px;",
+                    with html.Div(v_show=("is_lightcone",)):
+                        with v3.VSheet(color="transparent", style=_FIELD):
+                            v3.VCheckbox(
+                                v_model=("photometry_visible",),
+                                label="Visible",
+                                color="#7FDBFF",
+                                hide_details=True,
+                                density="compact",
+                                classes="sage-show-hide",
+                            )
+                        with v3.VSheet(color="transparent", style=_FIELD):
+                            v3.VSlider(
+                                v_model=("photometry_opacity",),
+                                label="Opacity",
+                                min=0.0,
+                                max=1.0,
+                                step=0.01,
+                                thumb_label=True,
+                                color="#7FDBFF",
+                                hide_details=True,
+                            )
+                        with v3.VSheet(color="transparent", style=_FIELD):
+                            # Multi-select: ticking several filters stacks them
+                            # into the composite. Ticks show the current stack.
+                            v3.VSelect(
+                                v_model=("sed_galaxy_bands",),
+                                items=("sed_color_modes",),
+                                label="Bands",
+                                classes="sage-right",
+                                multiple=True,
+                                chips=True,
+                                closable_chips=True,
+                                hide_details=True,
+                                variant="outlined",
+                                color="#7FDBFF",
+                                density="compact",
+                                menu_props=("{contentClass: 'sage-menu'}",),
+                            )
+                        # Legend: one swatch per ticked filter, in its own colour.
+                        with v3.VSheet(
+                            color="transparent",
+                            style="padding:8px 0 0;display:flex;flex-wrap:wrap;gap:6px 12px;",
+                            v_show=("sed_legend.length > 0",),
                         ):
-                            html.Div(
-                                style=(
-                                    "'width:11px;height:11px;border-radius:2px;"
-                                    "flex-shrink:0;background:' + s.color",
+                            with html.Div(
+                                v_for=("s in sed_legend",),
+                                key=("s.title",),
+                                style="display:flex;align-items:center;gap:5px;",
+                            ):
+                                html.Div(
+                                    style=(
+                                        "'width:11px;height:11px;border-radius:2px;"
+                                        "flex-shrink:0;background:' + s.color",
+                                    )
                                 )
-                            )
-                            html.Span(
-                                "{{ s.title }}",
-                                style="font-size:0.62rem;color:#a3adbb;white-space:nowrap;",
-                            )
+                                html.Span(
+                                    "{{ s.title }}",
+                                    style="font-size:0.62rem;color:#a3adbb;white-space:nowrap;",
+                                )
 
                     # Spectrum of the selected galaxy (visage.sed.spectrum).
                     v3.VDivider(style="margin:14px 0 8px;")
@@ -6218,8 +6683,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         ),
                     )
                     html.Div(
-                        "This cone has no star-formation histories "
-                        "(SFHMassDisk/SFHMassBulge), which a spectrum needs.",
+                        "No spectra from SAGE26 here: run it with "
+                        "MentariSEDOn 1 or 2 and MentariOutput 2.",
                         v_show=("!spec_ok",),
                         style="font-size:0.7rem;color:#9ca3af;line-height:1.4;",
                     )

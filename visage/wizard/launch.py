@@ -8,6 +8,8 @@ from trame.ui.vuetify3 import SinglePageLayout
 from trame.widgets import html, vuetify3 as v3
 from trame_vtk.modules.vtk import has_capabilities
 
+from visage.hpc.web import HpcPage
+from visage.hpc.web import build as build_hpc_page
 from visage.wizard.controller import WizardController
 from visage.wizard.ui import build_wizard_ui
 from visage.wizard.pso_gallery import build_pso_gallery
@@ -70,6 +72,8 @@ def create_launch_app(port: int):
     }
 
     ctrl = WizardController(server, port, standalone=True)
+    hpc_page = HpcPage(server)
+    server.controller.on_server_ready.add(lambda **_: hpc_page.start())
     # JS polls for wiz_active changing from null/undefined → True to mount
     # the xterm.js wizard terminal.  launch.py has no Explore-mode wrapper
     # that would trigger this transition, so we set it explicitly here.
@@ -99,6 +103,8 @@ def create_launch_app(port: int):
         with layout.content:
             build_wizard_ui(server, ctrl)
             build_pso_gallery(server)
+            # On a cluster with Slurm: the HPC tasks come first.
+            build_hpc_page(server, hpc_page)
             # The update button's messages.
             v3.VSnackbar(
                 "{{ notice_text }}",

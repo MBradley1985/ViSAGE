@@ -162,3 +162,45 @@ def test_glowing_splats_get_a_narrow_core(layer):
     assert codes == {gl._SPLAT_SHADER}
     layer.emissive = False  # alpha-blended splats keep VTK's gaussian
     assert {a.mapper.GetSplatShaderCode() for a in layer._actors} == {None}
+
+
+def test_slabs_in_worker_processes_match(monkeypatch):
+    """Slabs shared out to worker processes give exactly what working
+    through them here gives."""
+    from visage.io import rank_reads
+    from visage.utils import sizing
+
+    rng = np.random.default_rng(8)
+    centres = rng.uniform(0, 50, (300, 3))
+    pos = (
+        centres[rng.integers(0, 300, 30_000)] + rng.normal(0, 0.5, (30_000, 3))
+    ).astype(np.float32)
+    sig = rng.uniform(0.02, 0.4, 30_000).astype(np.float32)
+    monkeypatch.setattr(sizing, "_CROWD_SLAB", 4_000)  # several slabs
+    monkeypatch.setenv("VISAGE_RANK_READERS", "0")
+    here = sizing.glow_crowding(pos, sig)
+    monkeypatch.setenv("VISAGE_RANK_READERS", "3")
+    try:
+        assert rank_reads.pool() is not None
+        there = sizing.glow_crowding(pos, sig)
+    finally:
+        rank_reads.stop()
+    np.testing.assert_array_equal(here, there)
+
+
+def test_slabs_from_one_sort_match_the_scan():
+    """The slab lists from one sort equal those from scanning every
+    galaxy per slab, galaxies on a cut included."""
+    from visage.utils.sizing import _Slabs, _slab_bounds
+
+    rng = np.random.default_rng(3)
+    coord = rng.uniform(0, 100, 200_000).astype(np.float32)
+    coord[:500] = np.float32(50.0)
+    cuts = np.quantile(coord, np.linspace(0, 1, 9))
+    cuts[4] = 50.0
+    slabs = _Slabs(coord, cuts, 2.5)
+    for s in range(8):
+        for a, b in zip(
+            _slab_bounds(coord, cuts, s, 2.5), slabs(s), strict=True
+        ):
+            np.testing.assert_array_equal(a, b)

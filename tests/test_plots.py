@@ -215,3 +215,45 @@ def test_plot_grid_is_near_square():
     shown = [ax for ax in grid.axes if ax.images]
     assert len(shown) == 6
     assert grid.axes[0].get_gridspec().ncols == 3  # 6 plots: 3 x 2
+
+
+def test_sage26_magnitudes_count_as_rest_frame_ones():
+    """The colour plots and luminosity functions ask for mag_rest_<band>:
+    a catalogue with SAGE26's Mag_<band> has them."""
+    from visage.ui.plotting import _rest_mags
+
+    assert _rest_mags(["Mag_Sdss_g", "Mag_TwoMass_Ks", "MagApp_Sdss_r"]) == {
+        "mag_rest_sdss_g",
+        "mag_rest_2mass_ks",
+    }
+
+
+def test_a_cone_volume_stops_at_its_depth(tmp_path):
+    """Asked for z 0-0.2 of a cone that ends at 0.1, the volume is the
+    cone's own: the luminosity functions were ~7x low without it."""
+    import json
+
+    import h5py
+
+    from visage.plots.__main__ import local_sample
+
+    path = tmp_path / "cone.h5"
+    with h5py.File(path, "w") as f:
+        f["ra"] = np.array([0.0, 10.0])
+        f["dec"] = np.array([0.0, 5.0])
+        f[local.Z_FIELD] = np.array([0.02, 0.1])
+    req = dict(
+        mode="cone",
+        path=str(path),
+        h=0.73,
+        has_volume=True,
+        omega_m=0.25,
+        omega_l=0.75,
+        zmin=0.0,
+        zmax=0.2,
+    )
+    rows = np.arange(2)
+    deep = local_sample(req, rows).volume
+    own = local_sample({**req, "zmax": 0.1}, rows).volume
+    assert deep == pytest.approx(own)
+    json.dumps(req)

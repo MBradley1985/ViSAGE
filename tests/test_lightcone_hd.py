@@ -11,7 +11,7 @@ import pytest
 
 from visage.hd.adapter import prefetch_sfh, sage_galaxy_from_snapshot
 from visage.hd.layer import HDGalaxyLayer
-from visage.hd.model import DUST_K, SED_DUST_K, recipe_from_sage
+from visage.hd.model import SED_DUST_K, recipe_from_sage
 from visage.io.lightcone_reader import load_lightcone_snapshot
 from visage.scene.lightcone_model import _SyntheticSnapTable
 from visage.utils.galaxy_info import build_galaxy_info, cone_summary
@@ -133,15 +133,19 @@ def test_hd_and_card_any_photometry(tmp_path, case):
 
     rc = recipe_from_sage(gal)
     how = lc.galaxies.sed_dust()[0]
-    has_gri = "mag_obs_sdss_r" in lc.galaxies.sed_mags
-    if how == "charlot_fall" and "TauV_ISM" in lc.galaxies.extra:
+    mags = lc.galaxies.sed_mags
+    has_obs = "mag_obs_sdss_r" in mags
+    has_gri = has_obs or "mag_rest_sdss_r" in mags
+    if "TauV_ISM" in lc.galaxies.extra:
+        # SAGE26's dust, whatever the header says.
         assert gal.tau_v_ism == pytest.approx(0.8)
         assert rc.dust_k == pytest.approx(tuple(SED_DUST_K))
+    elif mags:
+        # SAGE26's light without dust: HD draws none.
+        assert gal.tau_v_ism == -1.0 and rc.tau0 == 0
     else:
-        # HD's own dust (no photometry, a Calzetti screen, or photometry
-        # made without dust).
-        assert gal.tau_v_ism == -1.0
-        assert rc.dust_k == pytest.approx(tuple(DUST_K))
+        # No SAGE26 SED: HD's own dust, its usual look.
+        assert rc.tau0 > 0
     assert bool(gal.sed_ratio) == has_gri
 
     prep = HDGalaxyLayer.prepare(gal, "lite", {"spin": None})
@@ -152,7 +156,7 @@ def test_hd_and_card_any_photometry(tmp_path, case):
 
     rows = dict(cone_summary(lc.galaxies, 0))
     assert "Redshift" in rows and "Distance" in rows
-    assert ("r (apparent)" in rows) == has_gri
+    assert ("r (apparent)" in rows) == has_obs
     if how is None:
         assert "A_V (dust)" not in rows
     info = build_galaxy_info(lc.galaxies, {"central_id": True}, 0, st, H)
@@ -252,7 +256,6 @@ def _spiral(**kw):
         sed_disk=(1.2, 0.75),
         sed_bulge=(1.5, 0.45),
         bulge_share=0.3,
-        agn_share=0.5,
         ha_share=0.02,
     )
     return SageGalaxy(**(base | kw))
@@ -285,15 +288,16 @@ def test_closure_sets_the_components_to_the_photometry():
     bulge = lay.bulge[..., 1].sum()
     host = disk + bulge
     assert bulge / host == pytest.approx(0.3, rel=0.2)
-    assert lay.points["agn"][..., 1].sum() / host == pytest.approx(
-        0.5, rel=0.2
-    )
     assert lay.points["hii"][..., 1].sum() / host == pytest.approx(
         0.02, rel=0.3
     )
 
 
-def test_hidden_agn_is_not_drawn():
+def test_lightcone_agn_is_hds_own_quasar_estimate():
+    """With photometry or not, the nucleus is drawn from the galaxy's own
+    quasar-mode accretion (ViSAGE's AGN light was removed)."""
     from visage.hd.model import recipe_from_sage
 
-    assert recipe_from_sage(_spiral(agn_share=0.0)).agn == 0
+    assert recipe_from_sage(_spiral()).agn == 0
+    lit = _spiral(qso_accretion=1e7, dt_myr=263.0)
+    assert recipe_from_sage(lit).agn > 0

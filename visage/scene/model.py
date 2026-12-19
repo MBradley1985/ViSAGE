@@ -103,6 +103,7 @@ class Model:
             snap_table=self.snap_table,
             **loader_kwargs,
         )
+        self._check_memory()
         self.halo_layer: HaloLayer = HaloLayer(plotter)
         self.galaxy_layer: GalaxyLayer = GalaxyLayer(plotter)
         self.fields_available: dict[str, bool] = self._detect_fields()
@@ -112,6 +113,35 @@ class Model:
         self.extra_fields: list[dict] = self._detect_extra_fields()
         self._current_snap: int = -1
         self._offset: np.ndarray = np.zeros(3, dtype=np.float64)
+
+    def _check_memory(self) -> None:
+        """Refuse a model too big for the memory cap, saying what it
+        needs (it is never squeezed in or thinned to fit); otherwise tell
+        the budget how big its snapshots are before the first loads."""
+        from visage.parallel.loader import biggest_snapshot_points
+        from visage.utils import budget
+
+        try:
+            points = biggest_snapshot_points(self.loader)
+        except Exception:  # unreadable here: the first load will say
+            return
+        need = budget.need_bytes(points)
+        if need > budget.cap_bytes():
+            self.loader.shutdown()
+            raise budget.TooBig(self.name, need, points)
+        budget.note_snapshot(budget.BYTES_PER_OBJECT * points, points)
+        # A big box opens with level of detail on (visage.scene.dilution),
+        # before its first, otherwise very slow, draw.
+        from visage import system
+        from visage.scene.dilution import DILUTION
+
+        if DILUTION.auto_on(points, system.software_rendering_likely()):
+            print(
+                f"Level of detail on: {points:,} galaxies and haloes in the "
+                f"biggest snapshot; drawing {DILUTION.target:,} of each, "
+                "everything near the camera",
+                flush=True,
+            )
 
     # ------------------------------------------------------------------
     # Field availability detection
@@ -168,8 +198,25 @@ class Model:
             )
             if snap is None:
                 return out
-            # Every rank's rows, so value ranges cover the whole run.
-            with open_snapshot(self.cfg.hdf5_path, snap) as grp:
+            # Ranges (0.5-99.5 percentiles) from the first rank file's
+            # rows: a fair sample of the run, without reading every rank
+            # file's columns (miniUchuu's 64: 36 s on Lustre).
+            # (All of them when the first holds too few to be a sample.)
+            from contextlib import ExitStack
+
+            import h5py
+
+            from visage.io.sage_files import galaxy_files
+
+            first = galaxy_files(self.cfg.hdf5_path)[0]
+            with ExitStack() as stack:
+                f = stack.enter_context(h5py.File(first, "r"))
+                grp = f[f"Snap_{snap}"]
+                rows = grp["Mvir"].shape[0] if "Mvir" in grp else 0
+                if rows < 10_000:
+                    grp = stack.enter_context(
+                        open_snapshot(self.cfg.hdf5_path, snap)
+                    )
                 for name in discover_extra_fields(grp):
                     v = np.asarray(grp[name], dtype=np.float64)
                     v = v[np.isfinite(v)]
@@ -237,6 +284,54 @@ class Model:
     @property
     def snap_count(self) -> int:
         return self.snap_table.count
+
+    @property
+    def written(self) -> list[int]:
+        """The snapshots the run wrote, in order: a SAGE26 run can write
+        only some (NumOutputs); the others hold no galaxies and aren't
+        offered.  Every snapshot when the run wrote them all."""
+        if getattr(self, "_written", None) is None:
+            from visage.io.sage_files import written_snapshots
+
+            try:
+                got = written_snapshots(self.cfg.hdf5_path)
+            except Exception:
+                got = []
+            n = self.snap_table.count
+            self._written = [s for s in got if 0 <= s < n] or list(range(n))
+        return self._written
+
+    @property
+    def snap_min(self) -> int:
+        return self.written[0]
+
+    @property
+    def snap_max(self) -> int:
+        return self.written[-1]
+
+    def nearest_written(self, snap: int, direction: int = 0) -> int:
+        """`snap` if the run wrote it; else the written snapshot nearest
+        to it (direction 0), or the next one after it (+1) or before it
+        (-1), staying within the run."""
+        import bisect
+
+        w = self.written
+        snap = int(snap)
+        i = bisect.bisect_left(w, snap)
+        if i < len(w) and w[i] == snap and direction == 0:
+            return snap
+        if direction > 0:
+            j = bisect.bisect_right(w, snap)
+            return w[min(j, len(w) - 1)]
+        if direction < 0:
+            j = bisect.bisect_left(w, snap) - 1
+            return w[max(j, 0)]
+        if i == 0:
+            return w[0]
+        if i >= len(w):
+            return w[-1]
+        # A tie goes to the later snapshot (lower redshift).
+        return w[i] if w[i] - snap <= snap - w[i - 1] else w[i - 1]
 
     @property
     def box_size(self) -> float:

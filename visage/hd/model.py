@@ -264,11 +264,17 @@ def dust_height(rc) -> float:
     return float(min(0.045, 0.5 * rc.hz))
 
 
-# A lightcone galaxy with synthetic photometry is drawn with that dust
-# (visage.sed.dust): its face-on V-band optical depth, and the Charlot &
-# Fall (2000) diffuse-ISM curve tau ~ lambda^-0.7 at the channels'
-# wavelengths (B 4350, V 5500, I 8140 A), relative to V.
-SED_DUST_K = np.array([(8140 / 5500) ** -0.7, 1.0, (4350 / 5500) ** -0.7])
+# A galaxy is drawn with SAGE26's dust (its Mentari SED): the V-band depth
+# of its diffuse ISM, and its attenuation curve tau ~ lambda^EtaISM at the
+# channels' wavelengths (B 4350, V 5500, I 8140 A), relative to V.
+
+
+def sed_dust_k(eta: float) -> tuple:
+    """Extinction per channel (I, V, B) relative to V, for tau ~ lambda^eta."""
+    return ((8140 / 5500) ** eta, 1.0, (4350 / 5500) ** eta)
+
+
+SED_DUST_K = np.array(sed_dust_k(-0.7))
 # TauV_ISM is the mean face-on optical depth inside the stellar half-light
 # radius (1.68 Rd); an exponential disk's mean there is this share of its
 # central value (2 [1 - (1 + x) e^-x] / x^2 at x = 1.68).
@@ -357,7 +363,6 @@ class SageGalaxy:
     sed_bulge: tuple = ()
     sed_ics: tuple = ()
     bulge_share: float = -1.0  # <0: no such photometry
-    agn_share: float = 0.0
     ics_share: float = 0.0
     ha_share: float = 0.0
     lum_v: float = 0.0  # relative luminosity in V, 0 without photometry
@@ -373,12 +378,13 @@ class SageGalaxy:
     # per neighbour, unit directions in the simulation frame, weight
     # Mvir / d^2 relative to the strongest.
     web: tuple = ()
-    # Face-on V-band optical depth of its diffuse ISM from the lightcone's
-    # synthetic photometry (TauV_ISM); <0: none, HD estimates its own.
+    # V-band optical depth of its diffuse ISM from SAGE26's SED (Mentari's
+    # TauV_ISM), or HD's own (adapter._sed_tau); <0: none given, HD
+    # estimates its own (none, with SAGE26's light but no dust).
     tau_v_ism: float = -1.0
-    # A disc in annuli: its face-on optical depth as the photometry finds
-    # it, each annulus a screen of its own dust weighted by its share of the
-    # old stars (adapter.disc_screen); <0: no annuli.
+    eta_ism: float = -0.7  # its slope, tau ~ lambda^eta (SAGE26's EtaISM)
+    # A disc in annuli with SAGE26's dust: the same TauV_ISM, the depth the
+    # annuli's dust map is scaled to (star-weighted); <0: no annuli.
     tau_disc: float = -1.0
     # DarkSAGEMode: angle (deg) between the gas disc's spin and the stars';
     # <0: not in the run.
@@ -396,6 +402,13 @@ class SageGalaxy:
     sed_ratio: tuple = ()
     # Unit vector from the galaxy to the observer (world frame); () = none.
     los: tuple = ()
+    # SAGE26 gives its light (MentariSEDOn: magnitudes in the cone or box);
+    # without it HD keeps its own colours and dust.
+    sage_light: bool = False
+    # (f_I / f_V, f_B / f_V) of its young (< 10 Myr) and older stars, no
+    # dust, from SAGE26's SpectrumYoung and SpectrumOld; () = none.
+    sed_young: tuple = ()
+    sed_old: tuple = ()
 
     @property
     def bt(self) -> float:
@@ -531,6 +544,10 @@ class GalaxyRecipe:
     # ("ring", "lane", "twisted") and the dust sheet's tilt and its axis
     # (deg).
     subtype: str = ""
+    # The young stars' colour (diffuse and in clusters); SAGE26's
+    # SpectrumYoung where it has it.
+    young_rgb: tuple = tuple(YOUNG_RGB)
+    cluster_rgb: tuple = tuple(CLUSTER_RGB)
     elong: float = 1.0
     elong_pa: float = 0.0
     bar_off: tuple = (0.0, 0.0)
@@ -799,10 +816,7 @@ def _extras(
     # (Below ~1e4 Msun a step there is nothing an observer would see:
     # SAGE26's black holes start at zero, so a dwarf's first merger or
     # instability "accretes" its whole, tiny new black hole at once.)
-    if g.bulge_share >= 0:
-        # Its share of the light, set once built; none if hidden.
-        out["agn"] = 0.01 if g.agn_share > 0 else 0.0
-    elif g.qso_accretion >= 1e4 and g.dt_myr > 0:
+    if g.qso_accretion >= 1e4 and g.dt_myr > 0:
         # Its mean accretion rate over the step, at a radiative efficiency
         # of 0.1 (L = 0.1 Mdot c^2), a tenth of it in the optical (Elvis
         # et al. 1994), against the host's light (M/L ~ 2).  The shader
@@ -829,7 +843,55 @@ def recipe_from_sage(
     g: SageGalaxy, arm_class: str | None = None
 ) -> GalaxyRecipe:
     """`arm_class` forces a disk's arm class (default: drawn from its
-    SAGE properties)."""
+    SAGE properties). With SAGE26's SED (its Mentari light) its colours and
+    dust are SAGE26's, and SAGE26 without dust means none; without SAGE26's
+    SED HD keeps its own look."""
+    import dataclasses
+
+    rc = _recipe(g, arm_class)
+    new: dict = {}
+    if g.sage_light and not (np.isfinite(g.tau_v_ism) and g.tau_v_ism > 0):
+        new.update(tau0=0.0, tau_star=-1.0, lane=0.0, dust_lane=0.0)
+    # SAGE26's young and old stars' colours: the young light takes the one,
+    # the old light (disc, bulge, their gradients) the other, keeping HD's
+    # contrasts between its parts.
+    young = sed_rgb(g.sed_young)
+    if young is not None:
+        f = young / np.asarray(YOUNG_RGB)
+        new["young_rgb"] = tuple(float(v) for v in young)
+        new["cluster_rgb"] = tuple(float(v) for v in CLUSTER_RGB * f)
+    old = sed_rgb(g.sed_old)
+    if old is not None:
+        f = old / np.asarray(rc.old_rgb)
+        for k in (
+            "old_rgb",
+            "bulge_rgb",
+            "old_in_rgb",
+            "old_out_rgb",
+            "inter_rgb",
+        ):
+            v = getattr(rc, k)
+            if v:
+                new[k] = tuple(float(x) for x in np.asarray(v) * f)
+    return dataclasses.replace(rc, **new) if new else rc
+
+
+def sed_rgb(ratio) -> np.ndarray | None:
+    """HD's (I, V, B) colour for flux ratios (f_I / f_V, f_B / f_V) on its
+    colour scale (layer.SED_COLOUR), brightest channel 1; None without."""
+    if not ratio or min(ratio) <= 0 or not np.all(np.isfinite(ratio)):
+        return None
+    from visage.hd.layer import SED_COLOUR, _on_stellar_locus
+
+    (a_i, k_i), (a_b, k_b) = SED_COLOUR["I"], SED_COLOUR["B"]
+    want = _on_stellar_locus(
+        a_i + k_i * np.log(ratio[0]), a_b + k_b * np.log(ratio[1])
+    )
+    rgb = np.array([np.exp(want[0]), 1.0, np.exp(want[1])])
+    return rgb / rgb.max()
+
+
+def _recipe(g: SageGalaxy, arm_class: str | None = None) -> GalaxyRecipe:
     rng = np.random.default_rng(int(g.galaxy_index) & 0x7FFFFFFF)
     gas_frac = g.cold_gas / max(g.cold_gas + g.stellar_mass, 1.0)
     bt = g.bt
@@ -1099,7 +1161,7 @@ def recipe_from_sage(
         # in front of the stars, so HD dims and reddens the galaxy as its
         # magnitudes do, and with the same attenuation curve.
         tau0 = float(g.tau_v_ism / SED_TAU_MEAN)
-        dust_k = tuple(SED_DUST_K)
+        dust_k = sed_dust_k(g.eta_ism)
         notes.append(
             f"photometry: tau_V(ISM)={g.tau_v_ism:.2f} -> tau0={tau0:.2f}"
         )
@@ -2220,7 +2282,9 @@ def build_points(rc: GalaxyRecipe, maps: PlaneMaps | None) -> list[Points]:
         # (A dwarf irregular's young stars fill its thick disc.)
         thick = 0.4 * rc.hz if rc.arm_class == "irregular" else 0.04
         pz = rng.normal(0, thick, m)
-        rgb = CLUSTER_RGB[None, :] * rng.uniform(0.85, 1.15, (m, 1))
+        rgb = np.asarray(rc.cluster_rgb)[None, :] * rng.uniform(
+            0.85, 1.15, (m, 1)
+        )
         out.append(
             Points(
                 np.c_[px, py, pz],
@@ -2553,7 +2617,9 @@ def tidal_points(
         z + rng.normal(0, 1, n) * 0.4 * w,
     ]
     lum = np.full(n, 0.3 * strength * main_light / n) * (1.25 - s)
-    rgb = 0.75 * np.asarray(rc.old_rgb, float) + 0.25 * np.asarray(YOUNG_RGB)
+    rgb = 0.75 * np.asarray(rc.old_rgb, float) + 0.25 * np.asarray(
+        rc.young_rgb
+    )
     return Points(pos, lum, np.tile(rgb, (n, 1)), np.full(n, 1.2), "tidal")
 
 
@@ -2871,7 +2937,11 @@ def _nuclear_ring(rc, rng, n=None):
     k = n // 3
     out = [
         Points(
-            pos, lum_c, np.tile(CLUSTER_RGB, (n, 1)), np.full(n, 0.8), "ring"
+            pos,
+            lum_c,
+            np.tile(rc.cluster_rgb, (n, 1)),
+            np.full(n, 0.8),
+            "ring",
         ),
         Points(
             pos[:k] * 1.01,
@@ -2892,7 +2962,7 @@ def _nuclear_ring(rc, rng, n=None):
             Points(
                 p2,
                 np.full(m, rc.l_young * 1.2 * rc.ring / m),
-                np.tile(CLUSTER_RGB, (m, 1)),
+                np.tile(rc.cluster_rgb, (m, 1)),
                 np.full(m, 1.2),
                 "ring_glow",
             )

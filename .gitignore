@@ -94,3 +94,5 @@ scripts/
 # The HD components table as one PDF (local; the docs page shows the same table)
 docs/HD_components_table.pdf
 HANDOFF_NOTES.md
+PAPER_IV_STATUS_AND_PLAN.md
+photometry_tables/

@@ -11,8 +11,7 @@ spin on the sky. Its disk and bulge fluxes come from its observed-frame
 disk_mag_obs_* and bulge_mag_obs_* magnitudes (total magnitudes split by
 bulge-to-total stellar mass when a cone has no disk/bulge photometry).
 SAGE26 gives bulges no shape, so their axis ratios are drawn from real SDSS
-early types. AGN are point sources at the galaxy's centre, and intracluster
-stars, as an option, follow a projected NFW profile with SAGE26's Rvir and
+early types. Intracluster stars, as an option, follow a projected NFW profile with SAGE26's Rvir and
 Concentration, as it gives them no profile (visage/sed/components.py).
 The image is blurred by the survey's median seeing on its pixel grid: a
 Moffat profile for ground-based surveys, beta = 4.765 for Kolmogorov
@@ -118,7 +117,7 @@ KNEE = 0.8  # display level above which bright cores roll off smoothly
 @dataclass(frozen=True)
 class Survey:
     label: str
-    bands: tuple[str, ...]  # FSPS filters, reddest first (R, G, B)
+    bands: tuple[str, ...]  # filters, reddest first (R, G, B)
     pixel: float  # arcsec
     seeing: tuple[float, ...]  # PSF FWHM per band, arcsec
     # Depth per band: (AB mag, signal-to-noise, aperture diameter in arcsec
@@ -782,8 +781,8 @@ def _read(path: Path, rows, bands):
 
 def _balance(s) -> tuple[float, ...]:
     """Colour weights, which never depend on the cone, so that a model's
-    colours show as they are: a fixed old population (10 Gyr, solar, FSPS,
-    at z = 0.1) has the display colour of a red galaxy in SDSS images, or
+    colours show as they are: a fixed old population (10 Gyr, solar,
+    Bruzual & Charlot 2003 as Mentari has it, at z = 0.1) has the display colour of a red galaxy in SDSS images, or
     is white with `neutral`. Surveys with `by_noise` show each band in its
     own noise units, as old starlight is no reference for them."""
     if s.by_noise:
@@ -972,15 +971,15 @@ def _concentration(c, mvir_msun_h) -> np.ndarray:
     return np.where(c > 0, c, 5.71 * (mvir_msun_h / 2e12) ** -0.084)
 
 
-def _draw_agn_ics(images, path, s, npx, ra0, dec0, agn, ics) -> int:
-    """Add the point sources of AGN and, with `ics`, the intracluster stars
-    of the haloes reaching the field, spread as the dark matter (Montes &
-    Trujillo 2019; Alonso Asensio et al. 2020). The number of haloes."""
+def _draw_ics(images, path, s, npx, ra0, dec0) -> int:
+    """Add the intracluster stars of the haloes reaching the field, spread
+    as the dark matter (Montes & Trujillo 2019; Alonso Asensio et al.
+    2020). The number of haloes."""
     from visage.io.lightcone_reader import _read_hubble_h
 
     bands = list(s.bands)
     with h5py.File(path, "r") as f:
-        if f"agn_mag_obs_{bands[0]}" not in f:
+        if f"ics_mag_obs_{bands[0]}" not in f:
             return 0
         hub = _read_hubble_h(f)
         ra, dec = f["ra"][:], f["dec"][:]
@@ -990,17 +989,6 @@ def _draw_agn_ics(images, path, s, npx, ra0, dec0, agn, ics) -> int:
         z = f["redshift_cosmological"][:]
         d_a = np.maximum(f["distance"][:] / hub / (1 + z), 1e-6)
         r_pix = f["Rvir"][:] / hub / d_a * 206265 / s.pixel
-        if agn:
-            flux = [nmgy(f[f"agn_mag_obs_{b}"][:]) for b in bands]
-            seen = np.isfinite(flux[0]) | np.isfinite(flux[-1])
-            inside = (dx >= 0) & (dx < npx) & (dy >= 0) & (dy < npx)
-            for k in np.flatnonzero(seen & inside):
-                y, x = int(dy[k]), int(dx[k])
-                for b, fl in zip(bands, flux, strict=True):
-                    if np.isfinite(fl[k]):
-                        images[b][y, x] += fl[k]
-        if not ics:
-            return 0
         flux = [nmgy(f[f"ics_mag_obs_{b}"][:]) for b in bands]
         reach = (np.abs(dx - npx / 2) < npx / 2 + r_pix) & (
             np.abs(dy - npx / 2) < npx / 2 + r_pix
@@ -1112,7 +1100,7 @@ def make_mock_image(
     cone's sky, not a galaxy. `subtract_sky` False leaves the sky's level
     in the colour composite (never in the images, which are sky-subtracted
     like a survey's own). `stars` adds Milky Way stars (see _draw_stars).
-    `ics` adds intracluster stars. AGN are drawn where a cone has them."""
+    `ics` adds intracluster stars."""
     s = SURVEYS[survey]
     path = Path(path)
     with h5py.File(path, "r") as f:
@@ -1157,7 +1145,8 @@ def make_mock_image(
         drawn += _draw_background(
             images, Path(background), s, npx, half_deg, z_all.max(), noisy, rng
         )
-    _draw_agn_ics(images, path, s, npx, ra0, dec0, True, ics)
+    if ics:
+        _draw_ics(images, path, s, npx, ra0, dec0)
     n_stars = _draw_stars(images, s, npx, rng) if stars else 0
     common = rng.normal(size=(npx, npx)) if s.confusion else None
     for i, b in enumerate(s.bands):

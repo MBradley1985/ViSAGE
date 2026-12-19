@@ -105,13 +105,13 @@ export PATH="$HOME/Library/Python/3.12/bin:$PATH"
 
 Movie recording in MOV format uses `ffmpeg` from your `PATH`. On Windows, a bundled copy is installed automatically.
 
-Synthetic photometry (SED synthesis for lightcones) is an optional extra — it pulls in FSPS + astropy, which the base install omits:
+Galaxy light (magnitudes, colours, spectra, dust) comes from SAGE26 itself: run it with `MentariSEDOn 1` and `MentariOutput 2` (its Mentari post-processing) and it writes `model_sed_N.hdf5` beside each rank file. ViSAGE reads those in a box, and LightSAGE carries them into a lightcone. Observing a lightcone's light (observed-frame magnitudes, survey noise, mock images, spectra) is an optional extra, astropy alone:
 
 ```bash
 pip install "sage-viewer[sed]"
 ```
 
-FSPS also needs its stellar-population data on disk, pointed at by the `SPS_HOME` environment variable (see the [python-fsps](https://github.com/dfm/python-fsps) docs). Nothing else in ViSAGE depends on it.
+There is no stellar-population code to install. Without SAGE26's SED files ViSAGE makes no magnitudes, spectra or mock images, and says so.
 
 ### From source
 
@@ -147,28 +147,60 @@ browser opens `http://localhost:8080` as usual.
 
 ### HPC / supercomputer
 
-A helper script is included for module-system clusters (Slurm, PBS, etc.):
+One script does everything on a Slurm cluster, with no display needed:
 
 ```bash
-# Load a Python module first (name varies by cluster)
-module load python/3.12.0
-
-# Create a venv and install ViSAGE in one step
-./install_hpc.sh
-
-# Optional: place the venv on scratch for faster I/O
-./install_hpc.sh /scratch/$USER/visage-env
+./visage-hpc.sh
 ```
 
-The install is editable (`pip install -e .`) so a `git pull` updates the code immediately with no reinstall. Load `ffmpeg` via your module system if you need MOV recording.
-
-In every session:
+The first time, it finds Python 3.11+ (loading your site's Python module
+where it knows it, or `PYTHON=/path/to/python3`), makes a venv and installs
+ViSAGE into it (editable, so `git pull` updates it), and asks where SAGE26
+and LightSAGE live and which Slurm account and partition to use. Then it
+asks what you want to do: run a SAGE26 box, make a lightcone (cone,
+photometry and validation report), make a validation report, open ViSAGE on
+a compute node, or prepare a run for viewing. It writes the Slurm scripts,
+shows them with their resources for you to change, and submits them,
+chained so each stage waits for the one before. Everything works from the
+terminal alone; in an interactive session with a display, ViSAGE's start
+page offers the same tasks in the browser first.
 
 ```bash
-source .venv/bin/activate
-visage --par /path/to/millennium.par --port 8080
-# SSH-tunnel the port to your local browser
+./visage-hpc.sh watch           # the jobs it submitted, and their logs
+./visage-hpc.sh install [VENV]  # only set up or update ViSAGE's environment
 ```
+
+When ViSAGE itself runs on a compute node, `watch` prints the command to
+run on your own computer to open it there (an SSH tunnel through the login
+node), e.g.
+
+```bash
+ssh -N -L 8765:localhost:8765 -J you@login-node you@compute-node
+# then open http://localhost:8765
+```
+
+**Big runs** (miniUchuu-sized: tens of millions of galaxies and haloes a
+snapshot):
+
+- **Prepare the run once** (`Prepare a run` in the menu, or
+  `visage --prepare --par run.par` in a batch job): the halo index, a galaxy
+  cache holding the columns that loading and drawing a snapshot read, and
+  every snapshot's glow crowding, kept in `visage_index/` beside the run's
+  output, one snapshot to a core. On a parallel filesystem (Lustre) this
+  turns tens of thousands of small reads per snapshot into a few large ones.
+  Viewing after only reads, so it fits a small allocation. The cache is
+  used only while the run's files are unchanged.
+- **Level of detail** comes on by itself when a snapshot holds more than
+  4 M galaxies and haloes: everything near the camera is drawn, and a thinner
+  sample further away, each kept point enlarged to stand for the ones it
+  replaces, chosen again whenever the view comes to rest. The budget is 2 M
+  of each on a GPU and 50 k when drawing on the CPU. Untick **Draw a
+  sample** (Structure tab) to draw everything. Screenshots, recordings,
+  plots and exports always use every galaxy.
+- **Viewing on a CPU node** (no GPU) draws with software OpenGL; ViSAGE
+  notices and skips anti-aliasing there.
+- **Memory:** in a Slurm job ViSAGE keeps within the job's own allocation
+  (its cgroup), what Slurm stops a job for.
 
 ## Documentation
 
@@ -198,10 +230,10 @@ The **Focus button** (top of the right panel) is tab-aware: it focuses on the se
 - **Toolbar:** the same look as Explore's: the steps as a stepper (clicking **Scan Environment** rescans for the tools) and an update button that installs a newer ViSAGE from PyPI
 - **Each tool's page:** Run, Load existing, Install, Check for update (turns into Update when behind) and Clone / Re-clone. Install and Clone run on their button, showing the step and latest output, then the result:
   - **SAGE26:** downloads the mini-Millennium trees on a first install, then `make` on every core (serial when there's no MPI compiler)
-  - **LightSAGE:** CMake, Boost and HDF5 (Homebrew / apt in WSL), the photometry packages and FSPS stellar libraries, then *only* its `sage2kdtree` / `cli_lightcone` tools; SAGE itself is never rebuilt, since ViSAGE feeds it your SAGE26 output
+  - **LightSAGE:** CMake, Boost and HDF5 (Homebrew / apt in WSL), astropy for the photometry, then *only* its `sage2kdtree` / `cli_lightcone` tools; SAGE itself is never rebuilt, since ViSAGE feeds it your SAGE26 output
   - **SAGEswarm:** its Python packages
   - **DarkSAGE, DustySAGE:** `make`; their code is never changed
-- **Setting up a run:** the key choices as big buttons (SAGE26: simulation, physics switches, and **Run on** 1 process or several under MPI; LightSAGE: source model, sky-and-depth presets, surveys, dust/IR/lines/disk-bulge; SAGEswarm: observations to match, search effort, free parameters), a **Name** that sets the run's output (with a warning when it would replace an existing model), and **All settings**: every value of the file in sections, with a search. The two always agree
+- **Setting up a run:** the key choices as big buttons (SAGE26: simulation, physics switches, and **Run on** 1 process or several under MPI; LightSAGE: source model, sky-and-depth presets, surveys, emission lines and noise (the light itself is SAGE26's); SAGEswarm: observations to match, search effort, free parameters), a **Name** that sets the run's output (with a warning when it would replace an existing model), and **All settings**: every value of the file in sections, with a search. The two always agree
 - **While it runs:** the stages, a progress bar and numbers read from the tool's output (a growing tree branch for SAGE26; rounds and particle circles for SAGEswarm), and the tool's terminal beside what it's making: a SAGE26 box filling with galaxies, a lightcone filling outwards, or SAGEswarm's latest plots. Then **Open in Explore** / **Open in Lightcone view**
 - **DarkSAGE and DustySAGE:** **Run** goes straight to the mini-Millennium trees and converts the binary output, and the run opens as any other model. They add H₂ fraction and dust-to-gas colouring, a **Radial profile** plot on DarkSAGE's selection card, and HD from DarkSAGE's real disc profiles and DustySAGE's real dust mass. They have no photometry, and LightSAGE refuses their output
 - Opening any model or lightcone shows **Opening …** and reloads the page by itself when ViSAGE is ready
@@ -354,7 +386,9 @@ The Plotting tab's observations are from the following.
 
 LightSAGE's synthetic photometry, spectra and mock images build on the following. The full list is in [Lightcone Photometry](docs/physics/photometry.md#references).
 
-- **Stellar populations (FSPS):** Conroy C., Gunn J. E., White M. 2009, *ApJ* 699, 486; Conroy C., Gunn J. E. 2010, *ApJ* 712, 833
+- **Galaxy light (SAGE26's Mentari):** Triani D. P. et al. 2020, *MNRAS* 493, 2490; Triani D. P. et al. 2023, *MNRAS* 519, 2500
+- **Stellar populations (intracluster light, colour balance):** Bruzual G., Charlot S. 2003, *MNRAS* 344, 1000
+- **Filter curves** not in Mentari: FSPS's set (Conroy C., Gunn J. E., White M. 2009, *ApJ* 699, 486)
 - **Dust mass:** Triani D. P. et al. 2020, *MNRAS* 493, 2490 (Dusty SAGE)
 - **Dust attenuation:** Charlot S., Fall S. M. 2000, *ApJ* 539, 718; Trayford J. W. et al. 2020, *MNRAS* 491, 3937; Lagos C. d. P. et al. 2019, *MNRAS* 489, 4196 (Shark); Triani D. P. et al. 2023, *MNRAS* 519, 2500
 - **Dust emission:** Draine B. T., Li A. 2007, *ApJ* 657, 810

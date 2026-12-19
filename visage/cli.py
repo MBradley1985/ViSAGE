@@ -105,13 +105,31 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--memory-gb",
+        type=float,
+        default=None,
+        metavar="GB",
+        help=(
+            "The most memory ViSAGE may use in all, in GB, whatever the box "
+            "size (default 4; also settable via VISAGE_MEMORY_GB)"
+        ),
+    )
+    p.add_argument(
+        "--hpc",
+        action="store_true",
+        help=(
+            "HPC mode: a 20 GB memory budget (within the job's allocation). "
+            "On automatically inside a Slurm job."
+        ),
+    )
+    p.add_argument(
         "--cache-gb",
         type=float,
         default=None,
         metavar="GB",
         help=(
-            "Memory budget for cached snapshots in GB "
-            "(default: half of system RAM; also settable via VISAGE_CACHE_GB)"
+            "Memory for cached snapshots in GB, at most the --memory-gb "
+            "budget's share for them (also settable via VISAGE_CACHE_GB)"
         ),
     )
     p.add_argument(
@@ -155,6 +173,69 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--prepare",
+        action="store_true",
+        help=(
+            "With --par: the run's heavy work done once, for an HPC batch "
+            "job: the halo index, the galaxy cache and every snapshot's glow "
+            "crowding (kept in visage_index/), one snapshot to a core.  "
+            "Viewing it after only reads, so it can run on a small "
+            "allocation."
+        ),
+    )
+    p.add_argument(
+        "--index",
+        action="store_true",
+        help=(
+            "With --par: build the run's halo index (visage_index/ in the "
+            "run's output folder) and exit. Opening the run builds it too; "
+            "this is for doing it beforehand, e.g. as an HPC batch job."
+        ),
+    )
+    p.add_argument(
+        "--bench",
+        action="store_true",
+        help=(
+            "With --par: time how the model loads and renders, stage by "
+            "stage (reads, render, the whole app), with no browser or "
+            "screen, and write it to visage_bench_<run>.json, then exit. "
+            "Made for comparing box sizes, e.g. as an HPC batch job."
+        ),
+    )
+    p.add_argument(
+        "--bench-out",
+        metavar="FILE",
+        default=None,
+        help="With --bench: where to write the JSON.",
+    )
+    p.add_argument(
+        "--bench-parts",
+        default="reads,preload,render,app",
+        metavar="LIST",
+        help="With --bench: which parts to run (default reads,preload,render,app).",
+    )
+    p.add_argument(
+        "--validate",
+        action="store_true",
+        help=(
+            "Compare the run (--par) and/or a lightcone (--validate-cone) "
+            "with survey data, check by check, and write a report (PDF, "
+            "with the numbers as JSON beside it), then exit."
+        ),
+    )
+    p.add_argument(
+        "--validate-cone",
+        metavar="FILE",
+        default=None,
+        help="With --validate: the lightcone to check.",
+    )
+    p.add_argument(
+        "--validate-out",
+        metavar="FILE",
+        default=None,
+        help="With --validate: where to write the report (PDF).",
+    )
+    p.add_argument(
         "--no-browser",
         action="store_true",
         help="With --diagnose: skip the test in your browser.",
@@ -175,6 +256,7 @@ _SESSION_OPTIONS = (
     "min_stellar_mass",
     "max_halos",
     "cache_gb",
+    "memory_gb",
     "gpu",
 )
 
@@ -203,7 +285,21 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.hpc:
+        # Worker processes and relaunches read it from the environment.
+        os.environ["VISAGE_HPC"] = "1"
+    if args.memory_gb is not None:
+        from visage.utils import budget
+
+        budget.set_cap_gb(args.memory_gb)
+        # Worker processes and relaunches read it from the environment.
+        os.environ["VISAGE_MEMORY_GB"] = str(budget.cap_gb())
     system.SESSION_ARGS[:] = session_args(args, parser)
+    # A headless GPU node draws on its GPU (EGL), not in software; worker
+    # processes and the bench's parts inherit it from the environment.
+    system.use_gpu_when_headless()
+    # On the CPU, draw with every core.
+    system.software_render_threads()
     tuned = system.tune_for_interactivity()
     if tuned:
         print(f"Tuning   : {', '.join(tuned)}")
@@ -218,6 +314,37 @@ def main(argv: list[str] | None = None) -> None:
 
             run(par=args.par, browser=not args.no_browser, port=args.port)
             return
+        if args.prepare:
+            if not args.par:
+                parser.error("--prepare needs --par")
+            from visage.prepare import main as prepare_main
+
+            prepare_main(args.par)
+            return
+        if args.index:
+            if not args.par:
+                parser.error("--index needs --par")
+            _build_index(args.par)
+            return
+        if args.validate:
+            if not (args.par or args.validate_cone):
+                parser.error("--validate needs --par and/or --validate-cone")
+            from visage.validate.report import write
+
+            pdf, js = write(args.par, args.validate_cone, args.validate_out)
+            print(f"Validation report: {pdf}\nNumbers: {js}")
+            return
+        if args.bench:
+            if not args.par:
+                parser.error("--bench needs --par")
+            from visage.bench import PARTS, run as bench
+
+            parts = [p.strip() for p in args.bench_parts.split(",")]
+            unknown = [p for p in parts if p not in PARTS]
+            if unknown:
+                parser.error(f"unknown --bench-parts: {', '.join(unknown)}")
+            bench(args.par, args.bench_out, parts, args.n_jobs)
+            return
         if args.lightcone is not None:
             _lightcone_mode(args)
         elif args.par is None:
@@ -229,13 +356,107 @@ def main(argv: list[str] | None = None) -> None:
         procs.exit_after(5.0)
 
 
+def _say_where_to_open(port: int) -> None:
+    """The address to open, and on a cluster how to reach it."""
+    from visage.hpc.cluster import how_to_open
+
+    print(f"\n  --> Open http://localhost:{port} in your browser")
+    for line in how_to_open(port):
+        print(line)
+    print()
+
+
+def _build_index(par: str) -> None:
+    """Build (or confirm) the halo index and the galaxy snapshot cache of
+    the run in `par`."""
+    import time
+
+    from visage.io import halo_index, halo_reader
+    from visage.io.par_reader import parse_par
+
+    cfg = parse_par(par)
+    files = halo_reader._resolve_tree_files(
+        Path(cfg.tree_dir),
+        cfg.tree_name,
+        cfg.first_file,
+        cfg.last_file,
+        getattr(cfg, "tree_type", ""),
+    )
+    if not files:
+        print(f"No readable tree files for {cfg.tree_dir / cfg.tree_name}")
+        sys.exit(1)
+    path = halo_index.index_path(cfg.output_dir)
+    if halo_index.is_current(path, files, getattr(cfg, "tree_type", "")):
+        print(f"Halo index is up to date: {path}")
+    else:
+        _build_halo_index(cfg, files, path)
+    _build_galaxy_cache(cfg)
+
+
+def _build_galaxy_cache(cfg) -> None:
+    """The galaxy snapshot cache: each written snapshot's columns ViSAGE
+    reads to load it, in one file of large sequential reads."""
+    import time
+
+    from visage.io import galaxy_cache, galaxy_reader
+    from visage.io.sage_files import written_snapshots
+
+    galaxy_reader.VERBOSE = False
+    snaps = written_snapshots(cfg.hdf5_path)
+    t = time.perf_counter()
+
+    def progress(done, total, snap, built):
+        if built:
+            print(
+                f"  galaxy cache: snapshot {snap} ({done}/{total}, "
+                f"{time.perf_counter() - t:.0f} s)",
+                flush=True,
+            )
+
+    built = galaxy_cache.build(cfg.hdf5_path, snaps, progress)
+    where = galaxy_cache.cache_dir(cfg.hdf5_path)
+    if built:
+        print(
+            f"Galaxy cache written: {where} ({built} snapshots, "
+            f"{time.perf_counter() - t:.0f} s)"
+        )
+    else:
+        print(f"Galaxy cache is up to date: {where}")
+
+
+def _build_halo_index(cfg, files, path) -> None:
+    import time
+
+    from visage.io import halo_index, halo_reader
+
+    t = time.perf_counter()
+
+    def progress(done, total):
+        print(f"  tree file {done}/{total}  ({time.perf_counter() - t:.0f} s)")
+
+    halo_reader.VERBOSE = False
+    built = halo_index.build_once(
+        path,
+        files,
+        getattr(cfg, "tree_type", ""),
+        cfg.box_size,
+        progress,
+        on_wait=lambda m: print(f"  {m[0].upper()}{m[1:]} ...", flush=True),
+    )
+    size = path.stat().st_size / 1024**2
+    print(
+        f"Halo index {'written' if built else 'ready (built by another job)'}: "
+        f"{path} ({size:.0f} MB, {time.perf_counter() - t:.0f} s)"
+    )
+
+
 def _launch_mode(args) -> None:
     from visage._version import __version__ as _ver
 
     print(f"\nViSAGE {_ver}  —  Launch Mode")
     print(f"System   : {system.system_summary()}")
     print(f"Port     : {args.port}")
-    print(f"\n  --> Open http://localhost:{args.port} in your browser\n")
+    _say_where_to_open(args.port)
 
     from visage.wizard.launch import create_launch_app
 
@@ -247,13 +468,15 @@ def _print_system(args) -> None:
     """Report the machine and what this session will use of it, and steer
     rendering onto the right GPU before VTK creates its OpenGL context."""
     from visage.parallel.loader import default_cache_bytes
+    from visage.utils import budget
 
     cache = (
-        int(args.cache_gb * 1024**3)
+        min(int(args.cache_gb * 1024**3), budget.cache_bytes())
         if args.cache_gb is not None
         else default_cache_bytes()
     )
     print(f"System   : {system.system_summary(args.n_jobs, cache)}")
+    print(f"Memory   : {budget.describe()}")
     note = system.apply_gpu_preference(args.gpu)
     if note:
         print(f"GPU      : {note}")
@@ -315,7 +538,7 @@ def _explore_mode(args) -> None:
     print(
         f"         Background: preloading all {scene.snap_count} snapshots into memory..."
     )
-    print(f"\n  --> Open http://localhost:{args.port} in your browser\n")
+    _say_where_to_open(args.port)
 
     server.start(port=args.port, open_browser=False)
 
@@ -348,7 +571,7 @@ def _lightcone_mode(args) -> None:
     )
     print("[2/3] Building scene and Trame UI...")
     print(f"[3/3] Starting server on port {args.port}...")
-    print(f"\n  --> Open http://localhost:{args.port} in your browser\n")
+    _say_where_to_open(args.port)
 
     server.start(port=args.port, open_browser=False)
 

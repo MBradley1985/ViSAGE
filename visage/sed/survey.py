@@ -178,25 +178,8 @@ def catalogue(path: str | Path, key: str, seed: int = 0) -> dict:
         q = np.sqrt(cosi**2 + Q0**2 * (1 - cosi**2))
         re_d = 1.678 * f["DiskRadius"][:] * scale * np.sqrt(q)
         re_b = BULGE_RE * f["BulgeRadius"][:] * scale
-        bands = sorted(
-            k[len("disk_mag_obs_") :]
-            for k in f
-            if k.startswith("disk_mag_obs_")
-            and f"bulge_mag_obs_{k[len('disk_mag_obs_') :]}" in f
-        )
-        comp = {
-            b: (
-                nmgy(f[f"disk_mag_obs_{b}"][:]),
-                nmgy(f[f"bulge_mag_obs_{b}"][:]),
-            )
-            for b in bands
-        }
-        # A point source at the centre, inside every aperture.
-        agn = {
-            b: nmgy(f[f"agn_mag_obs_{b}"][:])
-            for b in bands
-            if f"agn_mag_obs_{b}" in f
-        }
+        bands = _bands(set(f.keys()))
+        comp = {b: _components(f, b) for b in bands}
         out = {
             "ra": f["ra"][:],
             "dec": f["dec"][:],
@@ -213,12 +196,10 @@ def catalogue(path: str | Path, key: str, seed: int = 0) -> dict:
     ap = m["r_petro"] * N_PETRO
     fib = np.full_like(ap, 0.5 * sel.fibre)
     for b, (d, b_) in comp.items():
-        total = np.maximum(d + b_ + np.nan_to_num(agn.get(b, 0.0)), 1e-30)
+        total = np.maximum(d + b_, 1e-30)
         for name, r in (("petro", ap), ("fibre", fib)):
             flux = d * _light_inside(r, m["rd"], 1.0)
             flux = flux + b_ * _light_inside(r, m["rb"], 4.0)
-            if b in agn:
-                flux = flux + np.nan_to_num(agn[b])
             with np.errstate(divide="ignore"):
                 out[f"{name}_mag_{b}"] = 22.5 - 2.5 * np.log10(
                     np.maximum(flux, 1e-30)
@@ -269,14 +250,41 @@ def hubble_h(path: str | Path) -> float:
         return float(f["SageOutputHeader"]["Simulation"].attrs["hubble_h"])
 
 
+def _bands(present: set[str]) -> list[str]:
+    """Bands with a disk and a bulge flux: their own magnitudes, or the
+    total observed one shared by bulge-to-total stellar mass (a cone whose
+    light is SAGE26's, which has no disk and bulge photometry)."""
+    split = {
+        k[len("disk_mag_obs_") :]
+        for k in present
+        if k.startswith("disk_mag_obs_")
+        and f"bulge_mag_obs_{k[len('disk_mag_obs_') :]}" in present
+    }
+    if {"BulgeMass", "StellarMass"} <= present:
+        split |= {
+            k[len("mag_obs_") :] for k in present if k.startswith("mag_obs_")
+        }
+    return sorted(split)
+
+
+def _components(f, b: str) -> tuple:
+    """Band `b`'s disk and bulge fluxes (nanomaggies), as the mock images
+    take them (visage.sed.mock_image)."""
+    if f"disk_mag_obs_{b}" in f and f"bulge_mag_obs_{b}" in f:
+        return nmgy(f[f"disk_mag_obs_{b}"][:]), nmgy(
+            f[f"bulge_mag_obs_{b}"][:]
+        )
+    total = nmgy(f[f"mag_obs_{b}"][:])
+    bt = np.clip(
+        f["BulgeMass"][:] / np.maximum(f["StellarMass"][:], 1e-30), 0, 1
+    )
+    return total * (1 - bt), total * bt
+
+
 def available(present: set[str]) -> list[str]:
     """Selections a lightcone with the columns `present` has the bands for."""
-    return [
-        k
-        for k, sel in SELECTIONS.items()
-        if f"disk_mag_obs_{sel.band}" in present
-        and f"bulge_mag_obs_{sel.band}" in present
-    ]
+    bands = set(_bands(set(present)))
+    return [k for k, sel in SELECTIONS.items() if sel.band in bands]
 
 
 def write_csv(cat: dict, path: str | Path) -> None:

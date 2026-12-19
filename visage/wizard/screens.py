@@ -90,16 +90,42 @@ _LC_PRESETS = [
 
 _LC_TOGGLES = [
     ("SED_ENABLED", "Photometry", "Magnitudes in the chosen surveys"),
-    ("SED_DUST_ENABLED", "Dust", "From each galaxy's own gas and metals"),
-    (
-        "SED_DUST_EMISSION_ENABLED",
-        "Infrared glow",
-        "Absorbed light re-emitted",
-    ),
-    ("SED_LINES_ENABLED", "Emission lines", "Star formation and AGN"),
-    ("SED_DISK_BULGE_ENABLED", "Disk & bulge", "Separate magnitudes"),
+    ("SED_LINES_ENABLED", "Emission lines", "From star formation"),
     ("SED_NOISE_ENABLED", "Survey noise", "Noisy fluxes and errors"),
 ]
+
+
+def _lc_compress_tile(vals: dict) -> dict | None:
+    """The "Compress" option (off by default): gzip + shuffle the cone."""
+    if "LIGHTCONE_COMPRESS_ENABLED" not in vals:
+        return None
+    return {
+        "label": "Compress",
+        "sub": "Smaller file, slower to write",
+        "value": "su:tog:LIGHTCONE_COMPRESS_ENABLED",
+        "on": str(vals["LIGHTCONE_COMPRESS_ENABLED"]["value"]).strip() == "1",
+    }
+
+
+def _lc_mpi_tile(vals: dict) -> dict | None:
+    """The "Use MPI" option (off by default), shown only when the LightSAGE
+    build has MPI (bin/visage-mpi, written by ViSAGE's build)."""
+    if "LIGHTCONE_MPI_ENABLED" not in vals:
+        return None
+    lc_dir = Path(str(vals.get("LIGHTCONE_DIR", {}).get("value", "")))
+    try:
+        built = (lc_dir / "bin" / "visage-mpi").read_text().strip() == "ON"
+    except OSError:
+        built = False
+    if not built:
+        return None
+    return {
+        "label": "Use MPI",
+        "sub": "Cut the cone on every core",
+        "value": "su:tog:LIGHTCONE_MPI_ENABLED",
+        "on": str(vals["LIGHTCONE_MPI_ENABLED"]["value"]).strip() == "1",
+    }
+
 
 _SW_EFFORT = [
     ("quick", "Quick look", 10, 10),
@@ -171,8 +197,8 @@ _LC_SECTIONS = [
     ("Sky & depth", lambda k: k.startswith(("RA", "DEC", "Z"))),
     ("Surveys", lambda k: k.startswith("SURVEY_")),
     (
-        "Dust & lines",
-        lambda k: k.startswith(("SED_DUST", "SED_LINES", "SED_DISK")),
+        "Lines",
+        lambda k: k.startswith("SED_LINES"),
     ),
     ("Photometry", lambda k: k.startswith(("SED_", "BAND_"))),
     ("Output", lambda k: True),
@@ -500,6 +526,53 @@ class SetupRunMixin:
             info["why"] = "only one CPU core"
         return info
 
+    def _sage26_memory(self, vals: dict):
+        """A function giving, for a number of processes, (label, note) on
+        how much memory the SAGE26 run will need (wizard.sage_memory); note
+        is set when that is more than this machine has.  None when the
+        trees can't be read.  Only advice: a run is never stopped."""
+        from visage import system
+        from visage.wizard import sage_memory
+
+        if self._par_path is None:
+            return None
+        try:
+            from visage.io.par_reader import parse_par
+
+            stats = sage_memory.tree_stats(parse_par(self._par_path))
+        except Exception:
+            return None
+        if stats is None:
+            return None
+        histories = any(
+            (_num(vals.get(k, {}).get("value")) or 0) != 0
+            for k in ("SaveFullSFH", "SaveFullMH", "SaveFullICS")
+        )
+        ram = (system.total_memory_bytes() or 0) / 1024**3
+
+        def mem(n: int):
+            total, busiest = sage_memory.estimate(stats, n, histories)
+            label = sage_memory.describe_gb(total)
+            short = ""
+            if ram and total > 0.85 * ram:
+                short = (
+                    f"This run needs {label} of memory on {n} "
+                    f"process{'es' if n > 1 else ''}; this machine has "
+                    f"{ram:.0f} GB. Fewer processes use less (each adds "
+                    "its own working memory); it will still run, more "
+                    "slowly if the machine has to swap."
+                )
+                if busiest > 0.85 * ram:
+                    short = (
+                        f"One process alone needs {sage_memory.describe_gb(busiest)} "
+                        f"for this box's largest forest ({stats[1]:,} haloes); "
+                        f"this machine has {ram:.0f} GB, so it may swap or "
+                        "be stopped by the system. It will still be started."
+                    )
+            return label, short
+
+        return mem
+
     def _sage26_command(self, sage_bin, par) -> list:
         """The command that runs SAGE26: under mpirun with the chosen
         number of processes, or on its own."""
@@ -619,6 +692,7 @@ class SetupRunMixin:
                 {"title": "Physics", "kind": "toggles", "items": tiles}
             )
             mpi = getattr(self, "_mpi", None) or {}
+            mem = self._sage26_memory(vals)
             if mpi.get("ok"):
                 top = mpi["max"]
                 counts = sorted(
@@ -627,7 +701,8 @@ class SetupRunMixin:
                 procs = [
                     {
                         "label": (
-                            "1 process" if n == 1 else f"{n} processes (MPI)"
+                            ("1 process" if n == 1 else f"{n} processes (MPI)")
+                            + (f" · {mem(n)[0]}" if mem else "")
                         ),
                         "value": f"su:np:{n}",
                         "on": n == getattr(self, "_mpi_np", 1),
@@ -653,6 +728,15 @@ class SetupRunMixin:
                     }
                 )
             groups.append(_resolution_group("box"))
+            if mem:
+                n_run = (
+                    int(getattr(self, "_mpi_np", 1) or 1)
+                    if mpi.get("ok")
+                    else 1
+                )
+                _, short = mem(n_run)
+                if short:
+                    note = short
             if not self._status.get("sage26", {}).get("ready"):
                 note = "SAGE26 isn't compiled yet: use Install first."
             run_label = "Run SAGE26"
@@ -665,14 +749,14 @@ class SetupRunMixin:
             chosen_sfh = True
             for m in self._lc_models():
                 out = Path(m["hdf5"]).parent
-                sfh = self._has_sfh(Path(m["hdf5"]))
+                sfh = self._has_light(Path(m["hdf5"]))
                 on = self._tc_path(out).rstrip("/") == cur_out.rstrip("/")
                 if on:
                     chosen_sfh = sfh
                 history = (
-                    "star-formation histories saved"
+                    "SAGE26's light saved"
                     if sfh
-                    else "no star-formation histories: no photometry"
+                    else "no SAGE26 spectra (MentariOutput 2): no photometry"
                 )
                 from visage.io.sage_files import no_lightcone
 
@@ -701,13 +785,15 @@ class SetupRunMixin:
                     "items": models,
                 }
             )
-            # Photometry needs each galaxy's star-formation history; a
-            # model that didn't save one (MIMIC never does) gets none.
+            # Photometry observes SAGE26's own spectra (its SED files,
+            # MentariOutput 2); a model without them (MIMIC never has them)
+            # gets none.
             no_light = (
                 None
                 if chosen_sfh
-                else "This model saved no star-formation histories, so "
-                "its lightcone has no photometry."
+                else "This model has no SAGE26 spectra (run SAGE26 with "
+                "MentariSEDOn 1 and MentariOutput 2), so its lightcone has "
+                "no photometry."
             )
             cur = {
                 k: _num(vals.get(k, {}).get("value"))
@@ -789,6 +875,13 @@ class SetupRunMixin:
                     "note": no_light,
                 }
             )
+            run_tiles = [
+                t for t in (_lc_compress_tile(vals), _lc_mpi_tile(vals)) if t
+            ]
+            if run_tiles:
+                groups.append(
+                    {"title": "Run", "kind": "toggles", "items": run_tiles}
+                )
             groups.append(_resolution_group("cone"))
             run_label = "Build lightcone"
         else:
@@ -879,15 +972,20 @@ class SetupRunMixin:
             return [m["name"] for m in self._mimic_models()]
         return []
 
-    def _has_sfh(self, hdf5: Path) -> bool:
-        """True when the run saved star-formation histories (SAGE26's
-        SaveFullSFH), which photometry needs."""
+    def _has_light(self, hdf5: Path) -> bool:
+        """True when SAGE26 wrote its spectra beside the run (its SED files,
+        MentariSEDOn 1 with MentariOutput 2), which photometry observes."""
+        from visage.io.sage_files import galaxy_files, sed_file
+
         try:
             import h5py
 
-            with h5py.File(hdf5, "r") as h:
+            seds = [sed_file(p) for p in galaxy_files(hdf5)]
+            if not seds or any(p is None for p in seds):
+                return False
+            with h5py.File(seds[0], "r") as h:
                 snaps = [k for k in h.keys() if k.startswith("Snap_")]
-                return bool(snaps) and "SFHMassDisk" in h[snaps[0]]
+                return any("Spectrum" in h[k] for k in snaps)
         except Exception:
             return False
 
@@ -945,7 +1043,7 @@ class SetupRunMixin:
             )
             if m is not None:
                 self._cfg_set(mode, self._lc_model_paths(m))
-                self._lc_photometry(mode, self._has_sfh(Path(m["hdf5"])))
+                self._lc_photometry(mode, self._has_light(Path(m["hdf5"])))
         elif what.startswith("preset:"):
             pv = next(
                 p[3] for p in _LC_PRESETS if p[0] == what[len("preset:") :]
@@ -1008,7 +1106,7 @@ class SetupRunMixin:
         return out
 
     def _lc_photometry(self, mode: str, sfh: bool) -> None:
-        """Photometry off for a model without star-formation histories; the
+        """Photometry off for a model without SAGE26's spectra; the
         user's own choice back for one with them."""
         vals = self._cfg_values(mode)
         cur = str(vals.get("SED_ENABLED", {}).get("value", "1")).strip()
@@ -1464,6 +1562,7 @@ class SetupRunMixin:
         self._wiz_buf = bytearray()
         self._push_bytes(b"\x1b[2J\x1b[3J\x1b[H")
         self._last_rc = None
+        self._run_cancelled = False
         info = dict(self._st.wiz_run)
         info["live_note"] = _LIVE_NOTE[mode]
         self._st.wiz_run = info
@@ -1477,9 +1576,77 @@ class SetupRunMixin:
             "sageswarm": self._step_sw_run,
             "mimic": self._step_mimic_run,
         }[mode]
-        await step()
+
+        async def _tick() -> None:
+            # The clock keeps counting while a run prints nothing
+            # (SAGEswarm's particles).
+            while True:
+                await asyncio.sleep(1.0)
+                self._run_publish(force=True)
+
+        ticker = asyncio.ensure_future(_tick())
+        try:
+            await step()
+        finally:
+            ticker.cancel()
         self._st.pso_gallery_show = False
         await self._run_finish(mode)
+
+    def _record_provenance(self, mode: str) -> None:
+        """Write what just ran (tool version, settings, inputs) to the
+        output's visage_manifest.json (visage.utils.provenance): a SAGE26
+        run's output folder, or beside a cone.  Nothing is written inside a
+        tool's own checkout.  Never allowed to spoil a finished run."""
+        from visage.utils import provenance
+
+        try:
+            if mode == "sage26":
+                out = self._sage26_output_dir()
+                if out is None:
+                    return
+                stage = {
+                    "tool": "SAGE26",
+                    **provenance.git_info(self._sage26_dir),
+                    "par_path": str(self._par_path or ""),
+                    "ranks": (
+                        int(getattr(self, "_mpi_np", 1) or 1)
+                        if (getattr(self, "_mpi", None) or {}).get("ok")
+                        else 1
+                    ),
+                }
+                try:
+                    from visage.io import halo_reader
+                    from visage.io.par_reader import parse_par
+
+                    cfg = parse_par(self._par_path)
+                    files = halo_reader._resolve_tree_files(
+                        Path(cfg.tree_dir),
+                        cfg.tree_name,
+                        cfg.first_file,
+                        cfg.last_file,
+                        getattr(cfg, "tree_type", ""),
+                    )
+                    stage["trees"] = [provenance.file_entry(f) for f in files]
+                except Exception:
+                    pass
+                provenance.write_stage(out, stage)
+            elif mode == "sagelightcone":
+                cone = self._lc_output_file()
+                if cone is None or not Path(cone).is_file():
+                    return
+                stage = {
+                    "tool": "LightSAGE",
+                    **provenance.git_info(self._lc_dir),
+                    "settings": {
+                        k: v.get("value")
+                        for k, v in self._cfg_values(mode).items()
+                    },
+                }
+                provenance.write_stage(cone, stage)
+        except Exception as exc:  # noqa: BLE001 (record-keeping only)
+            self._emit(
+                f"(Couldn't record this run's provenance: {exc})", "warn"
+            )
 
     async def _run_finish(self, mode: str) -> None:
         from visage.wizard.controller import _MODE_META
@@ -1494,6 +1661,9 @@ class SetupRunMixin:
         if rc is None and info["status"] == "running":
             info["status"] = "failed"
             info["error"] = "It didn't start: see the full terminal."
+        elif rc not in (0, None) and getattr(self, "_run_cancelled", False):
+            info["status"] = "failed"
+            info["error"] = "Cancelled."
         elif rc not in (0, None):
             info["status"] = "failed"
             info["error"] = (
@@ -1503,6 +1673,7 @@ class SetupRunMixin:
             info["status"] = "done"
         actions = []
         if info["status"] == "done":
+            self._record_provenance(mode)
             self._run["stage"] = len(info["stages"])
             if mode == "sage26":
                 out = self._sage26_output_dir()

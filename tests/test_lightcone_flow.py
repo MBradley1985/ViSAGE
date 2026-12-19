@@ -6,6 +6,7 @@ subprocess calls."""
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 from visage.wizard.controller import (
@@ -243,7 +244,7 @@ def test_lc_config_migrates_old_format_script(tmp_path, monkeypatch):
     assert 'SAGE_OUTPUT_DIR="/x/sage/output/millennium"' in text
     assert "DECMAX=5" in text and "ZMAX=0.1" in text
     assert "SED_ENABLED=1" in text
-    assert 'SED_FRAME="both"' in text
+    assert "SED_FRAME" not in text  # (rest-frame magnitudes: SAGE26's own)
     # Old SED_BANDS mapped onto the matching survey...
     assert "SURVEY_SDSS_ENABLED=1" in text
     # ...and surveys NOT in the old list are off, not defaulted on.
@@ -299,10 +300,7 @@ def test_lc_migrate_adds_alist_and_keeps_choices(tmp_path, monkeypatch):
     )
     text = text.replace('\\\n      --alist "$ALIST_FILE"', "")  # drop --alist
     text = text.replace("SURVEY_WISE_ENABLED=1", "SURVEY_WISE_ENABLED=0")
-    text = text.replace("SED_DUST_ENABLED=1", "SED_DUST_ENABLED=0")
-    text = text.replace(
-        'SED_DUST_MODEL="charlot_fall"', 'SED_DUST_MODEL="calzetti"'
-    )
+    text = text.replace("SED_LINES_ENABLED=1", "SED_LINES_ENABLED=0")
     assert "--alist" not in text  # precondition
 
     script_path = tmp_path / ".visage" / _LC_RUN_SCRIPT
@@ -316,8 +314,7 @@ def test_lc_migrate_adds_alist_and_keeps_choices(tmp_path, monkeypatch):
 
     assert '--alist "$ALIST_FILE"' in out  # upgraded
     assert "SURVEY_WISE_ENABLED=0" in out  # user's unticked survey preserved
-    assert "SED_DUST_ENABLED=0" in out  # user's dust choice preserved
-    assert 'SED_DUST_MODEL="calzetti"' in out
+    assert "SED_LINES_ENABLED=0" in out  # user's lines choice preserved
 
 
 def test_lc_seed_script_prefills_sage_paths(tmp_path):
@@ -372,7 +369,7 @@ def test_run_template_formats_cleanly():
 
 def test_run_template_offers_surveys_as_checkboxes():
     # Each survey is a SURVEY_<KEY>_ENABLED checkbox ticking its whole
-    # filter set; the params parser picks them up plus SED_ENABLED/SED_FRAME
+    # filter set; the params parser picks them up plus SED_ENABLED
     # -- but NOT the lowercase internal accumulator vars (never editable, or
     # a user's edit could desync them from the checkboxes above).
     from visage.sed.filters import SURVEYS
@@ -393,7 +390,7 @@ def test_run_template_offers_surveys_as_checkboxes():
         assert f"SURVEY_{key}_ENABLED" in keys
         assert " ".join(filters) in s  # its filters go to --bands
     assert "SED_ENABLED=1" in s  # photometry on by default
-    assert "SED_ENABLED" in keys and "SED_FRAME" in keys
+    assert "SED_ENABLED" in keys and "SED_FRAME" not in keys
     assert "sed_bands" not in keys and "bands_csv" not in keys
 
 
@@ -406,9 +403,9 @@ def test_survey_checkbox_label_names_the_survey():
     )
 
 
-def test_run_template_has_metallicity_and_dust_options():
-    # Metallicity + dust are exposed as checkboxes (_ENABLED convention) plus
-    # a dust2 numeric field, and forwarded to visage.sed.photometry as flags.
+def test_run_template_observes_sage26s_light():
+    # The photometry stage observes SAGE26's own spectra (MentariSEDOn):
+    # no SED synthesis options left, and SAGE26's folder is passed on.
     s = _LC_RUN_SCRIPT_TEMPLATE.format(
         lightcone_dir="/x/LightSAGE",
         sage_output_dir="/x/out",
@@ -420,32 +417,18 @@ def test_run_template_has_metallicity_and_dust_options():
     from visage.wizard.controller import _parse_params
 
     keys = [p["key"] for p in _parse_params(s, "sh")]
-    assert "SED_METALLICITY_ENABLED" in keys  # checkbox
-    assert "SED_DUST_ENABLED" in keys  # checkbox
-    assert "SED_DUST2" in keys  # numeric field
-    assert "SED_DUST_MODEL" in keys  # charlot_fall | calzetti
-    assert "--dust-model charlot_fall" in s
-    assert "SED_DUST_EMISSION_ENABLED" in keys  # checkbox
-    # forwarded to the CLI
-    assert "--no-metallicity" in s and "--dust" in s and "--dust2" in s
-    assert "--dust-emission" in s
-    # dust emission only forwarded together with dust attenuation
-    assert (
-        '[ "$SED_DUST_ENABLED" = "1" ] && [ "$SED_DUST_EMISSION_ENABLED" = "1" ]'
-        in s
-    )
+    assert "SED_LINES_ENABLED" in keys and "SED_NOISE_ENABLED" in keys
+    for gone in ("SED_METALLICITY_ENABLED", "SED_DUST_ENABLED", "SED_DUST2"):
+        assert gone not in keys
+    assert '--sage-dir "$SAGE_OUTPUT_DIR"' in s
+    assert "Photometry not made (see the message above)" in s
 
-    # compute_photometry accepts the matching kwargs (imports without fsps)
     import inspect
     from visage.sed.photometry import compute_photometry
 
     params = inspect.signature(compute_photometry).parameters
-    assert {
-        "use_metallicity",
-        "dust",
-        "dust2",
-        "dust_emission",
-    } <= set(params)
+    assert {"lines", "sage_dir", "bands"} <= set(params)
+    assert "frame" not in params  # rest-frame magnitudes are SAGE26's
 
 
 def test_run_template_forwards_alist_to_sed():
@@ -698,3 +681,140 @@ def test_wizard_parses_output_file():
     assert out.parent.name == "lightcone_output"
     # lives under the ViSAGE-managed run dir, never the repo
     assert ".visage" in str(out)
+
+
+def test_mpi_is_an_option_off_by_default(tmp_path):
+    """LightSAGE is built with MPI when it can be, but the cone runs over
+    MPI ranks only when chosen (LIGHTCONE_MPI_ENABLED, off by default), and
+    the choice is offered only for an MPI build."""
+    from visage.wizard import controller as c
+    from visage.wizard.screens import _lc_mpi_tile
+
+    build = c._LC_BUILD_SCRIPT_TEMPLATE.format(lc_dir="/lc", patch_dir="/p")
+    assert "-DUSE_MPI=$USE_MPI" in build and "bin/visage-mpi" in build
+    run = c._LC_RUN_SCRIPT_TEMPLATE
+    assert "\nLIGHTCONE_MPI_ENABLED=0\n" in run
+    gate = run[run.index('if [ "$LIGHTCONE_MPI_ENABLED" = "1" ]') :]
+    assert "visage-mpi" in gate.split("then")[0]
+    assert "LIGHTCONE_MPIRUN" in gate
+
+    lc = tmp_path / "LightSAGE"
+    (lc / "bin").mkdir(parents=True)
+    vals = {
+        "LIGHTCONE_DIR": {"value": str(lc)},
+        "LIGHTCONE_MPI_ENABLED": {"value": "0"},
+    }
+    assert _lc_mpi_tile(vals) is None  # no MPI build: not offered
+    (lc / "bin" / "visage-mpi").write_text("OFF\n")
+    assert _lc_mpi_tile(vals) is None
+    (lc / "bin" / "visage-mpi").write_text("ON\n")
+    tile = _lc_mpi_tile(vals)
+    assert tile["on"] is False and tile["value"].endswith(
+        "LIGHTCONE_MPI_ENABLED"
+    )
+
+
+def test_compress_is_an_option_off_by_default():
+    from visage.wizard import controller as c
+    from visage.wizard.screens import _lc_compress_tile
+
+    run = c._LC_RUN_SCRIPT_TEMPLATE
+    assert "\nLIGHTCONE_COMPRESS_ENABLED=0\n" in run
+    assert 'lc_compress="--compress"' in run and "$lc_compress" in run
+    tile = _lc_compress_tile({"LIGHTCONE_COMPRESS_ENABLED": {"value": "0"}})
+    assert tile["on"] is False and "COMPRESS" in tile["value"]
+    assert _lc_compress_tile({}) is None
+
+
+def test_photometry_columns_follow_the_cones_compression(tmp_path):
+    import h5py
+    import numpy as np
+
+    from visage.sed.photometry import cone_filters, write_photometry
+
+    plain, packed = tmp_path / "plain.h5", tmp_path / "packed.h5"
+    with h5py.File(plain, "w") as f:
+        f["ra"] = np.zeros(10)
+    with h5py.File(packed, "w") as f:
+        f.create_dataset(
+            "ra", data=np.zeros(10), compression="gzip", shuffle=True
+        )
+    for path in (plain, packed):
+        write_photometry(path, {"mag_obs_sdss_r": np.arange(10.0)})
+    with h5py.File(plain) as f:
+        assert f["mag_obs_sdss_r"].compression is None
+        assert cone_filters(f) == {}
+    with h5py.File(packed) as f:
+        d = f["mag_obs_sdss_r"]
+        assert d.compression == "gzip" and d.shuffle
+        np.testing.assert_array_equal(d[:], np.arange(10.0))
+
+
+def test_kdtree_intermediates_are_removed():
+    """sage2kdtree leaves its bysnap / depth-first files beside the KD-tree
+    (as big as it); the run script removes them with it."""
+    from visage.wizard import controller as c
+
+    trap = next(
+        ln for ln in c._LC_RUN_SCRIPT_TEMPLATE.splitlines() if "trap 'rm" in ln
+    )
+    for part in ("$kdtree_out", "-bysnap.h5", "-depthfirstordered.h5"):
+        assert part in trap
+
+
+def test_kdtree_converts_only_the_cones_snapshots():
+    from visage.wizard import controller as c
+
+    run = c._LC_RUN_SCRIPT_TEMPLATE
+    stage1 = run[run.index("Stage 1/2: sage2kdtree") :]
+    assert 'lc_zmax="--zmax $ZMAX"' in stage1
+    assert "$lc_zmax" in stage1.split("Stage 2/2")[0]
+
+
+def test_reader_shows_sage26s_own_magnitudes(tmp_path):
+    """SAGE26's Mag_* (MentariSEDOn), carried in by LightSAGE, are the
+    cone's rest-frame magnitudes until ViSAGE's photometry writes a band."""
+    from visage.io.lightcone_reader import load_lightcone_snapshot
+
+    p = tmp_path / "lightcone.h5"
+    _make_lightcone(p, n=60)
+    with h5py.File(p, "a") as f:
+        f["Mag_Sdss_r"] = np.full(60, -20.0, np.float32)
+        f["Mag_Sdss_g"] = np.full(60, -19.0, np.float32)
+        f["mag_rest_sdss_g"] = np.full(60, -18.0, np.float32)  # ViSAGE's
+    lc = load_lightcone_snapshot(p, min_stellar_mass=0.0, min_halo_mass=0.0)
+    mags = lc.galaxies.sed_mags
+    assert np.all(mags["mag_rest_sdss_r"] == -20.0)
+    assert np.all(mags["mag_rest_sdss_g"] == -18.0)
+
+
+def test_named_cones_found_beside_the_current_one(tmp_path, monkeypatch):
+    # Named cones are written to <folder>/<name>/<name>.h5; after a mode
+    # switch the run script isn't loaded yet, so it's read from disk, and
+    # every cone beside the current one is offered.
+    import h5py as _h5
+    import numpy as _np
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    cones = tmp_path / "elsewhere"
+    for name in ("a", "b"):
+        (cones / name).mkdir(parents=True)
+        with _h5.File(cones / name / f"{name}.h5", "w") as f:
+            f["ra"] = _np.zeros(3)
+    (tmp_path / ".visage").mkdir()
+    (tmp_path / ".visage" / "run_lightcone.sh").write_text(
+        f'OUTDIR="{cones / "a"}"\nOUTFILE="a.h5"\n'
+    )
+    c = _ctrl()
+    assert not c._st.wiz_lc_script_text
+    found = c._discover_lightcones()
+    assert (cones / "a" / "a.h5").resolve() in found
+    assert (cones / "b" / "b.h5").resolve() in found
+
+
+def test_lightcone_script_runs_this_visage():
+    from visage.wizard.controller import _this_visage_env
+
+    root = Path(_this_visage_env()["PYTHONPATH"].split(os.pathsep)[0])
+    assert (root / "visage" / "wizard" / "controller.py").is_file()

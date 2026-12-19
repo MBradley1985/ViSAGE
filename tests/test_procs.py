@@ -199,3 +199,19 @@ def test_spectrum_worker_stops_and_untracks():
     w.stop()
     assert _wait_gone([pid]) == []
     assert pid not in procs._pids
+
+
+def test_release_multiprocessing_runs_its_finalizers():
+    from multiprocessing import util
+
+    from visage import procs
+
+    ran = []
+
+    class _Held:
+        pass
+
+    held = _Held()
+    util.Finalize(held, lambda: ran.append(1), exitpriority=0)
+    procs.release_multiprocessing()
+    assert ran == [1]

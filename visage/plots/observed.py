@@ -91,7 +91,6 @@ def _density_panel(p, ax, x, y) -> None:
     "colour_magnitude",
     "Colour-magnitude diagram",
     ("mag_rest_sdss_g", "mag_rest_sdss_r"),
-    modes=("cone",),
 )
 def colour_magnitude(p):
     fig, ax = p.figure()
@@ -109,7 +108,6 @@ def colour_magnitude(p):
     "colour_colour",
     "Colour-colour diagram",
     ("mag_rest_sdss_u", "mag_rest_sdss_r", "mag_rest_2mass_j"),
-    modes=("cone",),
 )
 def colour_colour(p):
     fig, ax = p.figure()
@@ -263,6 +261,6 @@ def attenuation(p):
     a_v = 1.086 * s("TauV_ISM")
     p.relation(ax, s("StellarMass"), a_v, log_edges(8.0, 12.2, 0.2))
     ax.set(xscale="log", yscale="log", xlabel=M_STAR)
-    ax.set_ylabel(r"Attenuation $A_V$ (face-on, mag)")
+    ax.set_ylabel(r"Attenuation $A_V$ (diffuse ISM, mag)")
     p.finish("upper left")
     return fig

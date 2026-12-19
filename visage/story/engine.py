@@ -1881,7 +1881,7 @@ class StoryPlayer:
             for s in range(a, b + 1):
                 if not self._playing:
                     break
-                if loader.get_tree(int(s)) is not None:
+                if loader.is_loaded(int(s)):
                     continue  # already loaded
                 _load_card(
                     st,

@@ -1466,11 +1466,11 @@ class GPUGalaxy:
         u = sp.GetFragmentCustomUniforms()
         f = u.SetUniformf
         f("uIsDisk", 1.0 if disk else 0.0)
-        from visage.hd.model import GAS, YOUNG_RGB as _YRGB
+        from visage.hd.model import GAS
 
         ion_rgb = (1 - GAS["ion_blue"]) * np.asarray(rc.hii_rgb) + GAS[
             "ion_blue"
-        ] * _YRGB
+        ] * np.asarray(rc.young_rgb)
         u.SetUniform3f("uIonRGB", [float(v) for v in ion_rgb])
         f("uIonH", float(GAS["ion_h"]))
         f("uDiscGas", 0.0)
@@ -1529,7 +1529,7 @@ class GPUGalaxy:
         )
         f("uGradR", float(rc.grad_r))
         u.SetUniform3f("uBulgeRGB", [float(v) for v in rc.bulge_rgb])
-        u.SetUniform3f("uYoungRGB", [float(v) for v in YOUNG_RGB])
+        u.SetUniform3f("uYoungRGB", [float(v) for v in rc.young_rgb])
         u.SetUniform3f("uEllAxes", [float(v) for v in rc.axes])
         f("uEnvA", float(rc.env_a))
         f("uCoreFrac", float(rc.core_frac))
@@ -1627,10 +1627,11 @@ class GPUGalaxy:
         if gal is not None and gal.ics > 0:
             parts.append(icl_stars(gal, rc, px_proto))
         if parts:
+            colour = np.vstack([p[2] for p in parts])
             self.sprinkle_actor = self._add_sprinkle(
                 np.vstack([p[0] for p in parts]),
                 np.concatenate([p[1] for p in parts]),
-                np.vstack([p[2] for p in parts]),
+                colour,
                 user_matrix,
             )
         # A jellyfish's thin gas strands: dots too, shown with Gas.

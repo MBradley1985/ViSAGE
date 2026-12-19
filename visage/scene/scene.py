@@ -52,12 +52,18 @@ class Scene:
         self._plotter.set_background("#080b14", top="#000000")
         # FXAA: a post-process pass, so it smooths the splat edges and the
         # box labels without the 4x cost of supersampling — and without
-        # touching the render resolution the remote view ships.
-        try:
-            self._plotter.enable_anti_aliasing("fxaa")
-        except Exception:
-            # Some VTK builds / headless GL stacks have no FXAA pass.
-            pass
+        # touching the render resolution the remote view ships.  Not when
+        # drawing on the CPU (an HPC CPU node's OSMesa): VTK has no FXAA
+        # there and supersamples instead, several times the cost of a frame
+        # that is already the slow part (OzSTAR, miniUchuu: ~1 s a frame).
+        from visage import system
+
+        if not system.software_rendering_likely():
+            try:
+                self._plotter.enable_anti_aliasing("fxaa")
+            except Exception:
+                # Some VTK builds / headless GL stacks have no FXAA pass.
+                pass
         self._plotter.renderer.SetNearClippingPlaneTolerance(0.00001)
 
         # Loader kwargs reused when adding additional models later
@@ -228,7 +234,12 @@ class Scene:
         """
         # Load the model if not already known
         if not self.has_model_by_path(par_path):
-            model = Model(par_path, self._plotter, self._loader_kwargs)
+            from visage.utils.budget import TooBig
+
+            try:
+                model = Model(par_path, self._plotter, self._loader_kwargs)
+            except TooBig as exc:
+                return False, str(exc)
             self._models[model.name] = model
         else:
             model = self._model_by_path(par_path)
@@ -535,12 +546,12 @@ class Scene:
         ):
             active = self.active_model
             snap_num = max(0, min(int(snap_num), active.snap_count - 1))
+            if hasattr(active, "nearest_written"):  # only what the run wrote
+                snap_num = active.nearest_written(snap_num)
             active.set_snapshot(snap_num)
             halos, galaxies = active.loader.get(snap_num)
             off = active.offset.astype(np.float32)
-            self._camera.update_halo_index(
-                halos.positions + off, tree=active.loader.get_tree(snap_num)
-            )
+            self._camera.update_halo_index(halos.positions + off)
             self._camera.update_galaxy_positions(galaxies.positions + off)
             self.refresh_label(self._active_box_name)
             for cb in self._on_snap_change:
@@ -549,6 +560,8 @@ class Scene:
 
         # Primary is active: original behaviour
         snap_num = max(0, min(int(snap_num), self.primary.snap_count - 1))
+        if hasattr(self.primary, "nearest_written"):  # only what it wrote
+            snap_num = self.primary.nearest_written(snap_num)
         self._current_snap = snap_num
         self.primary.set_snapshot(snap_num)
 
@@ -562,9 +575,7 @@ class Scene:
                 m.set_snapshot(min(snap_num, m.snap_count - 1))
 
         halos, galaxies = self.primary.loader.get(snap_num)
-        self._camera.update_halo_index(
-            halos.positions, tree=self.primary.loader.get_tree(snap_num)
-        )
+        self._camera.update_halo_index(halos.positions)
         self._camera.update_galaxy_positions(galaxies.positions)
 
         if self._focus_region is not None:

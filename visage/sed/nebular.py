@@ -4,8 +4,7 @@ Young stars' ionising light lights up their HII regions. The lines come
 from the star-forming nebular models of Gutkin, Charlot & Bruzual (2016,
 MNRAS 462, 1757: Bruzual & Charlot stellar populations through Cloudy,
 for a Chabrier IMF to 100 Msun and constant star formation for 100 Myr),
-the companions of the AGN models in visage/sed/agn.py and coupled to
-galaxies the same way (Hirschmann et al. 2017, MNRAS 472, 2468). They
+coupled to galaxies as Hirschmann et al. (2017, MNRAS 472, 2468) do. They
 give line luminosity per unit SFR, so each galaxy's lines are its
 current SFR (that of its stars younger than the young window) times the
 grid at:
@@ -31,9 +30,9 @@ grid at:
   dust-to-metal ratio   0.3, carbon-to-oxygen ratio solar (the models'
                         fiducial values; Hirschmann et al. 2017)
 
-Lines arise in the birth clouds, so they are dimmed by the birth cloud
-and the diffuse ISM at their wavelength and the galaxy's inclination
-(visage/sed/dust.py). Wavelengths below are vacuum.
+Lines arise in the birth clouds, so they are dimmed by SAGE26's birth
+clouds and diffuse ISM at their wavelength (its Mentari dust: TauV_BC,
+TauV_ISM, EtaISM). Wavelengths below are vacuum.
 """
 
 from __future__ import annotations

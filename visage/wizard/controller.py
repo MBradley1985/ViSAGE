@@ -16,11 +16,81 @@ from visage.wizard.screens import SetupRunMixin
 
 _SAGE26_REPO = "https://github.com/MBradley1985/SAGE26.git"
 _SAGESWARM_REPO = "https://github.com/MBradley1985/SAGEswarm.git"
-# LightSAGE (upstream repo: sage-home/sage-lightcone) is a third-party
-# package (not ours) — we only clone, build, and run it; we never modify
-# anything inside the checkout.  "LightSAGE" is ViSAGE's display name for
-# it; the clone URL below is the real, unrenameable upstream repo.
-_LIGHTSAGE_REPO = "https://github.com/sage-home/sage-lightcone"
+# LightSAGE is sage-home/sage-lightcone as ViSAGE uses it: a fork that is
+# upstream plus ViSAGE's fixes, each its own commit, with the releases
+# ViSAGE relies on tagged visage-N.  ViSAGE clones, builds and runs it and
+# never modifies the checkout.  A checkout of upstream itself is moved to
+# the fork when it is next updated (_lc_follow_fork); the patches in
+# patches/lightsage/ still apply to one that hasn't been.
+_LIGHTSAGE_REPO = "https://github.com/MBradley1985/LightSAGE"
+_LIGHTSAGE_UPSTREAM = "https://github.com/sage-home/sage-lightcone"
+# The fork's first release that reads SAGE26's SED files (and takes any
+# snapshots a run wrote): a checkout without it can't make ViSAGE's cones.
+_LIGHTSAGE_MIN_TAG = "visage-11"
+
+
+def lightsage_follow_fork(lc: str | Path) -> bool:
+    """Point a LightSAGE checkout of upstream at ViSAGE's fork (upstream kept
+    as the remote 'upstream'); True when it did.  The wizard's own,
+    _lc_follow_fork, says so in its terminal."""
+    import subprocess
+
+    def git(*args) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(lc), *args], capture_output=True, text=True
+        )
+
+    try:
+        url = git("remote", "get-url", "origin").stdout.strip()
+        if url.removesuffix(".git").rstrip("/").lower() != (
+            _LIGHTSAGE_UPSTREAM.lower()
+        ):
+            return False
+        git("remote", "set-url", "origin", _LIGHTSAGE_REPO)
+        if git("remote", "get-url", "upstream").returncode != 0:
+            git("remote", "add", "upstream", _LIGHTSAGE_UPSTREAM)
+        return True
+    except OSError:
+        return False
+
+
+def lightsage_too_old(
+    lc: str | Path,
+    fix: str = "On the LightSAGE page: Check for update, then Update, then "
+    "Install.",
+) -> str:
+    """Why the LightSAGE checkout at `lc` can't make ViSAGE's lightcones
+    ("" when it can): it isn't the fork, or predates _LIGHTSAGE_MIN_TAG.
+    A copy that isn't a git checkout can't be told: ""."""
+    import subprocess
+
+    def git(*args) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(lc), *args], capture_output=True, text=True
+        )
+
+    try:
+        if git("rev-parse", "--git-dir").returncode != 0:
+            return ""
+        tag = git(
+            "rev-parse", "-q", "--verify", f"{_LIGHTSAGE_MIN_TAG}^{{commit}}"
+        )
+        if tag.returncode != 0 or (
+            git(
+                "merge-base", "--is-ancestor", tag.stdout.strip(), "HEAD"
+            ).returncode
+            != 0
+        ):
+            return (
+                f"This LightSAGE ({lc}) isn't ViSAGE's fork at "
+                f"{_LIGHTSAGE_MIN_TAG} or later ({_LIGHTSAGE_REPO}), which "
+                "carries SAGE26's light into the cone and takes any snapshots "
+                f"a run wrote. {fix}"
+            )
+    except OSError:
+        return ""
+    return ""
+
 
 import html as _html_mod
 import re as _re
@@ -272,13 +342,18 @@ _SAGE26_BUILD_SCRIPT = "build_sage26.sh"
 
 _SAGE26_BUILD_SCRIPT_TEMPLATE = """\
 #!/bin/bash
-# ViSAGE-managed build for SAGE26: `make` on every core, falling back to a
-# serial (non-MPI) build when there is no MPI compiler.
+# ViSAGE-managed build for SAGE26: `make` on every core (at most 4 on a
+# cluster login node), falling back to a serial (non-MPI) build when there
+# is no MPI compiler.
 set -e
 
 cd "{sage_dir}"
 
 NJOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+# On a cluster (Slurm): a job's own cores, or at most 4 on a shared login node.
+if command -v sbatch >/dev/null 2>&1; then
+    NJOBS="${{SLURM_CPUS_PER_TASK:-$(( NJOBS < 4 ? NJOBS : 4 ))}}"
+fi
 MAKE_ARGS=""
 # SAGE26's Makefile enables MPI by default, which needs mpicc.
 if ! command -v mpicc >/dev/null 2>&1; then
@@ -388,9 +463,17 @@ unpatch() {{
 }}
 trap unpatch EXIT
 TRIED=()
+# The LightSAGE fork (tags visage-N) has ViSAGE's fixes as commits: the
+# patches are for upstream checkouts only, and some no longer fit the fork.
+FORK=""
+git tag --list 'visage-*' 2>/dev/null | grep -q . && FORK=1
+if [ -n "$FORK" ]; then
+    echo "==> The LightSAGE fork ($(git describe --tags --always 2>/dev/null)): ViSAGE's fixes are in it"
+fi
 for P in "$PATCH_DIR"/*.patch; do
     [ -e "$P" ] || continue
     TRIED+=("$(basename "$P")")
+    [ -n "$FORK" ] && continue
     if git apply --check "$P" 2>/dev/null; then
         git apply "$P"
         APPLIED+=("$P")
@@ -433,13 +516,26 @@ else
 fi
 
 NJOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
-echo "==> Configuring (tools only, USE_MPI=OFF) ..."
-cmake -B bin -DCMAKE_BUILD_TYPE=Release -DUSE_MPI=OFF $EXTRA .
+# On a cluster (Slurm): a job's own cores, or at most 4 on a shared login node.
+if command -v sbatch >/dev/null 2>&1; then
+    NJOBS="${{SLURM_CPUS_PER_TASK:-$(( NJOBS < 4 ? NJOBS : 4 ))}}"
+fi
+# With an MPI compiler and mpirun, build with MPI: the cone is then cut by
+# several ranks (run_lightcone.sh runs it under mpirun; the output is the
+# same as one process's).  bin/visage-mpi records which.
+USE_MPI=OFF
+if command -v mpirun >/dev/null 2>&1 && \
+   {{ command -v mpicxx >/dev/null 2>&1 || command -v mpic++ >/dev/null 2>&1; }}; then
+    USE_MPI=ON
+fi
+echo "==> Configuring (tools only, USE_MPI=$USE_MPI) ..."
+cmake -B bin -DCMAKE_BUILD_TYPE=Release -DUSE_MPI=$USE_MPI $EXTRA .
 echo "==> Building sage2kdtree + cli_lightcone ..."
 make -C bin -j"$NJOBS" sage2kdtree cli_lightcone
 # Which of ViSAGE's patches this build had (bin/ is build output, ignored
 # by git): ViSAGE rebuilds when it ships patches the tools don't have.
 printf '%s\n' "${{TRIED[@]}}" > bin/visage-patches
+echo "$USE_MPI" > bin/visage-mpi
 echo "==> Done: $(ls bin/sage2kdtree bin/cli_lightcone 2>/dev/null)"
 """
 
@@ -451,7 +547,8 @@ def _survey_blocks() -> dict:
 
     flags = [
         "# Surveys to compute magnitudes for -- each ticks its whole filter",
-        "# set; any FSPS filter can also be passed to visage.sed.photometry.",
+        "# set; any filter visage.sed.filters knows can also be passed to",
+        "# visage.sed.photometry.",
     ]
     bands = []
     for key, label, filters, on in SURVEYS:
@@ -464,6 +561,15 @@ def _survey_blocks() -> dict:
         "survey_flags": "\n".join(flags) + "\n",
         "survey_bands": "\n".join(bands) + "\n",
     }
+
+
+def _this_visage_env() -> dict:
+    """PYTHONPATH putting this ViSAGE first, so the lightcone script's
+    ``python -m visage...`` steps run the code that's running, not another
+    installed copy (ViSAGE run from a checkout)."""
+    root = str(Path(__file__).resolve().parents[2])
+    old = os.environ.get("PYTHONPATH")
+    return {"PYTHONPATH": root + (os.pathsep + old if old else "")}
 
 
 _LC_RUN_SCRIPT_TEMPLATE = """\
@@ -489,35 +595,25 @@ DECMIN=0                   # declination min (degrees)
 DECMAX=10                  # declination max (degrees)
 ZMIN=0                     # redshift min
 ZMAX=1                     # redshift max
+# Cut the cone over several MPI ranks (one per core; the job's cores under
+# Slurm) when LightSAGE was built with MPI.  The cone is the same as one
+# process's; off runs it as one process.
+LIGHTCONE_MPI_ENABLED=0
+# gzip + shuffle compress the cone (lossless, as SAGE26's CompressOutputOn):
+# a much smaller file, at the cost of time writing it.
+LIGHTCONE_COMPRESS_ENABLED=0
 OUTDIR="{outdir}"          # ViSAGE's standard output folder (see docs)
 OUTFILE="lightcone.h5"
 
 # -- Stage 3: synthetic photometry (what observers would measure) -----------
-# Forward-models AB magnitudes per galaxy from its star-formation history
-# using FSPS. Requires: pip install "sage-viewer[sed]"
-SED_ENABLED=1                          # 1 = compute synthetic photometry after the lightcone is built
-SED_FRAME="both"                       # rest | obs | both
-# Use each galaxy's own mass-weighted stellar metallicity
-# (MetalsStellarMass/StellarMass); uncheck to force solar for everyone.
-SED_METALLICITY_ENABLED=1
-# Dust attenuation (dims and reddens galaxies, as observed).
-SED_DUST_ENABLED=1
-# charlot_fall: each galaxy's own dust, from its cold gas, metals and H2
-#   (Dusty-SAGE physics), in birth clouds and a disk seen at its
-#   inclination (Charlot & Fall 2000).  calzetti: one fixed screen for
-#   every galaxy (Calzetti 2000), of V-band optical depth SED_DUST2.
-SED_DUST_MODEL="charlot_fall"          # charlot_fall | calzetti
-SED_DUST2=0.3                          # calzetti only: V-band optical depth
-# Re-emit the light the dust absorbs in the infrared (Draine & Li 2007,
-# energy balance) -- makes the mid/far-IR bands (WISE, Spitzer, Herschel)
-# physical. Only has an effect when dust (above) is on.
-SED_DUST_EMISSION_ENABLED=1
-# Also write the disk's and the bulge's own magnitudes (disk_mag_*,
-# bulge_mag_*); the totals are their sum.
-SED_DISK_BULGE_ENABLED=1
-# Nebular emission from star-forming regions: lines and continuum in the
-# magnitudes, and each galaxy's H-alpha, H-beta, [OII], [OIII], [NII] and
-# [SII] luminosities and fluxes, through its dust.
+# SAGE26 makes each galaxy's light itself: run it with MentariSEDOn 1 or 2 and
+# MentariOutput 2 (Mentari: Triani et al. 2020, 2023), and LightSAGE carries
+# the spectra into the cone.  This stage observes them: each galaxy's
+# magnitudes at its own redshift, through the filters and the IGM.
+# Requires: pip install "sage-viewer[sed]"
+SED_ENABLED=1                          # 1 = observe the galaxies' light after the lightcone is built
+# Emission lines from star-forming regions: each galaxy's H-alpha, H-beta,
+# [OII], [OIII], [NII] and [SII] luminosities and fluxes, through its dust.
 SED_LINES_ENABLED=1
 # Also write each band's flux with survey noise, and its error (flux_obs_*,
 # fluxerr_obs_*), for bands of surveys with a quoted depth.
@@ -530,18 +626,46 @@ SED_NOISE_ENABLED=1
 # this script ends, however it ends.
 mkdir -p "$OUTDIR"
 kdtree_out="$OUTDIR/${{OUTFILE%.h5}}-kdtree.h5"
-trap 'rm -f "$kdtree_out"' EXIT
+# sage2kdtree also leaves its intermediate files (about as big as the
+# KD-tree): removed with it.
+kd_base="$OUTDIR/${{OUTFILE%.h5}}"
+trap 'rm -f "$kdtree_out" "$kd_base-bysnap.h5" "$kd_base-depthfirstordered.h5" "$OUTDIR/out_${{OUTFILE%.h5}}-depthfirstordered.h5"' EXIT
+
+# Compress: the KD-tree (and its intermediate file) and the cone.
+lc_compress=""
+if [ "$LIGHTCONE_COMPRESS_ENABLED" = "1" ]; then lc_compress="--compress"; fi
 
 echo "==> Stage 1/2: sage2kdtree"
-"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" \\
+# Only the snapshots this cone reaches (z <= ZMAX and the next above),
+# when this LightSAGE has --zmax (visage-3 on); otherwise every snapshot.
+lc_zmax=""
+if grep -q "zmax" "$LIGHTCONE_DIR/src/apps/sage2kdtree.cc" 2>/dev/null; then
+  lc_zmax="--zmax $ZMAX"
+fi
+"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress $lc_zmax \\
   -s "$SAGE_OUTPUT_DIR" \\
   -p "$PARAM_FILE" \\
   -a "$ALIST_FILE" \\
   -o "$kdtree_out"
 
 echo "==> Stage 2/2: cli_lightcone"
+# With MPI chosen (LIGHTCONE_MPI_ENABLED) and LightSAGE built with it
+# (bin/visage-mpi): one rank per core (the job's cores under Slurm).
+if [ "$LIGHTCONE_MPI_ENABLED" = "1" ] && \\
+   [ "$(cat "$LIGHTCONE_DIR/bin/visage-mpi" 2>/dev/null)" = "ON" ] && \\
+   command -v mpirun >/dev/null 2>&1; then
+  np="${{SLURM_CPUS_PER_TASK:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)}}"
+  if [ "$np" -gt 1 ]; then
+    if mpirun --version 2>&1 | grep -q "Open MPI"; then
+      export LIGHTCONE_MPIRUN="mpirun --oversubscribe -np $np"
+    else
+      export LIGHTCONE_MPIRUN="mpirun -np $np"
+    fi
+    echo "    over $np MPI ranks"
+  fi
+fi
 "$LIGHTCONE_DIR/scripts/lightcone.sh" \\
-  -d "$kdtree_out" \\
+  -d "$kdtree_out" $lc_compress \\
   --ramin "$RAMIN"   --ramax "$RAMAX" \\
   --decmin "$DECMIN" --decmax "$DECMAX" \\
   --zmin "$ZMIN"     --zmax "$ZMAX" \\
@@ -551,33 +675,23 @@ echo "==> Stage 2/2: cli_lightcone"
 echo "==> Lightcone written to $OUTDIR/$OUTFILE"
 
 if [ "$SED_ENABLED" = "1" ]; then
-  echo "==> Stage 3: synthetic photometry (SED synthesis)"
+  echo "==> Stage 3: photometry (observing SAGE26's Mentari spectra)"
   # Lowercase on purpose: internal/computed, never re-parsed as an editable
   # wizard parameter (only UPPERCASE VAR=value assignments are, so a user's
   # edit here can never desync the checkboxes above from what actually runs).
   sed_bands=""
 {survey_bands}  if [ -z "$sed_bands" ]; then
-    echo "No surveys checked — skipping SED synthesis."
+    echo "No surveys checked — skipping photometry."
   else
     bands_csv="$(echo "$sed_bands" | tr -s ' ' ',' | sed 's/^,//')"
     sed_extra=""
-    [ "$SED_METALLICITY_ENABLED" != "1" ] && sed_extra="$sed_extra --no-metallicity"
-    if [ "$SED_DUST_ENABLED" = "1" ]; then
-      if [ "$SED_DUST_MODEL" = "calzetti" ]; then
-        sed_extra="$sed_extra --dust --dust2 $SED_DUST2"
-      else
-        sed_extra="$sed_extra --dust-model charlot_fall"
-      fi
-    fi
-    [ "$SED_DUST_ENABLED" = "1" ] && [ "$SED_DUST_EMISSION_ENABLED" = "1" ] && sed_extra="$sed_extra --dust-emission"
-    [ "$SED_DISK_BULGE_ENABLED" = "1" ] && sed_extra="$sed_extra --disk-bulge"
     [ "$SED_LINES_ENABLED" = "1" ] && sed_extra="$sed_extra --lines"
     [ "$SED_NOISE_ENABLED" = "1" ] && sed_extra="$sed_extra --noise"
     "{python_exe}" -m visage.sed.photometry \\
       --input "$OUTDIR/$OUTFILE" \\
       --bands "$bands_csv" \\
-      --frame "$SED_FRAME" \\
-      --alist "$ALIST_FILE" $sed_extra
+      --alist "$ALIST_FILE" --sage-dir "$SAGE_OUTPUT_DIR" $sed_extra \\
+      || echo "Photometry not made (see the message above)."
   fi
 fi
 """
@@ -654,6 +768,8 @@ DustSNIIYields              0   %DustySAGEMode SNII yields: 0: Woosley & Weaver 
 DustSNIaYields              0   %DustySAGEMode SNIa yields: 0: Iwamoto et al. 1999; 1: Seitenzahl et al. 2013
 DustBinaryFraction          0.1 %DustySAGEMode: fraction of 3-16 Msun stars in SNIa binaries
 DustGrowthMaxDtoZ           0.5 %DustySAGEMode: grain growth stops at this dust-to-metal ratio
+MentariSEDOn                0   %0: switch off; 1: after the run, each galaxy's light (Mentari: Triani+20,23) to <FileNameGalaxies>_sed_<task>.hdf5 (HDF5 output; writes the SFH/MH bins itself); 2: the same, the ISM's dust as Trayford+20 and Dale+14 dust emission
+MentariOutput               2   %0: absolute AB mags with/without dust, L_IR, dust depths; 1: also apparent mags at each snapshot's redshift; 2: also rest-frame spectra (what a lightcone's photometry observes)
 
 %------------------------------------------
 %----- SAGE model parameters --------------
@@ -1107,6 +1223,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         proc = self._run_proc
         if proc is None or proc.poll() is not None:
             return
+        self._run_cancelled = True
         try:
             proc.interrupt()
             self._emit("^C  — interrupt sent to the running process", "warn")
@@ -1381,6 +1498,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             )
             return
         self._emit(f"Updating {name} at {repo} ...", "info")
+        await self._lc_follow_fork(repo)
         rc = await self._run_cmd(
             ["git", "pull", "--ff-only", "--recurse-submodules"], cwd=repo
         )
@@ -1667,6 +1785,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._sw_dir = self._find_sageswarm()
         self._sw_sage_bin = self._locate_sage_bin()
         self._lc_dir = self._find_sagelightcone()
+        # A checkout of upstream follows ViSAGE's fork from now on, so its
+        # Update brings the fork.
+        await self._lc_follow_fork(self._lc_dir)
         compiled = (
             self._sage26_compiled(self._sage26_dir)[0]
             if self._sage26_dir
@@ -1682,6 +1803,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sagelightcone": {
                 "dir": self._lc_dir,
                 "ready": built,
+                "too_old": bool(
+                    self._lc_dir and lightsage_too_old(self._lc_dir)
+                ),
                 "n": len(self._discover_lightcones()),
             },
             "sageswarm": {
@@ -1725,6 +1849,8 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
                 ("Installed", True) if st["ready"] else ("Not compiled", False)
             )
         if mode == "sagelightcone":
+            if st.get("too_old"):
+                return "Update needed", False
             return ("Installed", True) if st["ready"] else ("Not built", False)
         return "Installed", True
 
@@ -1785,7 +1911,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sagelightcone": {
                 "run": "Configure and build a lightcone",
                 "load": "Open an existing lightcone",
-                "install": "Libraries, photometry (FSPS) and the two tools",
+                "install": "Libraries, photometry (astropy) and the two tools",
             },
             "sageswarm": {
                 "run": "Configure and run a calibration",
@@ -1922,10 +2048,42 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             **self._family_dirs,
         }[mode]
 
+    async def _lc_follow_fork(self, repo: Path | None) -> None:
+        """Point a LightSAGE checkout of upstream at ViSAGE's fork (upstream
+        stays as the remote 'upstream'), so updates bring the fork's fixes.
+        The fork is upstream plus commits, so a clean checkout of upstream
+        fast-forwards onto it."""
+        if repo is None or Path(repo) != Path(self._lc_dir or ""):
+            return
+        rc, url = await self._git_capture(
+            ["remote", "get-url", "origin"], repo
+        )
+        if rc != 0:
+            return
+        url = url.strip().removesuffix(".git").rstrip("/")
+        if url.lower() != _LIGHTSAGE_UPSTREAM.lower():
+            return
+        await self._git_capture(
+            ["remote", "set-url", "origin", _LIGHTSAGE_REPO], repo
+        )
+        rc, _ = await self._git_capture(
+            ["remote", "get-url", "upstream"], repo
+        )
+        if rc != 0:
+            await self._git_capture(
+                ["remote", "add", "upstream", _LIGHTSAGE_UPSTREAM], repo
+            )
+        self._emit(
+            "LightSAGE now updates from ViSAGE's fork "
+            f"({_LIGHTSAGE_REPO}); upstream is kept as 'upstream'.",
+            "info",
+        )
+
     async def _check_update_inline(self, mode: str) -> None:
         """Check for update on the button itself: it spins while checking
         GitHub, then says what it found (and becomes Update if behind)."""
         self._set_action(mode, "update", busy=True, sub="Checking GitHub ...")
+        await self._lc_follow_fork(self._repo_of(mode))
         st = await self._git_status(self._repo_of(mode))
         where = f"{st['branch']} @ {st['short']}" if st["short"] else ""
         if not st["repo"]:
@@ -1979,6 +2137,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._set_action(
             mode, "pull", busy=True, sub="Updating from GitHub ..."
         )
+        await self._lc_follow_fork(repo)
         rc, _ = await self._git_capture(
             ["pull", "--ff-only", "--recurse-submodules"], repo
         )
@@ -3062,7 +3221,15 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         # Watch the PSO output directory (from run_pso.sh) for plot PNGs.
         watch_dir = self._sw_output_dir()
         self._start_plot_watch(watch_dir)
-        rc = await self._run_cmd(["bash", _SW_RUN_SCRIPT], cwd=self._sw_dir)
+        # run_pso.sh calls python3: ViSAGE's own, which has SAGEswarm's
+        # packages (Install), not whichever python3 comes first on PATH.
+        env = None
+        shims = terminal.python_shim_dir() if os.name != "nt" else None
+        if shims:
+            env = {"PATH": shims + os.pathsep + os.environ.get("PATH", "")}
+        rc = await self._run_cmd(
+            ["bash", _SW_RUN_SCRIPT], cwd=self._sw_dir, env=env
+        )
         # Final sweep to catch plots written just before exit, then stop.
         self._scan_plots(watch_dir)
         self._stop_plot_watch()
@@ -3251,6 +3418,11 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         the edited run script, resolved relative to the script's dir."""
         text = str(self._st.wiz_lc_script_text or "")
         script_dir = self._lc_script_path().parent
+        if not text:  # not opened this session (after a mode switch)
+            try:
+                text = self._lc_script_path().read_text()
+            except OSError:
+                pass
 
         def _var(name: str, default: str) -> str:
             m = _re.search(
@@ -3313,6 +3485,11 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             cur = self._lc_output_file()
             if cur is not None and _is_cone(cur):
                 _add(cur)
+            # Named cones sit side by side (<folder>/<name>/<name>.h5).
+            if cur is not None and cur.parent.parent.is_dir():
+                for f in sorted(cur.parent.parent.glob("*/*.h5")):
+                    if _is_cone(f):
+                        _add(f)
         except Exception:
             pass
         try:
@@ -3461,7 +3638,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         if (
             "SURVEY_SDSS_ENABLED" in text
             and "--alist" in text
-            and "SED_DUST_MODEL" in text
+            and "MentariSEDOn" in text
             and "visage.io.sage_files" in text
             and "kdtree_out=" in text
         ):
@@ -3484,14 +3661,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
                 "ZMAX",
                 "OUTFILE",
                 "SED_ENABLED",
-                "SED_FRAME",
                 # SED physics switches (may be absent in older scripts).
-                "SED_METALLICITY_ENABLED",
-                "SED_DUST_ENABLED",
-                "SED_DUST_MODEL",
-                "SED_DUST2",
-                "SED_DUST_EMISSION_ENABLED",
-                "SED_DISK_BULGE_ENABLED",
                 "SED_LINES_ENABLED",
                 "SED_NOISE_ENABLED",
             )
@@ -3778,6 +3948,14 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             self._emit("LightSAGE directory not set.", "err")
             self._set_choices([self._back_choice("lc_back_scan")])
             return
+        # Upstream, or an old fork, can't read SAGE26's SED files or a run
+        # without every snapshot: say so now rather than fail part way.
+        await self._lc_follow_fork(Path(self._lc_dir))
+        why = lightsage_too_old(self._lc_dir)
+        if why:
+            self._emit(why, "err")
+            self._set_choices([self._back_choice("lc_back_scan")])
+            return
 
         script = self._lc_script_path()
         try:
@@ -3823,7 +4001,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             stem = out.name[:-3] if out.name.endswith(".h5") else out.name
             kdtree = out.with_name(f"{stem}-kdtree.h5")
             procs.add_cleanup(lambda: kdtree.unlink(missing_ok=True))
-        rc = await self._run_cmd(["bash", script], cwd=script.parent)
+        rc = await self._run_cmd(
+            ["bash", script], cwd=script.parent, env=_this_visage_env()
+        )
         if kdtree is not None:
             kdtree.unlink(missing_ok=True)
         if rc != 0:

@@ -57,6 +57,12 @@ _CROWD_POWER = 0.7
 # the galaxy's largest gas component, to `_SHARE_POWER`, never below
 # `_SHARE_FLOOR`: the main component keeps its brightness.
 _SHARE_POWER = 0.15
+
+# Level of detail (dilution following the camera): a galaxy drawn with
+# chance p has its glow's radius times p^-_LOD_GROW, to cover the ones it
+# stands for.
+_LOD_GROW = 0.4
+
 _SHARE_FLOOR = 0.65
 
 
@@ -116,8 +122,18 @@ ColorMode = Literal[
     "sedstack",
 ]
 
+# Rest-frame colours (SAGE26's magnitudes): (blue band, red band).
+COLOUR_INDICES = {
+    "colour_gr": ("sdss_g", "sdss_r"),
+    "colour_ur": ("sdss_u", "sdss_r"),
+}
+
 _RANGES = {
     "stellar_mass": (8.0, 12.5),  # log10(Msun)
+    # Rest-frame colours, mag: the blue cloud to the red sequence
+    # (Strateva et al. 2001; Baldry et al. 2004).
+    "colour_gr": (0.0, 0.9),
+    "colour_ur": (0.8, 2.8),
     "bulge_mass": (7.0, 12.0),  # log10(Msun)
     "cold_gas": (7.0, 11.5),  # log10(Msun)
     "sfr": (-3.0, 2.0),  # log10(Msun/yr)
@@ -244,6 +260,9 @@ class GalaxyLayer:
         self._dim_key: tuple | None = None
         self._dim_cached: np.ndarray | None = None
         self._snapshot: GalaxySnapshot | None = None
+        self._thin: dict = {"frac": 1.0}  # dilution's cache
+        # (key, drawn galaxies) worked out ahead by prepare_sample.
+        self._prepared: tuple | None = None
         self._focus_mask: np.ndarray | None = None
         self._filter_mask: np.ndarray | None = None
         self._offset: np.ndarray = np.zeros(3, dtype=np.float32)
@@ -430,7 +449,7 @@ class GalaxyLayer:
         if self._snapshot is not None:
             self._redraw()
 
-    def _combined_mask(self) -> np.ndarray | None:
+    def _shown_mask(self) -> np.ndarray | None:
         # AND together focus + filter + slice (lightcone cut) keep-masks.
         masks = [
             m
@@ -449,6 +468,53 @@ class GalaxyLayer:
         for m in masks[1:]:
             out = out & m
         return out
+
+    def prepare_sample(self) -> None:
+        """Work out the sample for the current view and the galaxies it
+        draws (numpy only, so it can run off the server's thread); the next
+        redraw finds them ready."""
+        snap = self._snapshot
+        if snap is None:
+            return
+        mask = self._combined_mask()
+        if mask is not None and len(mask) == snap.count:
+            key = (id(snap), hash(np.packbits(mask).tobytes()))
+            self._prepared = (key, self._subset(snap, mask))
+
+    def _drawn_snapshot(self, snap, mask):
+        """`snap` where `mask`, prepared ahead (prepare_sample) if it was."""
+        prep, self._prepared = self._prepared, None
+        if prep is not None:
+            key = (id(snap), hash(np.packbits(mask).tobytes()))
+            if prep[0] == key:
+                return prep[1]
+        return self._subset(snap, mask)
+
+    def _combined_mask(self) -> np.ndarray | None:
+        """What is drawn: the focus, filter and slice masks, then (with
+        dilution on and too many points) a random sample of those."""
+        from visage.scene.dilution import DILUTION
+
+        base = self._shown_mask()
+        snap = self._snapshot
+        if snap is None or not DILUTION.active:
+            self._thin["frac"] = 1.0
+            return base
+        if base is not None and len(base) != snap.count:
+            return base
+        mask, frac = DILUTION.thin(
+            self._thin,
+            snap,
+            base,
+            getattr(snap, "galaxy_id", None),
+            positions=(
+                snap.positions + self._offset
+                if DILUTION.camera is not None
+                else None
+            ),
+        )
+        self._thin["frac"] = frac
+        return mask
 
     # ------------------------------------------------------------------
     # Internal
@@ -542,7 +608,7 @@ class GalaxyLayer:
         # redshift/time cut removes galaxies here just like a property filter.
         mask = self._combined_mask()
         if mask is not None and len(mask) == snap.count:
-            snap = self._subset(snap, mask)
+            snap = self._drawn_snapshot(snap, mask)
             if snap.count == 0:
                 self._clear_actors()
                 self._cloud = None
@@ -551,6 +617,12 @@ class GalaxyLayer:
         radii = galaxy_world_radii_rvir(
             snap.rvir, snap.mvir, scale=self._radius_scale
         )
+        chance = self._thin.get("frac", 1.0)
+        if isinstance(chance, np.ndarray) and mask is not None:
+            # A sample following the camera: each galaxy drawn covers the
+            # area of the ones it stands for (point-cloud level of detail,
+            # as Potree), so their light is kept without saturating.
+            radii = radii * np.maximum(chance[mask], 1e-4) ** -_LOD_GROW
         eff_pos = snap.positions + self._offset
 
         # Every mode shares the same Structure composition (BH core, cold-gas
@@ -802,10 +874,18 @@ class GalaxyLayer:
             and int(np.count_nonzero(self._filter_mask)) < 0.7 * full.count
         )
         reuse = self._radius_scale == 1.0 and not thinned
+        # Dilution draws a fraction of the galaxies (one number, or each
+        # galaxy's own chance when it follows the camera): see below.
+        frac = self._thin.get("frac", 1.0)
         key = (
             None if mask is None else hash(np.packbits(mask).tobytes()),
             self._radius_scale,
             reuse,
+            (
+                hash(frac.tobytes())
+                if isinstance(frac, np.ndarray)
+                else float(frac)
+            ),
         )
         if full is self._dim_snap and key == self._dim_key:
             return self._dim_cached
@@ -819,6 +899,14 @@ class GalaxyLayer:
                 )
             n = full.crowding if mask is None else full.crowding[mask]
         dim = np.minimum(1.0, (n / _CROWD_FREE) ** -_CROWD_POWER)
+        if isinstance(frac, np.ndarray):
+            # (Following the camera, a galaxy drawn is enlarged instead, to
+            # cover the ones it stands for: _redraw.)
+            pass
+        elif frac < 1.0:
+            # Each galaxy drawn stands for 1/frac of them: as bright as
+            # they were together (colours still clip at full).
+            dim = dim / frac
         self._dim_cached = dim.astype(np.float32)
         self._dim_snap, self._dim_key = full, key
         return self._dim_cached
@@ -877,30 +965,9 @@ class GalaxyLayer:
 
     @staticmethod
     def _subset(snap: GalaxySnapshot, mask: np.ndarray) -> GalaxySnapshot:
-        """Field-agnostic slice of a GalaxySnapshot by a boolean mask."""
-        from dataclasses import fields as _dc_fields
-
-        from visage.io.galaxy_reader import GalaxySnapshot as _GS
-
-        n = snap.count
-        kwargs = {}
-        for fld in _dc_fields(snap):
-            v = getattr(snap, fld.name)
-            if isinstance(v, np.ndarray) and len(v) == n:
-                v = v[mask]
-            elif isinstance(v, dict):
-                # e.g. sed_mags: dict[str, np.ndarray] — slice every array
-                # inside it too, so it stays aligned with the sliced snapshot.
-                v = {
-                    k: (
-                        arr[mask]
-                        if isinstance(arr, np.ndarray) and len(arr) == n
-                        else arr
-                    )
-                    for k, arr in v.items()
-                }
-            kwargs[fld.name] = v
-        return _GS(**kwargs)
+        """Field-agnostic slice of a GalaxySnapshot by a boolean mask (a
+        lean snapshot's subset reads only the columns it is asked for)."""
+        return snap.subset(mask)
 
     def _render_by_type(self, snap: GalaxySnapshot, radii: np.ndarray) -> None:
         mass_colors = normalize_log(
@@ -1260,6 +1327,17 @@ class GalaxyLayer:
             return np.clip((ages - vmin) / (vmax - vmin + 1e-10), 0.0, 1.0)
         if m.startswith("extra:"):
             return self._extra_colors(snap, m[len("extra:") :])
+        if m in COLOUR_INDICES:
+            blue, red = (
+                (snap.sed_mags or {}).get(f"mag_rest_{b}")
+                for b in COLOUR_INDICES[m]
+            )
+            if blue is None or red is None or len(red) != snap.count:
+                return np.zeros(snap.count, dtype=np.float32)
+            c = np.asarray(blue, np.float64) - np.asarray(red, np.float64)
+            lo, hi = _RANGES[m]
+            v = np.clip((c - lo) / (hi - lo), 0.0, 1.0)
+            return np.where(np.isfinite(c), v, 0.0).astype(np.float32)
         if m in ("cooling", "heating"):
             # Already log10 erg/s (0: none, drawn at the bottom).
             v = getattr(snap, m).astype(np.float32)

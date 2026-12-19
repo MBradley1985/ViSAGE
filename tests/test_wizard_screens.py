@@ -333,3 +333,50 @@ def test_sage26_mpi_command_and_completion():
     assert c._run["pct"] < 100
     c._run_output(b"ThisTask = 3 done processing all forests\r\n")
     assert c._run["pct"] == 100
+
+
+def test_photometry_needs_sage26_spectra(tmp_path):
+    """A model can have a lightcone with photometry only when SAGE26 wrote
+    its spectra beside every rank file (MentariOutput 2)."""
+    import h5py
+
+    from visage.wizard.screens import SetupRunMixin
+
+    for i in (0, 1):
+        with h5py.File(tmp_path / f"model_{i}.hdf5", "w") as f:
+            f.create_group("Snap_63").create_dataset("Mvir", data=[1.0])
+    first = tmp_path / "model_0.hdf5"
+    has = SetupRunMixin._has_light
+    assert not has(None, first)  # no SED files
+    with h5py.File(tmp_path / "model_sed_0.hdf5", "w") as f:
+        f.create_group("Snap_63").create_dataset("Spectrum", data=[[1.0]])
+    assert not has(None, first)  # not beside every rank file
+    with h5py.File(tmp_path / "model_sed_1.hdf5", "w") as f:
+        f.create_group("Snap_63").create_dataset("Mag_r", data=[1.0])
+    assert has(None, first)
+
+
+def test_cancelled_run_says_so_not_error():
+    c = _ctrl()
+    c._st.wiz_sw_script_text = _SW_SCRIPT
+
+    class _Proc:
+        def poll(self):
+            return None
+
+        def interrupt(self):
+            pass
+
+    async def _go(cancel):
+        c._run_init("sageswarm")
+        c._run_cancelled = False
+        if cancel:
+            c._run_proc = _Proc()
+            c._on_cancel_run()
+            c._run_proc = None
+        c._last_rc = -2
+        await c._run_finish("sageswarm")
+        return c._st.wiz_run["error"]
+
+    assert asyncio.run(_go(True)) == "Cancelled."
+    assert "exit code -2" in asyncio.run(_go(False))

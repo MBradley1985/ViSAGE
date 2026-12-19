@@ -99,8 +99,16 @@ def from_preset(name: str) -> dict:
     return _clean({"preset": name, **PRESETS[name]})
 
 
+def effective_mb(s: dict) -> int:
+    """HD's memory: the settings' limit, within what the 4 GB memory cap
+    leaves once the snapshot in use is held (visage.utils.budget)."""
+    from visage.utils import budget
+
+    return max(SETUP_MB + 200, min(int(s["memory_mb"]), budget.hd_mb()))
+
+
 def split(s: dict) -> tuple[int, int]:
     """(MB for the models on screen, MB for the build cache)."""
-    rest = s["memory_mb"] - SETUP_MB
+    rest = effective_mb(s) - SETUP_MB
     cache = int(rest * CACHE_SHARE)
     return rest - cache, cache

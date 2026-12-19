@@ -37,15 +37,36 @@ HEADING = (
 
 
 def _present(scene) -> set:
-    """The fields of the open catalogue."""
+    """The fields of the open catalogue, with ``mag_rest_<band>`` for each
+    of SAGE26's Mag_<band> (a box's in its SED files), as the plots'
+    readers (visage.plots.catalogue) name them."""
+    from visage.io.sage_files import open_sed_snapshot
+
     model = scene.active_model
     lc = getattr(model, "_lc", None)
     if lc is not None:
-        return with_sfr({f.lower() for f in lc.present_fields})
-    with open_snapshot(scene._cfg.hdf5_path, scene.current_snap) as group:
-        return with_sfr(
-            {str(k).lower() for k in group.keys()} if group else set()
-        )
+        fields = set(lc.present_fields)
+    else:
+        path, snap = scene._cfg.hdf5_path, scene.current_snap
+        with open_snapshot(path, snap) as group:
+            fields = set(group.keys()) if group else set()
+        try:
+            with open_sed_snapshot(path, snap) as sed:
+                fields |= set(sed.keys()) if sed is not None else set()
+        except OSError:
+            pass
+    return with_sfr({str(f).lower() for f in fields} | _rest_mags(fields))
+
+
+def _rest_mags(fields) -> set:
+    """ViSAGE's mag_rest_<band> for each of SAGE26's Mag_<band>."""
+    from visage.sed.filters import mentari_band
+
+    return {
+        f"mag_rest_{mentari_band(str(f)[4:])}"
+        for f in fields
+        if str(f).startswith("Mag_")
+    }
 
 
 def with_sfr(fields: set) -> set:
@@ -129,6 +150,16 @@ def setup(server, scene, region_indices, open_image, refresh, out_dir) -> None:
     state.plot_status = ""
     state.plot_is_cone = bool(scene.is_lightcone)
     state.plot_zmin, state.plot_zmax = 0.0, 0.2
+    if scene.is_lightcone:
+        # Up to the cone's own depth when it is shallower.
+        try:
+            from visage.plots import catalogue as cat
+            from visage.plots.local import Z_FIELD
+
+            z = cat.cone_reader(scene.active_model.path)(Z_FIELD)
+            state.plot_zmax = round(min(0.2, float(np.max(z))), 3)
+        except (OSError, KeyError, ValueError, AttributeError):
+            pass
     run: dict = {"proc": None, "cancelled": False}
 
     def number(value):

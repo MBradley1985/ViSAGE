@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from visage.utils.colormap import HALO_MASS_RANGE, STELLAR_MASS_RANGE
@@ -93,6 +95,142 @@ def galaxy_world_radii_rvir(
 _CROWD_REACH = 8.0
 
 
+# The crowding search, bounded in memory however big the box: the box is
+# worked through in slabs of about _CROWD_SLAB galaxies (a KD-tree over the
+# slab, searched from every galaxy whose glow can reach it), each slab's
+# galaxies in chunks of about _CROWD_PAIRS expected pairs (~100 MB of
+# working arrays).  Slabs are shared out to worker processes, each sent
+# just its own galaxies, as many at once as the cores and the free memory
+# allow; a slab's chunks run on threads.  Every pair is
+# counted once, as in one search over the whole box, and each galaxy's sum
+# is added up in the same order however many workers there are.
+_CROWD_SLAB = 500_000
+_CROWD_PAIRS = 1_000_000
+_CROWD_THREAD_BYTES = 128 * 1024**2
+# A chunk is at most this fraction of a band's galaxies (enough chunks to
+# share out; fixed, so the result doesn't depend on the core count).
+_CROWD_SPLIT = 64
+
+
+def _crowd_bands(sig_all: np.ndarray):
+    """Bands of splat size, and each band's search reach."""
+    lo, hi = np.log(sig_all.min()), np.log(sig_all.max())
+    edges = np.exp(np.linspace(lo, hi, max(2, int((hi - lo) / 0.4) + 2)))
+    edges[-1] = np.inf
+    band = (np.searchsorted(edges, sig_all, side="right") - 1).astype(np.int16)
+    bands = np.unique(band)
+    reach_of = {
+        int(b): _CROWD_REACH * float(sig_all[band == b].max()) for b in bands
+    }
+    return band, bands, reach_of
+
+
+def _slab_sums(
+    pos, sig_in, band, targets, sources, bands, reach_of, density, threads
+):
+    """One slab: 1 plus every neighbour's share at each of `targets`
+    (sorted), added up chunk by chunk in a fixed order."""
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import islice
+
+    from scipy.spatial import cKDTree
+    from scipy.special import dawsn
+
+    def sig_of(rows):
+        return np.maximum(np.asarray(sig_in[rows], dtype=np.float64), 1e-6)
+
+    out = np.ones(len(targets))
+    if len(targets) == 0:
+        return out
+    tree = cKDTree(np.asarray(pos[targets], dtype=np.float64))
+    jobs = []
+    sb = band[sources]
+    for b in bands:
+        src = sources[sb == b]
+        if len(src) == 0:
+            continue
+        reach = reach_of[int(b)]
+        per = 1.0 + density * (4.0 / 3.0) * np.pi * reach**3
+        size = max(64, int(_CROWD_PAIRS / per))
+        # The mean density understates clustered galaxies' pairs: a band
+        # holding most of them as one chunk left one thread doing the work.
+        size = min(size, max(2048, -(-len(src) // _CROWD_SPLIT)))
+        jobs += [
+            (src[i0 : i0 + size], reach) for i0 in range(0, len(src), size)
+        ]
+
+    def pairs(job):
+        src, reach = job
+        found = cKDTree(
+            np.asarray(pos[src], dtype=np.float64)
+        ).sparse_distance_matrix(tree, reach, output_type="ndarray")
+        j, li, d = src[found["i"]], found["j"], found["v"]
+        sj = sig_of(j)
+        keep = (targets[li] != j) & (d < _CROWD_REACH * sj)
+        li, d, sj = li[keep], d[keep], sj[keep]
+        x = np.maximum(d / (np.sqrt(2.0) * sj), 1e-6)
+        return li, dawsn(x) / x
+
+    # In order; at most one finished chunk waiting per thread.
+    with ThreadPoolExecutor(max(1, threads)) as ex:
+        todo = iter(jobs)
+        running = [ex.submit(pairs, job) for job in islice(todo, threads)]
+        while running:
+            li, w = running.pop(0).result()
+            nxt = next(todo, None)
+            if nxt is not None:
+                running.append(ex.submit(pairs, nxt))
+            np.add.at(out, li, w)
+            del li, w
+    return out
+
+
+def _slab_bounds(coord, cuts, s_, margin):
+    """Slab s_'s own galaxies and those whose glow can reach it (indices,
+    ascending), by scanning every galaxy: see _Slabs for many slabs."""
+    lo_, hi_ = cuts[s_], cuts[s_ + 1]
+    last = s_ == len(cuts) - 2
+    inside = (coord >= lo_) & ((coord <= hi_) if last else (coord < hi_))
+    near = (coord >= lo_ - margin) & (coord <= hi_ + margin)
+    return np.flatnonzero(inside), np.flatnonzero(near)
+
+
+class _Slabs:
+    """_slab_bounds for every slab from one sort of the coordinate, not a
+    scan of every galaxy per slab (21 scans of 20 M galaxies were seconds
+    on one core): the same indices, in the same order.  Compared in
+    float64, as the scan compares them."""
+
+    def __init__(self, coord, cuts, margin) -> None:
+        self.order = np.argsort(coord, kind="stable")
+        self.sorted = np.asarray(coord[self.order], dtype=np.float64)
+        self.cuts, self.margin = cuts, margin
+
+    def __call__(self, s_):
+        lo_, hi_ = float(self.cuts[s_]), float(self.cuts[s_ + 1])
+        last = s_ == len(self.cuts) - 2
+        cs = self.sorted
+        a = np.searchsorted(cs, lo_, side="left")
+        b = np.searchsorted(cs, hi_, side="right" if last else "left")
+        a2 = np.searchsorted(cs, lo_ - self.margin, side="left")
+        b2 = np.searchsorted(cs, hi_ + self.margin, side="right")
+        return np.sort(self.order[a:b]), np.sort(self.order[a2:b2])
+
+
+def _crowd_parallel() -> int:
+    """Threads for the neighbour searches: system.workers(), as many as the
+    memory still free under the cap holds."""
+    from visage import system
+    from visage.utils import budget
+
+    most = system.workers()
+    used = budget.used_bytes()
+    if used:
+        free = max(0, budget.cap_bytes() - used)
+        most = min(most, max(1, free // _CROWD_THREAD_BYTES))
+    return max(1, most)
+
+
 def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     """How many galaxy glows overlap at each galaxy, on average over
     viewing directions (1 = only its own).
@@ -104,34 +242,58 @@ def glow_crowding(positions: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     projected gaussian).  Averaging over directions keeps the estimate the
     same however the camera turns, so it is computed once per snapshot.
     """
-    from scipy.spatial import cKDTree
-    from scipy.special import dawsn
-
-    pos = np.asarray(positions, dtype=np.float64)
-    sig = np.maximum(np.asarray(sigma, dtype=np.float64), 1e-6)
+    pos = np.asarray(positions)
+    # Sizes kept as given; widened to float64 (and floored) per chunk, the
+    # same values as widening them all up front, in a fraction of the memory.
+    sig_in = np.asarray(sigma)
     n = len(pos)
     out = np.ones(n)
     if n < 2:
         return out
-    tree = cKDTree(pos)
     # Neighbours are found per band of splat size, each band searched out
     # to the reach of its largest splat: one search at the reach of the
     # largest splat overall (a cluster's) would test every pair in the box.
-    lo, hi = np.log(sig.min()), np.log(sig.max())
-    edges = np.exp(np.linspace(lo, hi, max(2, int((hi - lo) / 0.4) + 2)))
-    edges[-1] = np.inf
-    band = np.searchsorted(edges, sig, side="right") - 1
-    for b in np.unique(band):
-        src = np.flatnonzero(band == b)
-        reach = _CROWD_REACH * sig[src].max()
-        pairs = cKDTree(pos[src]).sparse_distance_matrix(
-            tree, reach, output_type="ndarray"
+    band, bands, reach_of = _crowd_bands(
+        np.maximum(np.asarray(sig_in, dtype=np.float64), 1e-6)
+    )
+    margin = max(reach_of.values())
+
+    # Slabs along the longest side, of about equal galaxy counts.
+    axis = int(np.argmax(np.ptp(pos, axis=0)))
+    coord = np.ascontiguousarray(pos[:, axis])
+    k = max(1, -(-n // _CROWD_SLAB))
+    cuts = np.quantile(coord, np.linspace(0.0, 1.0, k + 1)) if k > 1 else None
+    span = np.ptp(pos, axis=0).astype(np.float64)
+    density = n / max(float(np.prod(np.maximum(span, 1e-6))), 1e-12)
+    parallel = _crowd_parallel()
+
+    if cuts is None:
+        return _slab_sums(
+            pos,
+            sig_in,
+            band,
+            np.arange(n),
+            np.arange(n),
+            bands,
+            reach_of,
+            density,
+            parallel,
         )
-        j, i, d = src[pairs["i"]], pairs["j"], pairs["v"]
-        keep = (i != j) & (d < _CROWD_REACH * sig[j])
-        j, i, d = j[keep], i[keep], d[keep]
-        x = np.maximum(d / (np.sqrt(2.0) * sig[j]), 1e-6)
-        out += np.bincount(i, dawsn(x) / x, minlength=n)
+
+    slabs = _Slabs(coord, cuts, margin)
+    for s_ in range(k):  # slab by slab, each over the threads
+        targets, sources = slabs(s_)
+        out[targets] = _slab_sums(
+            pos,
+            sig_in,
+            band,
+            targets,
+            sources,
+            bands,
+            reach_of,
+            density,
+            parallel,
+        )
     return out
 
 

@@ -1,0 +1,51 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: z_lo, datatype: float64}
+# - {name: z_hi, datatype: float64}
+# - {name: n_z, unit: deg-2, datatype: float64}
+# - {name: n_z_complete, unit: deg-2, datatype: float64}
+# - {name: n_z_complete_err, unit: deg-2, datatype: float64}
+# meta:
+#   source: GAMA DR4 gkvScienceCatv02 (Driver et al. 2022, MNRAS 513, 439)
+#   selection: SC >= 7 (r < 19.65, GAMA III Main Survey), NQ > 2, fields G09 G12 G15
+#   area_deg2: 165.08
+#   units: galaxies per deg^2 per unit redshift
+#   made_by: make_gama_nz.py
+#   catalogue_url: https://gama-survey.org/dr4/data/cat/gkvInputCat/v02/gkvScienceCatv02.fits
+#   catalogue_bytes: 609652800
+#   catalogue_sha256: 9b1b85d5fddcf6ccb4ecc3363f06614f013f5bd704791507aa465971060f997a
+# G09: 59.98 deg2 nominal, star-masked share 0.1204, effective 52.76 deg2; main survey 50301 galaxies, 48664 with NQ > 2 (0.9675)
+# G12: 59.98 deg2 nominal, star-masked share 0.0565, effective 56.59 deg2; main survey 55681 galaxies, 54322 with NQ > 2 (0.9756)
+# G15: 59.98 deg2 nominal, star-masked share 0.0707, effective 55.74 deg2; main survey 55046 galaxies, 53491 with NQ > 2 (0.9718)
+z_lo z_hi n_z n_z_complete n_z_complete_err
+0.00 0.02 182.6335 187.8175 7.6486
+0.02 0.04 653.3009 672.0972 14.4713
+0.04 0.06 1282.3717 1320.9103 20.3002
+0.06 0.08 1564.9539 1609.1862 22.3867
+0.08 0.10 1844.2044 1896.3540 24.3024
+0.10 0.12 2671.3554 2747.0503 29.2506
+0.12 0.14 3612.6901 3714.8478 34.0141
+0.14 0.16 3099.3174 3189.6104 31.5311
+0.16 0.18 3663.5731 3769.0879 34.2703
+0.18 0.20 3221.3759 3317.0304 32.1635
+0.20 0.22 3227.7363 3323.5363 32.1948
+0.22 0.24 2463.8861 2536.1340 28.1188
+0.24 0.26 2830.9704 2912.0264 30.1205
+0.26 0.28 3258.9324 3354.6637 32.3404
+0.28 0.30 3159.8923 3253.4152 31.8520
+0.30 0.32 2340.0104 2409.4826 27.4125
+0.32 0.34 1831.4837 1885.2395 24.2437
+0.34 0.36 1360.8163 1400.5396 20.8944
+0.36 0.38 1209.0760 1244.1042 19.6908
+0.38 0.40 954.3584 982.1931 17.4975
+0.40 0.42 804.1325 827.7201 16.0640
+0.42 0.44 517.9158 532.8950 12.8868
+0.44 0.46 387.9826 399.2615 11.1554
+0.46 0.48 235.3337 242.1855 8.6884
+0.48 0.50 118.7269 122.2012 6.1721
+0.50 0.52 86.6222 89.1616 5.2723
+0.52 0.54 58.1520 59.8570 4.3198
+0.54 0.56 40.5852 41.7799 3.6092
+0.56 0.58 24.8357 25.5653 2.8232
+0.58 0.60 14.8409 15.2710 2.1816

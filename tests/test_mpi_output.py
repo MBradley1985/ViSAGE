@@ -121,12 +121,15 @@ def test_load_galaxy_snapshot_reads_every_rank(mpi_run):
 
 
 def test_catalogue_export_reads_rows_from_the_right_rank(mpi_run, tmp_path):
-    from visage.utils.catalogue import _read_snap_fields
+    from visage.utils.catalogue import write_catalogue
 
     rows = np.array([0, 5, 11])  # rank 0, rank 2 first, rank 2 last
-    data, _ = _read_snap_fields(mpi_run, 63, rows)
-    assert data["GalaxyIndex"].tolist() == [0, 2000, 2006]
-    assert data["NewField"].tolist() == [0.0, 2000.0, 2006.0]
+    out = tmp_path / "rows.h5"
+    write_catalogue(mpi_run, 63, "z=0", rows, out, "hdf5")
+    with h5py.File(out) as f:
+        g = f["Galaxies"]
+        assert g["GalaxyIndex"][()].tolist() == [0, 2000, 2006]
+        assert g["NewField"][()].tolist() == [0.0, 2000.0, 2006.0]
 
 
 def test_serial_run_is_untouched(mini_hdf5_path):
@@ -148,3 +151,18 @@ def test_stale_rank_files_stop_a_lightcone_build(tmp_path):
     ]
     with pytest.raises(SystemExit, match="model_2.hdf5"):
         main([str(tmp_path)])
+
+
+def test_written_snapshots(tmp_path):
+    """The snapshots any rank file holds, in order (a run may write only
+    some of its snapshot table)."""
+    import h5py
+
+    from visage.io.sage_files import written_snapshots
+
+    for rank, snaps in ((0, (63, 37)), (1, (37, 16))):
+        with h5py.File(tmp_path / f"model_{rank}.hdf5", "w") as f:
+            for s in snaps:
+                f.create_group(f"Snap_{s}")
+            f.create_group("Header")
+    assert written_snapshots(tmp_path / "model_0.hdf5") == [16, 37, 63]

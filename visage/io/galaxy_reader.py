@@ -1,17 +1,28 @@
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
+from dataclasses import fields as dataclass_fields
 from pathlib import Path
 
 import functools
+import threading
+from contextlib import contextmanager
 
 import h5py
 import numpy as np
 
-from visage.io.sage_files import galaxy_files, is_dataset, open_snapshot
+from visage.io.sage_files import (
+    galaxy_files,
+    is_dataset,
+    open_snapshot,
+    snapshot_group,
+)
 
 
-@dataclass
+# eq/repr off: comparing or printing a lean snapshot must not read every
+# column of it from disk.
+@dataclass(eq=False, repr=False)
 class GalaxySnapshot:
     positions: np.ndarray  # (N, 3) float32, Mpc/h
     stellar_mass: np.ndarray  # (N,)   float32, Msun
@@ -73,10 +84,13 @@ class GalaxySnapshot:
     # ─────────────────────────────────────────────────────────────────
     sage_indices: np.ndarray  # (N,) int64 — row indices in raw HDF5 snap group
     snap_num: int
-    # ── Synthetic photometry (LightSAGE lightcones only) ────────────────
+    # ── SAGE26's light (MentariSEDOn), as the cone or box has it ────────
     # key -> (N,) float32 AB magnitude, e.g. "mag_rest_sdss_g",
-    # "mag_obs_sdss_r". Empty for every non-SED-enabled snapshot/model.
+    # "mag_obs_sdss_r". Empty without SAGE26's SED.
     sed_mags: dict = field(default_factory=dict)
+    # A box's other SED columns from SAGE26's SED files (TauV_ISM,
+    # TauV_BC, EtaISM, LIR); a cone has them among its extra fields.
+    sage_sed: dict = field(default_factory=dict)
     # ── Auto-discovered properties ──────────────────────────────────────
     # Every other per-galaxy dataset found in the snapshot group, keyed by
     # its HDF5 name.  This is what keeps the UI honest when SAGE grows a
@@ -121,6 +135,188 @@ class GalaxySnapshot:
     omega_m: float = 0.3
     box_size: float | None = None
 
+    # ── Lean snapshots (load_galaxy_snapshot) ───────────────────────────
+    @classmethod
+    def lean(cls, source, extra_names, **held) -> GalaxySnapshot:
+        """A snapshot holding only `held`; every column in LAZY_COLUMNS and
+        every `extra` field is read from `source` when first used."""
+        lazy = dict.fromkeys(LAZY_COLUMNS)
+        snap = cls(**lazy, **held)
+        for name in LAZY_COLUMNS:
+            del snap.__dict__[name]
+        snap.__dict__["_source"] = source
+        snap.extra = LazyExtra(extra_names, source, snap)
+        return snap
+
+    def __getattr__(self, name):
+        # Only reached for attributes not held: a lean snapshot's columns.
+        source = self.__dict__.get("_source")
+        if source is None or name not in LAZY_COLUMNS:
+            raise AttributeError(name)
+        value = source.column(self, name)
+        self.__dict__[name] = value
+        if source.on_load is not None:
+            source.on_load(int(value.nbytes))
+        return value
+
+    def __repr__(self) -> str:
+        return f"GalaxySnapshot(snap {self.snap_num}, {self.count:,} galaxies)"
+
+    @property
+    def is_lean(self) -> bool:
+        return "_source" in self.__dict__
+
+    def set_on_load(self, fn) -> None:
+        """Call `fn(nbytes)` whenever a column is read into this snapshot."""
+        source = self.__dict__.get("_source")
+        if source is not None:
+            source.on_load = fn
+
+    def loaded_columns(self) -> list[str]:
+        """Columns read since loading, which drop_columns() would free."""
+        out = [n for n in LAZY_COLUMNS if n in self.__dict__]
+        if isinstance(self.extra, LazyExtra):
+            out += [f"extra[{k}]" for k in self.extra._loaded]
+        return out
+
+    def drop_columns(self) -> int:
+        """Free every column read since loading; returns the bytes freed.
+        They are read again if used again."""
+        if not self.is_lean:
+            return 0
+        freed = 0
+        for name in LAZY_COLUMNS:
+            value = self.__dict__.pop(name, None)
+            if isinstance(value, np.ndarray):
+                freed += int(value.nbytes)
+        if isinstance(self.extra, LazyExtra):
+            freed += self.extra.drop()
+        return freed
+
+    @contextmanager
+    def transient(self):
+        """Read columns for a moment: within the block this thread reads
+        through one open file set, and any column read in it that wasn't
+        held before is dropped again at the end (and its bytes given back to
+        the budget).  For summaries such as histograms that need a column
+        once and must not keep it."""
+        source = self.__dict__.get("_source")
+        if source is None:
+            yield self
+            return
+        before = set(self.loaded_columns())
+        key = id(source)
+        nested = key in _open_groups()
+        try:
+            if nested:
+                yield self
+            else:
+                _open_groups()[key] = snapshot_group(
+                    source.path, source.snap_num
+                )
+                try:
+                    yield self
+                finally:
+                    _open_groups().pop(key, None)
+        finally:
+            if not nested:
+                freed = 0
+                for name in set(self.loaded_columns()) - before:
+                    if name.startswith("extra["):
+                        value = self.extra._loaded.pop(name[6:-1], None)
+                    else:
+                        value = self.__dict__.pop(name, None)
+                    if isinstance(value, np.ndarray):
+                        freed += int(value.nbytes)
+                if freed and source.on_load is not None:
+                    source.on_load(-freed)
+
+    def subset(self, mask: np.ndarray) -> GalaxySnapshot:
+        """The galaxies where `mask` is true, as their own snapshot.  For a
+        lean snapshot the subset stays lean: a column it uses is read once
+        into this (parent) snapshot and sliced, so nothing is read twice and
+        unused columns are never read."""
+        n = self.count
+        source = self.__dict__.get("_source")
+        held = {}
+        for fld in dataclass_fields(self):
+            if fld.name not in self.__dict__ or fld.name == "extra":
+                continue
+            v = self.__dict__[fld.name]
+            if isinstance(v, np.ndarray) and len(v) == n:
+                v = v[mask]
+            elif isinstance(v, dict):
+                shared: dict = {}
+                v = {
+                    k: (
+                        a.subset(mask, shared)
+                        if hasattr(a, "subset") and len(a) == n
+                        else (
+                            a[mask]
+                            if isinstance(a, np.ndarray) and len(a) == n
+                            else a
+                        )
+                    )
+                    for k, a in v.items()
+                }
+            held[fld.name] = v
+        if source is None:
+            extra = {
+                k: (
+                    a[mask] if isinstance(a, np.ndarray) and len(a) == n else a
+                )
+                for k, a in self.extra.items()
+            }
+            return GalaxySnapshot(**held, extra=extra)
+        lazy_held = {k: held.pop(k) for k in list(held) if k in LAZY_COLUMNS}
+        part = GalaxySnapshot.lean(
+            _ParentSource(self, mask), tuple(self.extra), **held
+        )
+        part.__dict__.update(lazy_held)
+        for k, v in self.extra._loaded.items():
+            part.extra._loaded[k] = v[mask]
+        return part
+
+    def row(self, i: int) -> GalaxySnapshot:
+        """Galaxy `i` alone, as a one-row snapshot: what it holds is copied,
+        and its other columns are read from disk for that row only (never
+        counted against the memory budget).  For a snapshot that holds
+        everything, `self` itself."""
+        source = self.__dict__.get("_source")
+        if source is None:
+            return self
+        names = self.extra._names if isinstance(self.extra, LazyExtra) else ()
+        held = {
+            k: v[i : i + 1]
+            for k, v in self.__dict__.items()
+            if isinstance(v, np.ndarray) and len(v) == self.count
+        }
+        held.update(
+            {
+                k: v
+                for k, v in self.__dict__.items()
+                if k in _HELD_FIELDS and k not in held
+            }
+        )
+        lazy_held = {k: held.pop(k) for k in list(held) if k in LAZY_COLUMNS}
+        one = GalaxySnapshot.lean(_RowSource(source), names, **held)
+        one.__dict__.update(lazy_held)
+        if isinstance(self.extra, LazyExtra):
+            for k, v in self.extra._loaded.items():
+                one.extra._loaded[k] = v[i : i + 1]
+        return one
+
+    def value(self, name: str, i: int):
+        """One galaxy's value of column `name` (an attribute, or an extra
+        field), without holding the whole column."""
+        one = self.row(i)
+        if one is self:
+            col = getattr(self, name, None)
+            return self.extra[name][i] if col is None else col[i]
+        if name in LAZY_COLUMNS or name in one.__dict__:
+            return getattr(one, name)[0]
+        return one.extra[name][0]
+
     def sed_dust(self) -> tuple[str | None, float]:
         """The dust in this catalogue's synthetic photometry: ("charlot_fall",
         0) for each galaxy's own (TauV_ISM, CosInclination), ("calzetti",
@@ -131,7 +327,9 @@ class GalaxySnapshot:
             return None, 0.0
         low = desc.lower()
         if low.startswith("charlot"):
-            return "charlot_fall", 0.0
+            # SAGE26's Mentari dust (TauV_ISM at its own random
+            # inclination, not face-on), or an older cone's own.
+            return ("mentari" if "mentari" in low else "charlot_fall"), 0.0
         if low.startswith("calzetti"):
             import re
 
@@ -364,6 +562,426 @@ def discover_extra_fields(grp, n_rows: int | None = None) -> list[str]:
 VERBOSE = True
 
 
+# ── Lean snapshots: columns read when first used ──────────────────────
+# A held snapshot keeps only what drawing, selection and groups need; every
+# other column is read from the file the first time something uses it, then
+# held under the memory budget (visage.utils.budget) until dropped.  The
+# values are exactly what reading everything at once gave.
+
+# Columns every held snapshot keeps (besides glow crowding, added by the
+# loader).
+VIEW_COLUMNS = (
+    "positions",
+    "stellar_mass",
+    "mvir",
+    "rvir",
+    "gal_type",
+    "sage_indices",
+    "galaxy_id",
+    "central_id",
+)
+
+_MASS = "mass"  # 10^10 Msun/h -> Msun
+_F32 = "f32"
+_I32 = "i32"
+
+# attribute -> (HDF5 dataset, conversion)
+_SIMPLE_COLUMNS: dict[str, tuple[str, str]] = {
+    "cold_gas": ("ColdGas", _MASS),
+    "bulge_mass": ("BulgeMass", _MASS),
+    "bh_mass": ("BlackHoleMass", _MASS),
+    "ics_mass": ("IntraClusterStars", _MASS),
+    "ffb_regime": ("FFBRegime", _I32),
+    "cgm_regime": ("Regime", _I32),
+    "central_mvir": ("CentralMvir", _MASS),
+    "h2_mass": ("H2gas", _MASS),
+    "cgm_gas": ("CGMgas", _MASS),
+    "hot_gas": ("HotGas", _MASS),
+    "time_of_infall": ("TimeOfInfall", _I32),
+    "len_particles": ("Len", _I32),
+    "vmax": ("Vmax", _F32),
+    "concentration": ("Concentration", _F32),
+    "spin": ("Spin", _F32),
+    "disk_radius": ("DiskRadius", _F32),
+    "bulge_radius": ("BulgeRadius", _F32),
+    "merger_bulge_mass": ("MergerBulgeMass", _MASS),
+    "merger_bulge_radius": ("MergerBulgeRadius", _F32),
+    "instability_bulge_mass": ("InstabilityBulgeMass", _MASS),
+    "instability_bulge_radius": ("InstabilityBulgeRadius", _F32),
+    "h1_gas": ("H1gas", _MASS),
+    "ejected_mass": ("EjectedMass", _MASS),
+    "outflow_rate": ("OutflowRate", _F32),
+    "mass_loading": ("MassLoading", _F32),
+    "cooling": ("Cooling", _F32),
+    "heating": ("Heating", _F32),
+    "sfr_bulge_z": ("SfrBulgeZ", _F32),
+    "sfr_disk_z": ("SfrDiskZ", _F32),
+    "metals_cold_gas": ("MetalsColdGas", _MASS),
+    "metals_stellar_mass": ("MetalsStellarMass", _MASS),
+    "metals_bulge_mass": ("MetalsBulgeMass", _MASS),
+    "metals_hot_gas": ("MetalsHotGas", _MASS),
+    "metals_ejected_mass": ("MetalsEjectedMass", _MASS),
+    "metals_ics": ("MetalsIntraClusterStars", _MASS),
+    "metals_cgm_gas": ("MetalsCGMgas", _MASS),
+}
+# Read with their own rules (_ColumnSource.column).
+_SPECIAL_COLUMNS = ("sfr", "ssfr", "sfr_disk", "sfr_bulge", "mean_age")
+LAZY_COLUMNS = frozenset(_SIMPLE_COLUMNS) | frozenset(_SPECIAL_COLUMNS)
+
+# Most bytes one block of a row read holds at once.
+_BLOCK_BYTES = 64 * 1024**2
+# Up to this many rows of a rank file are read row by row, not in blocks.
+_SPARSE_ROWS = 64
+
+
+def _parts(ds) -> list[tuple[int, object]]:
+    """(first global row, dataset) for each rank file's part of a column."""
+    from visage.io.sage_files import MergedDataset
+
+    if isinstance(ds, MergedDataset):
+        return [
+            (int(o), p)
+            for o, p in zip(ds._offsets[:-1], ds._parts, strict=True)
+        ]
+    return [(0, ds)]
+
+
+def read_rows(ds, rows: np.ndarray) -> np.ndarray:
+    """``ds[rows]`` for a (possibly rank-merged) column, read in contiguous
+    blocks of at most _BLOCK_BYTES, so the whole column is never in memory
+    at once.  `rows` may be in any order."""
+    rows = np.asarray(rows, dtype=np.int64)
+    out = np.empty((len(rows), *ds.shape[1:]), dtype=ds.dtype)
+    if len(rows) == 0:
+        return out
+    order = np.argsort(rows, kind="stable")
+    srt = rows[order]
+    from visage.io import rank_reads
+    from visage.io.sage_files import MergedDataset
+
+    # Read in parallel by the reader workers (a rank file, or a block of
+    # rows, per job): the same values, placed as below.
+    parts = ds._parts if isinstance(ds, MergedDataset) else [ds]
+    if all(isinstance(p, h5py.Dataset) for p in parts):
+        got = rank_reads.rows(parts, srt)
+        if got is not None:
+            out[order] = got
+            return out
+    row_bytes = max(1, int(np.prod(ds.shape[1:], dtype=np.int64)))
+    row_bytes *= ds.dtype.itemsize
+    block = max(1, _BLOCK_BYTES // row_bytes)
+    for start, part in _parts(ds):
+        n = part.shape[0]
+        lo = np.searchsorted(srt, start)
+        hi = np.searchsorted(srt, start + n)
+        if 0 < hi - lo <= _SPARSE_ROWS:
+            # A few rows (a galaxy card, a selection): read just those.
+            uniq, inverse = np.unique(srt[lo:hi] - start, return_inverse=True)
+            out[order[lo:hi]] = part[uniq][inverse]
+            continue
+        last = int(srt[hi - 1]) - start + 1 if hi > lo else 0
+        while lo < hi:
+            # From the first row wanted to the last (or a block's worth):
+            # nothing outside them is read.
+            b0 = int(srt[lo]) - start
+            b1 = min(b0 + block, n, last)
+            stop = np.searchsorted(srt, start + b1, side="left", sorter=None)
+            stop = min(stop, hi)
+            chunk = part[b0:b1]
+            out[order[lo:stop]] = chunk[srt[lo:stop] - start - b0]
+            lo = stop
+    return out
+
+
+def _read_columns(grp, names, rows=None) -> dict:
+    """Columns of a snapshot group, whole or at `rows`, read in parallel
+    (rank files, or blocks of a single file's columns: rank_reads.read),
+    else one at a time."""
+    if hasattr(grp, "read"):
+        return grp.read(names, rows)
+    from visage.io import rank_reads
+
+    columns = {n: rank_reads.pieces([grp[n]]) for n in names}
+    if rows is None:
+        got = rank_reads.read(columns)
+        return (
+            got if got is not None else {n: np.asarray(grp[n]) for n in names}
+        )
+    rows = np.asarray(rows, dtype=np.int64)
+    order = np.argsort(rows, kind="stable")
+    got = rank_reads.read(columns, rows[order])
+    if got is None:
+        return {n: read_rows(grp[n], rows) for n in names}
+    out = {}
+    for n, v in got.items():
+        back = np.empty_like(v)
+        back[order] = v
+        out[n] = back
+    return out
+
+
+class _ColumnSource:
+    """Where a lean snapshot's other columns come from, and how each is
+    converted."""
+
+    def __init__(
+        self,
+        path,
+        snap_num,
+        hubble_h,
+        scale_factors,
+        omega_m,
+        omega_l,
+        sfr_split,
+        sfh_names,
+    ) -> None:
+        self.path = str(path)
+        self.snap_num = int(snap_num)
+        self.hubble_h = float(hubble_h)
+        self.scale_factors = scale_factors
+        self.omega_m = float(omega_m)
+        self.omega_l = float(omega_l)
+        self.sfr_split = bool(sfr_split)
+        self.sfh_names = sfh_names  # (disk, bulge) or None
+        # Called with the bytes of each column read, by whoever holds the
+        # snapshot (the loader's cache); not pickled.
+        self.on_load = None
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state["on_load"] = None
+        state.pop("_grp", None)
+        state.pop("_row", None)
+        state.pop("_extra", None)
+        return state
+
+    def _open(self):
+        """The snapshot's group: one this thread already has open (a row
+        read, or a transient() block), else opened for this read."""
+        from contextlib import nullcontext
+
+        from visage.io import galaxy_cache
+
+        grp = self.__dict__.get("_grp") or _open_groups().get(id(self))
+        if grp is None:
+            grp = snapshot_group(self.path, self.snap_num)
+        cached = galaxy_cache.cached_file(self.path, self.snap_num)
+        return nullcontext(grp if cached is None else _Cached(cached, grp))
+
+    def _raw(self, grp, name, rows, dtype):
+        if name in grp:
+            return read_rows(grp[name], rows)
+        return np.zeros(len(rows), dtype=dtype)
+
+    def read(self, names, rows) -> dict:
+        """Raw values of HDF5 datasets `names` at `rows`."""
+        with open_snapshot(self.path, self.snap_num) as grp:
+            return {n: read_rows(grp[n], rows) for n in names if n in grp}
+
+    def column(self, snap, name: str) -> np.ndarray:
+        rows = snap.sage_indices
+        f = 1.0e10 / self.hubble_h
+        with self._open() as grp:
+            if name in _SIMPLE_COLUMNS:
+                ds, kind = _SIMPLE_COLUMNS[name]
+                if kind == _I32:
+                    return self._raw(grp, ds, rows, np.int32).astype(np.int32)
+                raw = self._raw(grp, ds, rows, np.float32).astype(np.float32)
+                return raw * f if kind == _MASS else raw
+            if name == "sfr_disk":
+                return self._raw(grp, "SfrDisk", rows, np.float32).astype(
+                    np.float32
+                )
+            if name == "sfr_bulge":
+                return self._raw(grp, "SfrBulge", rows, np.float32).astype(
+                    np.float32
+                )
+            if name == "sfr":
+                if self.sfr_split:
+                    total = self._raw(
+                        grp, "SfrDisk", rows, np.float32
+                    ) + self._raw(grp, "SfrBulge", rows, np.float32)
+                else:
+                    total = read_rows(grp["StarFormationRate"], rows)
+                return total.astype(np.float32)
+            if name == "mean_age":
+                if self.sfh_names is None:
+                    return np.zeros(len(rows), dtype=np.float32)
+                disk, bulge = self.sfh_names
+                return _compute_mean_ages(
+                    sfh_disk=read_rows(grp[disk], rows),
+                    sfh_bulge=read_rows(grp[bulge], rows),
+                    indices=np.arange(len(rows)),
+                    snap_num=self.snap_num,
+                    scale_factors=self.scale_factors,
+                    hubble_h=self.hubble_h,
+                    omega_m=self.omega_m,
+                    omega_l=self.omega_l,
+                )
+        if name == "ssfr":
+            sm = snap.stellar_mass
+            return snap.sfr / np.where(sm > 0, sm, np.inf)
+        raise KeyError(name)
+
+    def extra(self, name: str, rows) -> np.ndarray:
+        with self._open() as grp:
+            return read_rows(grp[name], rows)
+
+
+class _Cached:
+    """A snapshot group whose columns come from its cache file when that
+    holds them (a few large reads), else from the run's files: the same
+    values."""
+
+    def __init__(self, cached, grp) -> None:
+        self._cached = cached
+        self._grp = grp
+
+    def __getitem__(self, name):
+        if name in self._cached:
+            return self._cached[name]
+        return self._grp[name]
+
+    def __contains__(self, name) -> bool:
+        return name in self._grp
+
+    def __iter__(self):
+        return iter(self._grp)
+
+    def __getattr__(self, name):
+        return getattr(self._grp, name)
+
+
+# Snapshot groups held open by the current thread (GalaxySnapshot.transient),
+# by id of their _ColumnSource.
+_OPEN = threading.local()
+
+
+def _open_groups() -> dict:
+    groups = getattr(_OPEN, "groups", None)
+    if groups is None:
+        groups = _OPEN.groups = {}
+    return groups
+
+
+class LazyExtra(MutableMapping):
+    """`GalaxySnapshot.extra` for a lean snapshot: every auto-discovered
+    field is listed, and each is read when first used."""
+
+    def __init__(self, names, source: _ColumnSource, snap) -> None:
+        self._names = tuple(names)
+        self._source = source
+        self._snap = snap
+        self._loaded: dict[str, np.ndarray] = {}
+
+    def __getitem__(self, name):
+        hit = self._loaded.get(name)
+        if hit is not None:
+            return hit
+        if name not in self._names:
+            raise KeyError(name)
+        value = self._source.extra(name, self._snap.sage_indices)
+        self._loaded[name] = value
+        if self._source.on_load is not None:
+            self._source.on_load(int(value.nbytes))
+        return value
+
+    def __setitem__(self, name, value) -> None:
+        if name not in self._names:
+            self._names = (*self._names, name)
+        self._loaded[name] = value
+
+    def __delitem__(self, name) -> None:
+        if name not in self._names:
+            raise KeyError(name)
+        self._names = tuple(n for n in self._names if n != name)
+        self._loaded.pop(name, None)
+
+    def __iter__(self):
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    def __contains__(self, name) -> bool:
+        return name in self._names
+
+    @property
+    def nbytes(self) -> int:
+        return sum(int(v.nbytes) for v in self._loaded.values())
+
+    def drop(self) -> int:
+        freed = self.nbytes
+        self._loaded.clear()
+        return freed
+
+
+class _RowSource(_ColumnSource):
+    """A source for a one-row copy of a snapshot (GalaxySnapshot.value):
+    its reads are never counted against the memory budget."""
+
+    def __init__(self, source: _ColumnSource) -> None:
+        self.__dict__.update(source.__getstate__())
+        self._row: dict | None = None
+        self._extra: dict | None = None
+
+    def column(self, snap, name: str) -> np.ndarray:
+        # A card shows most columns: read them all for the row in one pass
+        # through the files rather than one pass per column.
+        if self._row is None:
+            self._row = {}
+            with self._open() as grp:
+                self._grp = grp
+                try:
+                    for n in LAZY_COLUMNS:
+                        if n != "ssfr":
+                            self._row[n] = super().column(snap, n)
+                finally:
+                    self._grp = None
+        if name == "ssfr":
+            return super().column(snap, name)
+        return self._row[name]
+
+    def extra(self, name: str, rows) -> np.ndarray:
+        if self._extra is None:
+            with self._open() as grp:
+                self._extra = {
+                    n: read_rows(grp[n], rows)
+                    for n in discover_extra_fields(grp)
+                }
+        return self._extra[name]
+
+
+class _ParentSource:
+    """A subset's columns: read into the parent snapshot, then sliced."""
+
+    def __init__(self, parent: GalaxySnapshot, mask: np.ndarray) -> None:
+        self.parent = parent
+        self.mask = mask
+        # The parent counts what it reads; the slices are counted here.
+        self.on_load = parent.__dict__["_source"].on_load
+        p = parent.__dict__["_source"]
+        self.path, self.snap_num = p.path, p.snap_num
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state["on_load"] = None
+        return state
+
+    def column(self, snap, name: str) -> np.ndarray:
+        return getattr(self.parent, name)[self.mask]
+
+    def extra(self, name: str, rows) -> np.ndarray:
+        return self.parent.extra[name][self.mask]
+
+
+_HELD_FIELDS = frozenset(
+    f.name
+    for f in dataclass_fields(GalaxySnapshot)
+    if f.name not in LAZY_COLUMNS and f.name != "extra"
+)
+
+
 def load_galaxy_snapshot(
     hdf5_path: str | Path,
     snap_num: int,
@@ -376,20 +994,8 @@ def load_galaxy_snapshot(
     min_particles: int | None = None,
     particle_mass: float | None = None,
 ) -> GalaxySnapshot:
-    # Prefer the cosmology + scale factors that are written into the HDF5
-    # header.  Arguments are now overrides / fallbacks only.
-    from visage.io.sage_header import read_sage_header
-
-    hdr = read_sage_header(hdf5_path)
-    if hubble_h is None:
-        hubble_h = hdr.get("hubble_h", 0.73)
-    if omega_m is None:
-        omega_m = hdr.get("omega_m", 0.315)
-    if omega_l is None:
-        omega_l = hdr.get("omega_l", 0.685)
-    if scale_factors is None:
-        scale_factors = hdr.get("scale_factors", None)
-    """Load galaxy positions and properties for one snapshot from SAGE HDF5 output.
+    """Load one snapshot's galaxies from SAGE HDF5 output, lean: the view
+    columns (VIEW_COLUMNS) now, every other column when first used.
 
     Parameters
     ----------
@@ -404,6 +1010,20 @@ def load_galaxy_snapshot(
     max_galaxies:     random downsample if more galaxies than this are found
     hubble_h:         Hubble parameter h (from par file)
     """
+    # Prefer the cosmology + scale factors that are written into the HDF5
+    # header.  Arguments are now overrides / fallbacks only.
+    from visage.io.sage_header import read_sage_header
+
+    hdr = read_sage_header(hdf5_path)
+    if hubble_h is None:
+        hubble_h = hdr.get("hubble_h", 0.73)
+    if omega_m is None:
+        omega_m = hdr.get("omega_m", 0.315)
+    if omega_l is None:
+        omega_l = hdr.get("omega_l", 0.685)
+    if scale_factors is None:
+        scale_factors = hdr.get("scale_factors", None)
+
     hdf5_path = Path(hdf5_path)
     group_key = f"Snap_{snap_num}"
 
@@ -415,7 +1035,13 @@ def load_galaxy_snapshot(
             else f"{hdf5_path.name} + {n_files - 1} more MPI rank files"
         )
         print(f"  Galaxies: reading {which} / {group_key}...")
-    with open_snapshot(hdf5_path, snap_num) as grp:
+    f = 1.0e10 / hubble_h
+    from visage.io import galaxy_cache
+
+    with (
+        open_snapshot(hdf5_path, snap_num) as grp,
+        galaxy_cache.open_cached(hdf5_path, snap_num) as cached,
+    ):
         if grp is None:
             if VERBOSE:
                 print(
@@ -423,258 +1049,191 @@ def load_galaxy_snapshot(
                 )
             return GalaxySnapshot.empty(snap_num)
 
-        def _get(field: str) -> np.ndarray:
-            return np.array(grp[field])
-
+        # The columns the selection needs, whole: what decides which
+        # galaxies are kept.
         try:
-            posx = _get("Posx")
-            posy = _get("Posy")
-            posz = _get("Posz")
-            mvir_raw = _get("Mvir")
-            gal_type = _get("Type").astype(np.int32)
+            for name in ("Mvir", "Type", "Posx", "Posy", "Posz"):
+                grp[name]
         except KeyError as e:
             raise KeyError(
                 f"Missing field {e} in {hdf5_path}:{group_key}"
             ) from e
-
-        # Optional fields — present in current SAGE outputs but tolerate absence
-        def _opt(field: str, default_dtype) -> np.ndarray:
-            if field in grp:
-                return np.array(grp[field])
-            return np.zeros(len(posx), dtype=default_dtype)
-
-        # A model without galaxy physics (MIMIC's halos-only, HOD) writes
-        # no masses or rates; Model.fields_available says which it has.
-        stellar_raw = _opt("StellarMass", np.float32)
-        bulge_raw = _opt("BulgeMass", np.float32)
-        cold_gas_raw = _opt("ColdGas", np.float32)
-        sfr_split = "SfrDisk" in grp or "StarFormationRate" not in grp
-        sfr_disk_arr = _opt("SfrDisk", np.float32)
-        sfr_bulge_arr = _opt("SfrBulge", np.float32)
-        sfr_total_arr = (
-            sfr_disk_arr + sfr_bulge_arr
-            if sfr_split
-            else np.array(grp["StarFormationRate"])
+        # Read together: one visit to each rank file for all of them.
+        whole = ["Mvir", "Type"] + (
+            ["StellarMass"] if "StellarMass" in grp else []
         )
 
-        bh_raw = _opt("BlackHoleMass", np.float32)
-        ics_raw = _opt("IntraClusterStars", np.float32)
-        ffb_regime_raw = _opt("FFBRegime", np.int32).astype(np.int32)
-        cgm_regime_raw = _opt("Regime", np.int32).astype(np.int32)
-        cmvir_raw = _opt("CentralMvir", np.float32)
-        rvir_raw = _opt("Rvir", np.float32)  # Mpc/h, no unit conversion
-        h2_raw = _opt("H2gas", np.float32)
-        cgm_gas_raw = _opt("CGMgas", np.float32)
-        hot_gas_raw = _opt("HotGas", np.float32)
-        galid_raw = _opt("GalaxyIndex", np.int64).astype(np.int64)
-        cid_raw = _opt("CentralGalaxyIndex", np.int64).astype(np.int64)
-        tinfall_raw = _opt("TimeOfInfall", np.int32).astype(np.int32)
-        # Halo structural
-        len_raw = _opt("Len", np.int32).astype(np.int32)
-        vmax_raw = _opt("Vmax", np.float32)
-        conc_raw = _opt("Concentration", np.float32)
-        spin_raw = _opt("Spin", np.float32)
-        # Galaxy structural
-        disk_rad_raw = _opt("DiskRadius", np.float32)
-        bulge_rad_raw = _opt("BulgeRadius", np.float32)
-        mbm_raw = _opt("MergerBulgeMass", np.float32)
-        mbr_raw = _opt("MergerBulgeRadius", np.float32)
-        ibm_raw = _opt("InstabilityBulgeMass", np.float32)
-        ibr_raw = _opt("InstabilityBulgeRadius", np.float32)
-        # Gas / outflows
-        h1_raw = _opt("H1gas", np.float32)
-        ejected_raw = _opt("EjectedMass", np.float32)
-        outflow_raw = _opt("OutflowRate", np.float32)
-        massload_raw = _opt("MassLoading", np.float32)
-        cooling_raw = _opt("Cooling", np.float32)
-        heating_raw = _opt("Heating", np.float32)
-        # SFR components (metallicity fields are dimensionless fractions)
-        sfr_bulge_z_raw = _opt("SfrBulgeZ", np.float32)
-        sfr_disk_z_raw = _opt("SfrDiskZ", np.float32)
-        # Metals
-        mcg_raw = _opt("MetalsColdGas", np.float32)
-        msm_raw = _opt("MetalsStellarMass", np.float32)
-        mbm_met_raw = _opt("MetalsBulgeMass", np.float32)
-        mhg_raw = _opt("MetalsHotGas", np.float32)
-        mem_raw = _opt("MetalsEjectedMass", np.float32)
-        misc_raw = _opt("MetalsIntraClusterStars", np.float32)
-        mcgm_raw = _opt("MetalsCGMgas", np.float32)
+        def columns(names, rows=None):
+            # From the snapshot cache when it has them (a few large reads),
+            # else from the run's files: the same values.
+            if cached is not None and all(n in cached for n in names):
+                return {
+                    n: cached[n][()] if rows is None else cached[n][()][rows]
+                    for n in names
+                }
+            return _read_columns(grp, names, rows)
 
-        # SFH arrays (one row per galaxy × ~64 time bins).  Only read if
-        # present; the age computation tolerates absent SFH gracefully.
+        cols = columns(whole)
+        mvir_raw = cols["Mvir"]
+        gal_type = cols["Type"].astype(np.int32)
+        n_all = len(mvir_raw)
+        # A model without galaxy physics (MIMIC's halos-only, HOD) writes
+        # no masses or rates; Model.fields_available says which it has.
+        stellar_mass = (
+            cols["StellarMass"].astype(np.float32) * f
+            if "StellarMass" in cols
+            else np.zeros(n_all, dtype=np.float32)
+        )
+        del cols
+        sfr_split = "SfrDisk" in grp or "StarFormationRate" not in grp
         sfh_disk_name, sfh_bulge_name = find_sfh_datasets(grp)
         has_sfh = sfh_disk_name is not None and sfh_bulge_name is not None
-        sfh_disk_raw = np.asarray(grp[sfh_disk_name]) if has_sfh else None
-        sfh_bulge_raw = np.asarray(grp[sfh_bulge_name]) if has_sfh else None
-
-        # Anything else SAGE wrote — read as-is, so a new output field is
-        # available to the UI without a code change here.
-        extra_raw = {
-            name: np.asarray(grp[name])
-            for name in discover_extra_fields(grp, len(posx))
-        }
+        extra_names = discover_extra_fields(grp, n_all)
         extra_units = {}
-        for name in extra_raw:
+        for name in extra_names:
             unit = grp[name].attrs.get("Units")
             if unit is not None:
                 extra_units[name] = (
                     unit.decode() if isinstance(unit, bytes) else str(unit)
                 )
 
-    # All mass fields stored as 10^10 Msun/h → convert to Msun
-    f = 1.0e10 / hubble_h
-    stellar_mass = stellar_raw.astype(np.float32) * f
-    bulge_mass = bulge_raw.astype(np.float32) * f
-    cold_gas = cold_gas_raw.astype(np.float32) * f
-    bh_mass = bh_raw.astype(np.float32) * f
-    ics_mass = ics_raw.astype(np.float32) * f
-    central_mvir = cmvir_raw.astype(np.float32) * f
-    h2_mass = h2_raw.astype(np.float32) * f
-    cgm_gas = cgm_gas_raw.astype(np.float32) * f
-    hot_gas = hot_gas_raw.astype(np.float32) * f
-    sfr = sfr_total_arr.astype(np.float32)
-    sfr_bulge = sfr_bulge_arr.astype(np.float32)
-    sfr_disk = sfr_disk_arr.astype(np.float32)
-    ssfr = sfr / np.where(stellar_mass > 0, stellar_mass, np.inf)
-    # New mass fields (10^10 Msun/h → Msun)
-    h1_gas = h1_raw.astype(np.float32) * f
-    ejected_mass = ejected_raw.astype(np.float32) * f
-    merger_bulge_mass = mbm_raw.astype(np.float32) * f
-    instability_bulge_mass = ibm_raw.astype(np.float32) * f
-    metals_cold_gas = mcg_raw.astype(np.float32) * f
-    metals_stellar_mass = msm_raw.astype(np.float32) * f
-    metals_bulge_mass = mbm_met_raw.astype(np.float32) * f
-    metals_hot_gas = mhg_raw.astype(np.float32) * f
-    metals_ejected_mass = mem_raw.astype(np.float32) * f
-    metals_ics = misc_raw.astype(np.float32) * f
-    metals_cgm_gas = mcgm_raw.astype(np.float32) * f
-    # Fields already in correct units (no conversion)
-    disk_radius = disk_rad_raw.astype(np.float32)  # Mpc/h
-    bulge_radius = bulge_rad_raw.astype(np.float32)  # Mpc/h
-    merger_bulge_radius = mbr_raw.astype(np.float32)  # Mpc/h
-    instability_bulge_radius = ibr_raw.astype(np.float32)  # Mpc/h
-    vmax = vmax_raw.astype(np.float32)  # km/s
-    concentration = conc_raw.astype(np.float32)  # dimensionless
-    spin = spin_raw.astype(np.float32)  # dimensionless
-    outflow_rate = outflow_raw.astype(np.float32)  # Msun/yr
-    mass_loading = massload_raw.astype(np.float32)  # dimensionless
-    cooling = cooling_raw.astype(np.float32)  # log10 erg/s (0: none)
-    heating = heating_raw.astype(np.float32)  # log10 erg/s (0: none)
-    sfr_bulge_z = sfr_bulge_z_raw.astype(np.float32)  # dimensionless
-    sfr_disk_z = sfr_disk_z_raw.astype(np.float32)  # dimensionless
+        if min_particles and particle_mass:
+            from visage.utils.resolution import resolved_stellar_mass
 
-    if min_particles and particle_mass:
-        from visage.utils.resolution import resolved_stellar_mass
-
-        cut = resolved_stellar_mass(
-            stellar_mass,
-            mvir_raw / particle_mass,
-            gal_type == 0,
-            min_particles,
-        )
-        min_stellar_mass = cut if cut is not None else 0.0
-        if VERBOSE:
-            print(
-                f"  Galaxies: resolved (haloes >= {min_particles} particles)"
-                f" from M* = {min_stellar_mass:.2e} Msun"
+            cut = resolved_stellar_mass(
+                stellar_mass,
+                mvir_raw / particle_mass,
+                gal_type == 0,
+                min_particles,
             )
-    if massless_galaxies(hdf5_path):
-        # Galaxies with no masses at all (MIMIC's HOD): every row is one.
-        mask = np.ones(len(stellar_mass), bool)
-    else:
-        mask = (stellar_mass > min_stellar_mass) & (mvir_raw > 0)
-    indices = np.where(mask)[0]
+            min_stellar_mass = cut if cut is not None else 0.0
+            if VERBOSE:
+                print(
+                    f"  Galaxies: resolved (haloes >= {min_particles} "
+                    f"particles) from M* = {min_stellar_mass:.2e} Msun"
+                )
+        if massless_galaxies(hdf5_path):
+            # Galaxies with no masses at all (MIMIC's HOD): every row is one.
+            mask = np.ones(n_all, bool)
+        else:
+            mask = (stellar_mass > min_stellar_mass) & (mvir_raw > 0)
+        indices = np.where(mask)[0]
 
-    # max_galaxies=None → load every galaxy (no downsample). All snapshots are
-    # preloaded, so there's no display cap.
-    if max_galaxies is not None and len(indices) > max_galaxies:
-        rng = np.random.default_rng(42)
-        indices = rng.choice(indices, max_galaxies, replace=False)
+        # max_galaxies=None → load every galaxy (no downsample).
+        if max_galaxies is not None and len(indices) > max_galaxies:
+            rng = np.random.default_rng(42)
+            indices = rng.choice(indices, max_galaxies, replace=False)
 
-    if VERBOSE:
-        print(f"  Galaxies: {len(indices):,} loaded")
-    positions = np.column_stack(
-        [posx[indices], posy[indices], posz[indices]]
-    ).astype(np.float32)
+        if VERBOSE:
+            print(f"  Galaxies: {len(indices):,} loaded")
+        # The kept galaxies' other columns, read together.
+        picked = columns(
+            [
+                n
+                for n in (
+                    "Posx",
+                    "Posy",
+                    "Posz",
+                    "Rvir",
+                    "GalaxyIndex",
+                    "CentralGalaxyIndex",
+                )
+                if n in grp
+            ],
+            indices,
+        )
+        positions = np.column_stack(
+            [picked[n] for n in ("Posx", "Posy", "Posz")]
+        ).astype(np.float32)
 
-    # Mass-weighted stellar age, Gyr (one value per galaxy).  Needs SFH arrays
-    # and scale factors; otherwise filled with zeros.
-    mean_age = _compute_mean_ages(
-        sfh_disk=sfh_disk_raw,
-        sfh_bulge=sfh_bulge_raw,
-        indices=indices,
-        snap_num=snap_num,
-        scale_factors=scale_factors,
-        hubble_h=hubble_h,
-        omega_m=omega_m,
-        omega_l=omega_l,
-    )
+        def _rows(name, dtype):
+            if name in picked:
+                return picked[name].astype(dtype)
+            return np.zeros(len(indices), dtype=dtype)
+
+        rvir = _rows("Rvir", np.float32)  # Mpc/h, no unit conversion
+        galaxy_id = _rows("GalaxyIndex", np.int64)
+        central_id = _rows("CentralGalaxyIndex", np.int64)
 
     snap_z = 0.0
     if scale_factors is not None and len(scale_factors):
         a_snap = float(scale_factors[min(snap_num, len(scale_factors) - 1)])
         snap_z = 1.0 / a_snap - 1.0 if a_snap > 0 else 0.0
 
-    return GalaxySnapshot(
+    source = _ColumnSource(
+        hdf5_path,
+        snap_num,
+        hubble_h,
+        scale_factors,
+        omega_m,
+        omega_l,
+        sfr_split,
+        (sfh_disk_name, sfh_bulge_name) if has_sfh else None,
+    )
+    return GalaxySnapshot.lean(
+        source,
+        extra_names,
         redshift=snap_z,
         omega_m=float(omega_m),
         box_size=hdr.get("box_size"),
         positions=positions,
         stellar_mass=stellar_mass[indices],
         mvir=mvir_raw[indices].astype(np.float32),
-        rvir=rvir_raw[indices].astype(np.float32),
-        sfr=sfr[indices],
-        ssfr=ssfr[indices],
-        cold_gas=cold_gas[indices],
-        bulge_mass=bulge_mass[indices],
+        rvir=rvir,
         gal_type=gal_type[indices],
-        bh_mass=bh_mass[indices],
-        ics_mass=ics_mass[indices],
-        ffb_regime=ffb_regime_raw[indices],
-        cgm_regime=cgm_regime_raw[indices],
-        central_mvir=central_mvir[indices],
-        h2_mass=h2_mass[indices],
-        cgm_gas=cgm_gas[indices],
-        hot_gas=hot_gas[indices],
-        galaxy_id=galid_raw[indices],
-        central_id=cid_raw[indices],
-        time_of_infall=tinfall_raw[indices],
-        mean_age=mean_age,
-        len_particles=len_raw[indices],
-        vmax=vmax[indices],
-        concentration=concentration[indices],
-        spin=spin[indices],
-        disk_radius=disk_radius[indices],
-        bulge_radius=bulge_radius[indices],
-        merger_bulge_mass=merger_bulge_mass[indices],
-        merger_bulge_radius=merger_bulge_radius[indices],
-        instability_bulge_mass=instability_bulge_mass[indices],
-        instability_bulge_radius=instability_bulge_radius[indices],
-        h1_gas=h1_gas[indices],
-        ejected_mass=ejected_mass[indices],
-        outflow_rate=outflow_rate[indices],
-        mass_loading=mass_loading[indices],
-        cooling=cooling[indices],
-        heating=heating[indices],
-        sfr_bulge=sfr_bulge[indices],
-        sfr_disk=sfr_disk[indices],
-        sfr_bulge_z=sfr_bulge_z[indices],
-        sfr_disk_z=sfr_disk_z[indices],
-        metals_cold_gas=metals_cold_gas[indices],
-        metals_stellar_mass=metals_stellar_mass[indices],
-        metals_bulge_mass=metals_bulge_mass[indices],
-        metals_hot_gas=metals_hot_gas[indices],
-        metals_ejected_mass=metals_ejected_mass[indices],
-        metals_ics=metals_ics[indices],
-        metals_cgm_gas=metals_cgm_gas[indices],
-        extra={k: v[indices] for k, v in extra_raw.items()},
+        galaxy_id=galaxy_id,
+        central_id=central_id,
         extra_units=extra_units,
         sfr_split=sfr_split,
         sage_indices=indices.astype(np.int64),
         snap_num=snap_num,
         source_path=str(hdf5_path),
-        has_sfh=sfh_disk_raw is not None and sfh_bulge_raw is not None,
+        has_sfh=has_sfh,
+        **dict(
+            zip(
+                ("sed_mags", "sage_sed"),
+                box_sed(hdf5_path, snap_num, indices),
+                strict=True,
+            )
+        ),
     )
+
+
+SAGE_SED_COLUMNS = ("TauV_ISM", "TauV_BC", "EtaISM", "LIR")
+
+
+def box_sed(hdf5_path, snap_num: int, indices) -> tuple[dict, dict]:
+    """SAGE26's SED (MentariSEDOn) of these rows: its magnitudes (Mag_<band>,
+    absolute, rest frame, through the dust) as ``mag_rest_<band>`` in
+    ViSAGE's band names, and its dust and infrared columns; ({}, {}) when
+    the run has no SED files.  Each column is a SedColumn: only listed now,
+    read when used (visage.io.sed_columns)."""
+    from visage.io.sage_files import open_sed_snapshot
+    from visage.io.sed_columns import SedColumn
+    from visage.sed.filters import mentari_band
+
+    mags: dict = {}
+    other: dict = {}
+    rows = np.asarray(indices)
+    try:
+        with open_sed_snapshot(hdf5_path, snap_num) as grp:
+            if grp is None:
+                return mags, other
+            names = list(grp)
+    except (OSError, KeyError):
+        return {}, {}
+    for name in names:
+        col = SedColumn(hdf5_path, snap_num, name, rows)
+        if name.startswith("Mag_"):
+            mags[f"mag_rest_{mentari_band(name[4:])}"] = col
+        elif name in SAGE_SED_COLUMNS:
+            other[name] = col
+    return mags, other
+
+
+def box_sed_mags(hdf5_path, snap_num: int, indices) -> dict:
+    """box_sed's magnitudes alone."""
+    return box_sed(hdf5_path, snap_num, indices)[0]
 
 
 def _age_lcdm(

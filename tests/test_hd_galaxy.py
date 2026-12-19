@@ -59,12 +59,14 @@ def _elliptical() -> SageGalaxy:
 
 
 def test_disk_recipe_has_every_starlight_component():
-    rc = recipe_from_sage(_disk())
+    import dataclasses
+
+    rc = recipe_from_sage(dataclasses.replace(_disk(), tau_v_ism=0.5))
     maps = build_disk_maps(rc, n=256)
     names = {p.name for p in build_points(rc, maps)}
     assert rc.kind == "disk"
     assert {"clusters", "hii", "field"} <= names
-    assert maps.dust.max() > 0
+    assert maps.dust.max() > 0  # SAGE26's dust
 
 
 def test_bars_where_the_stellar_disk_is_unstable():
@@ -545,7 +547,11 @@ def test_hd_settings_stay_under_the_limit(tmp_path, monkeypatch):
     )
     assert s["memory_mb"] < settings.LIMIT_MB and s["max_models"] == 100
     assert settings.load() == s
-    assert sum(settings.split(s)) + settings.SETUP_MB == s["memory_mb"]
+    # The split is of what HD gets: its limit, within the memory cap.
+    assert sum(settings.split(s)) + settings.SETUP_MB == settings.effective_mb(
+        s
+    )
+    assert settings.effective_mb(s) <= s["memory_mb"]
     # Render resolution: Standard by default, Retina only when asked for.
     assert s["render"] == settings.PRESETS[settings.DEFAULT]["render"]
     assert settings.save(dict(s, render="retina"))["render"] == "retina"

@@ -73,6 +73,12 @@ def flux_error(band: str, flux: np.ndarray, size: np.ndarray) -> np.ndarray:
     return np.sqrt(sky_err2 + (CALIBRATION_FLOOR * flux) ** 2)
 
 
+def _filters(f):
+    from visage.sed.photometry import cone_filters
+
+    return cone_filters(f)
+
+
 def add_noise(path: str | Path, seed: int = 0) -> list[str]:
     """Write ``flux_obs_<band>`` and ``fluxerr_obs_<band>`` (µJy) into the
     lightcone for each of its ``mag_obs_<band>`` with a known depth;
@@ -108,7 +114,9 @@ def add_noise(path: str | Path, seed: int = 0) -> list[str]:
             ):
                 if name in f:
                     del f[name]
-                ds = f.create_dataset(name, data=values.astype(np.float32))
+                ds = f.create_dataset(
+                    name, data=values.astype(np.float32), **_filters(f)
+                )
                 ds.attrs["Description"] = f"{what} ({b})"
                 ds.attrs["Units"] = "uJy"
                 ds.attrs["Source"] = "ViSAGE survey noise (depths in noise.py)"

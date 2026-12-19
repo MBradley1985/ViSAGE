@@ -68,3 +68,24 @@ def test_sdss_uses_the_published_bright_cuts_not_a_magnitude_limit():
     assert sel.bright == -np.inf and sel.fibre_bright["sdss_i"] == 14.5
     assert sel.compact == (15.0, 2.0)
     assert sv.SELECTIONS["gama"].bright == -np.inf
+
+
+def test_a_cone_with_sage26_light_is_surveyed_by_bulge_to_total():
+    """A cone whose light is SAGE26's has total magnitudes only: the disk
+    and bulge share them by bulge-to-total stellar mass, as mock images do."""
+    total = {"mag_obs_sdss_r", "BulgeMass", "StellarMass"}
+    assert "sdss_main" in sv.available(total)
+    assert sv.available({"mag_obs_sdss_r"}) == []  # no masses to share by
+
+    class F(dict):
+        pass
+
+    f = F(
+        mag_obs_sdss_r=np.array([20.0, 20.0]),
+        BulgeMass=np.array([0.0, 3.0]),
+        StellarMass=np.array([4.0, 4.0]),
+    )
+    disk, bulge = sv._components(f, "sdss_r")
+    whole = 10 ** (-0.4 * (20.0 - 22.5))
+    np.testing.assert_allclose(disk + bulge, whole)
+    np.testing.assert_allclose(bulge / whole, [0.0, 0.75])

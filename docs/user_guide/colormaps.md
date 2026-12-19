@@ -23,11 +23,13 @@ Selectable from the Structure tab:
 | BH Mass      | log₁₀(M_BH / M☉)   | 4 – 10 |
 | ICS Mass     | log₁₀(M_ICS / M☉)  | 6 – 12 |
 | Age          | mass-weighted stellar age | 0 – 14 Gyr |
+| g − r (rest) | SAGE26's `Mag_g − Mag_r` (MentariSEDOn) | 0 – 0.9 mag |
+| u − r (rest) | SAGE26's `Mag_u − Mag_r` (MentariSEDOn) | 0.8 – 2.8 mag |
 | Density      | KDE local density (categorical / per-snapshot normalised) | — |
 | Type         | Central (Blues cmap) / Satellite (Reds cmap) | — |
 | Structure    | Multi-layer composition — see below | — |
 
-The inline colorbar beneath each Colour-by dropdown reflects the current mode's range and the current colormap.
+The inline colorbar beneath each Colour-by dropdown reflects the current mode's range and the current colormap. The two colours are offered when the run has SAGE26's SED (its magnitudes in g, r and u); their ranges span the blue cloud to the red sequence (Strateva et al. 2001; Baldry et al. 2004).
 
 ## Structure mode
 

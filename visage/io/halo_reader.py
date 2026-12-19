@@ -80,6 +80,21 @@ def _compute_vvir(rvir: np.ndarray) -> np.ndarray:
     return np.sqrt(50.0) * 100.0 * rvir
 
 
+# A particle-count cut compares halo masses with N x the particle mass; the
+# trees store masses as float32, so a halo of exactly N particles can sit a
+# rounding error below that.
+_PARTICLE_RTOL = 1.0e-6
+
+
+def halo_keep(mass_raw, masses_msun, mass_cut_msun, min_mass_raw=None):
+    """Which haloes pass the cut: with `min_mass_raw` (N particles' mass,
+    10^10 Msun/h) those of at least N particles; otherwise those above
+    `mass_cut_msun`."""
+    if min_mass_raw is not None:
+        return mass_raw >= np.float32(min_mass_raw * (1.0 - _PARTICLE_RTOL))
+    return masses_msun > mass_cut_msun
+
+
 @dataclass
 class HaloSnapshot:
     positions: np.ndarray  # (N, 3) float32, Mpc/h
@@ -202,6 +217,14 @@ def _resolve_tree_files(
     ):
         return [exact]
 
+    # A single HDF5 file without its number ("trees.hdf5"), which SAGE
+    # falls back to when the run has one tree file (Gadget4 trees).
+    if first_file == last_file:
+        for suffix in (".hdf5", ".h5"):
+            single = tree_dir / f"{tree_name}{suffix}"
+            if single.is_file() and h5py.is_hdf5(single):
+                return [single]
+
     # Nothing configured is readable — look for a converted binary set.
     if tree_dir.is_dir():
         sets = _discover_tree_sets(tree_dir)
@@ -243,7 +266,12 @@ _file_locks: dict[tuple, Lock] = {}
 _locks_lock = Lock()
 
 
-def _split_tree_file(tree_file: Path, mass_cut_msun: float, hubble_h: float):
+def _split_tree_file(
+    tree_file: Path,
+    mass_cut_msun: float,
+    hubble_h: float,
+    min_mass_raw: float | None = None,
+):
     """{snap: (positions, masses, vmax, rvir, vvir, mass_field)} for every
     snapshot in one lhalo_binary tree file, above the mass cut."""
     with open(tree_file, "rb") as f:
@@ -270,7 +298,7 @@ def _split_tree_file(tree_file: Path, mass_cut_msun: float, hubble_h: float):
         mass_field = _pick_mass_field(snap_halos)
         mvir_tree = snap_halos[mass_field].astype(np.float32)  # 10^10 Msun/h
         masses = mvir_tree * 1.0e10 / hubble_h  # Msun
-        keep = masses > mass_cut_msun
+        keep = halo_keep(mvir_tree, masses, mass_cut_msun, min_mass_raw)
         rvir = _compute_rvir(mvir_tree[keep])
         out[int(snap_halos["SnapNum"][0])] = (
             np.ascontiguousarray(snap_halos["Pos"][keep]),
@@ -289,6 +317,7 @@ def _read_tree_file(
     mass_cut_msun: float,
     hubble_h: float,
     box_size: float = 0.0,
+    min_mass_raw: float | None = None,
 ) -> tuple:
     """Read one lhalo_binary tree file and return the halo columns for snap_num.
 
@@ -304,13 +333,16 @@ def _read_tree_file(
         st.st_mtime_ns,
         float(mass_cut_msun),
         float(hubble_h),
+        min_mass_raw,
     )
     with _locks_lock:
         lock = _file_locks.setdefault(key, Lock())
     with lock:
         entry = _file_index.get(key)
         if entry is None:
-            split = _split_tree_file(tree_file, mass_cut_msun, hubble_h)
+            split = _split_tree_file(
+                tree_file, mass_cut_msun, hubble_h, min_mass_raw
+            )
             entry = {"snaps": split, "present": set(split), "served": set()}
             _file_index[key] = entry
         if snap_num not in entry["present"]:
@@ -318,9 +350,9 @@ def _read_tree_file(
         if snap_num in entry["served"]:
             # Handed out before and since evicted: read it again, without
             # holding the file's other snapshots a second time.
-            hit = _split_tree_file(tree_file, mass_cut_msun, hubble_h).get(
-                snap_num
-            )
+            hit = _split_tree_file(
+                tree_file, mass_cut_msun, hubble_h, min_mass_raw
+            ).get(snap_num)
         else:
             hit = entry["snaps"].pop(snap_num)
             entry["served"].add(snap_num)
@@ -346,8 +378,15 @@ def load_halo_snapshot(
     n_jobs: int = -1,
     box_size: float = 0.0,
     tree_type: str = "",
+    index_dir: str | Path | None = None,
+    min_particles: int | None = None,
+    particle_mass: float | None = None,
 ) -> HaloSnapshot:
     """Load halo positions and masses for one snapshot from lhalo_binary tree files.
+
+    With `index_dir` (the run's output folder) the haloes come from the
+    run's halo index (visage.io.halo_index), built there first if needed:
+    the trees are then read once, in bounded blocks, instead of held.
 
     Parameters
     ----------
@@ -355,6 +394,9 @@ def load_halo_snapshot(
     tree_name: base name (e.g. 'trees_063'); files are tree_name.{first_file..last_file}
     snap_num:  snapshot index to extract
     mass_cut:  minimum halo mass in Msun (after h correction)
+    min_particles, particle_mass (10^10 Msun/h): instead, keep haloes of at
+               least this many particles (by mass, so rounding can't drop a
+               halo of exactly that many)
     max_halos: optional random downsample ceiling.  None (the default)
                loads every halo — no thinning of the field.
     n_jobs:    joblib parallel workers (-1 = all CPUs)
@@ -363,6 +405,11 @@ def load_halo_snapshot(
     sets that leave Mvir at zero and carry the mass in M_TopHat / M_Mean200
     load correctly instead of coming back empty.
     """
+    min_mass_raw = (
+        float(min_particles) * float(particle_mass)
+        if min_particles and particle_mass
+        else None
+    )
     tree_dir = Path(tree_dir)
     tree_files = _resolve_tree_files(
         tree_dir, tree_name, first_file, last_file, tree_type
@@ -386,6 +433,24 @@ def load_halo_snapshot(
                 )
         return HaloSnapshot.empty(snap_num)
 
+    if index_dir is not None:
+        from visage.io import halo_index
+
+        try:
+            path = halo_index.ensure(
+                index_dir, tree_files, tree_type, box_size
+            )
+        except OSError as e:
+            if VERBOSE:
+                print(
+                    f"  Haloes: can't write the halo index in {index_dir} "
+                    f"({e}); reading the trees directly"
+                )
+        else:
+            return halo_index.read_snapshot(
+                path, snap_num, mass_cut, hubble_h, max_halos, min_mass_raw
+            )
+
     n_files = len(tree_files)
     if VERBOSE:
         print(
@@ -400,7 +465,7 @@ def load_halo_snapshot(
 
         results = [
             hdf5_tree_reader.read_snapshot(
-                tf, snap_num, mass_cut, hubble_h, box_size
+                tf, snap_num, mass_cut, hubble_h, box_size, min_mass_raw
             )
             for tf in hdf5_files
         ]
@@ -409,7 +474,7 @@ def load_halo_snapshot(
         # and avoid the semaphore / mmap leak that loky process pools produce
         results = Parallel(n_jobs=n_jobs, prefer="threads")(
             delayed(_read_tree_file)(
-                tf, snap_num, mass_cut, hubble_h, box_size
+                tf, snap_num, mass_cut, hubble_h, box_size, min_mass_raw
             )
             for tf in tree_files
         )

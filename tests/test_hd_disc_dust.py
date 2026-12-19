@@ -1,7 +1,6 @@
-"""HD's dust on discs in annuli (DarkSAGEMode, with or without DustySAGEMode),
-box and lightcone: each annulus a screen of its own dust, weighted by its
-share of the old stars, as the photometry finds it; and the fallbacks
-without annuli."""
+"""HD's dust is SAGE26's (its Mentari SED's TauV_ISM), box and lightcone:
+a disc in annuli has its dust map scaled to it; SAGE26's SED without dust
+means none; without SAGE26's SED, HD's own estimate (visage.hd.own_dust)."""
 
 from __future__ import annotations
 
@@ -37,39 +36,6 @@ def _gal(**kw):
     return types.SimpleNamespace(**base)
 
 
-def test_disc_screen_is_the_photometrys_star_weighted_screen():
-    from visage.hd.adapter import disc_screen
-    from visage.sed import dust as dm
-
-    p = _prof()
-    got = disc_screen(p, 1e10, 1.0, _gal())
-    area = np.pi * np.diff(EDGES**2) * 1e6
-    share = dm.annulus_shares(
-        (p["stars"][0] * area)[None],
-        np.array([1e10]),
-        np.array([1.0]),
-        EDGES[None],
-    )[0]
-    tau = dm.annulus_tau((p["dust"][0] * area)[None], EDGES[None], np.ones(1))
-    want = -np.log(np.sum(share * np.exp(-tau[0][0])))
-    assert np.isclose(got, want)
-    assert got > 0
-
-
-def test_without_dust_the_annuli_gas_carries_the_dust_to_gas_ratio():
-    from visage.hd.adapter import disc_screen
-
-    with_dust = disc_screen(_prof(dust=True), 1e10, 1.0, _gal())
-    from_gas = disc_screen(_prof(dust=False), 1e10, 1.0, _gal())
-    assert from_gas > 0 and np.isfinite(from_gas)
-    # Metal-free gas holds no dust.
-    assert (
-        disc_screen(_prof(dust=False), 1e10, 1.0, _gal(metals_cold_gas=0.0))
-        <= 0
-    )
-    assert with_dust != from_gas
-
-
 def _disc_galaxy(tau_disc):
     from visage.hd.layer import _warm_galaxy
 
@@ -93,6 +59,7 @@ def _disc_galaxy(tau_disc):
         vmax=220.0,
         radial=radial,
         tau_disc=tau_disc,
+        tau_v_ism=tau_disc,
     )
 
 
@@ -137,20 +104,67 @@ def test_no_dust_draws_none_and_no_annuli_falls_back():
     assert rc.tau_star < 0
 
 
-def test_cone_prefers_its_photometrys_dust_to_dustysage_mass():
+def test_dust_is_sage26s_or_none():
     from visage.hd.adapter import _sed_tau
 
     class Cone:
         snap_nums = np.array([5])
         extra = {"TauV_ISM": np.array([0.42]), "ColdDust": np.array([1e-3])}
-        disk_radius = np.array([0.004])
 
-        def sed_dust(self):
-            return ("charlot_fall", 0.0)
-
-    assert _sed_tau(Cone(), 0, 0.7) == 0.42
-    # No photometry dust column: DustySAGE's dust by the photometry recipe.
+    assert _sed_tau(Cone(), 0, 0.7) == np.float32(0.42)
+    # No SAGE26 SED: HD's own, from DustySAGE's mass.
     cone = Cone()
     cone.extra = {"ColdDust": np.array([1e-3])}
-    cone.sed_dust = lambda: ("none", 0.0)
+    cone.disk_radius = np.array([0.004])
     assert _sed_tau(cone, 0, 0.7) > 0
+
+    class Box:
+        extra = {"ColdDust": np.array([1e-3, 1e-3])}
+        sage_sed = {"TauV_ISM": np.array([0.1, 0.3], np.float32)}
+
+    assert _sed_tau(Box(), 1, 0.7) == np.float32(0.3)
+
+
+def test_sage26s_light_without_dust_draws_none_else_hds_own():
+    import dataclasses
+
+    from visage.hd.model import build_disk_maps, recipe_from_sage
+
+    g = dataclasses.replace(_disc_galaxy(0.4), tau_v_ism=-1.0, tau_disc=-1.0)
+    # SAGE26's SED, run without dust: none drawn.
+    lit = recipe_from_sage(dataclasses.replace(g, sage_light=True))
+    assert lit.tau0 == 0 and lit.lane == 0
+    assert build_disk_maps(lit, n=128).dust.max() == 0.0
+    # No SAGE26 SED: HD's own dust (from its gas), its usual look.
+    own = recipe_from_sage(g)
+    assert own.tau0 > 0
+    assert build_disk_maps(own, n=128).dust.max() > 0.0
+
+
+def test_hds_own_disc_screen_without_sage26s_sed():
+    from visage.hd.adapter import disc_screen
+
+    p = _prof()
+    with_dust = disc_screen(p, 1e10, 1.0, _gal())
+    from_gas = disc_screen(_prof(dust=False), 1e10, 1.0, _gal())
+    assert with_dust > 0 and from_gas > 0 and with_dust != from_gas
+
+
+def test_young_and_old_colours_are_sage26s():
+    import dataclasses
+
+    from visage.hd.model import YOUNG_RGB, recipe_from_sage, sed_rgb
+
+    g = dataclasses.replace(_disc_galaxy(0.4), sage_light=True)
+    plain = recipe_from_sage(g)
+    blue, red = (0.6, 1.6), (1.5, 0.5)  # (f_I/f_V, f_B/f_V)
+    rc = recipe_from_sage(dataclasses.replace(g, sed_young=blue, sed_old=red))
+    assert np.allclose(rc.young_rgb, sed_rgb(blue))
+    assert np.allclose(rc.old_rgb, sed_rgb(red))
+    # HD's contrast between disc and bulge is kept.
+    assert np.allclose(
+        np.asarray(rc.bulge_rgb) / rc.old_rgb,
+        np.asarray(plain.bulge_rgb) / plain.old_rgb,
+    )
+    assert tuple(plain.young_rgb) == tuple(YOUNG_RGB)
+    assert sed_rgb(red)[0] > sed_rgb(red)[2]  # old: redder than blue

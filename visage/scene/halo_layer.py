@@ -44,6 +44,7 @@ class HaloLayer:
         self._filter_mask: np.ndarray | None = None
         self._slice_mask: np.ndarray | None = None  # lightcone redshift cut
         self._offset: np.ndarray = np.zeros(3, dtype=np.float32)
+        self._thin: dict = {}  # dilution's cache
 
     # ------------------------------------------------------------------
     # Public API
@@ -123,6 +124,45 @@ class HaloLayer:
         if self._snapshot is not None:
             self._redraw()
 
+    def _sampled_mask(self) -> tuple:
+        """(what is drawn, each drawn halo's chance or None): the combined
+        mask, then (dilution following the camera) a sample of it."""
+        from visage.scene.dilution import DILUTION
+
+        snap = self._snapshot
+        mask = self._combined_mask()
+        if (
+            snap is None
+            or not DILUTION.active
+            or (mask is not None and len(mask) != snap.count)
+        ):
+            return mask, None
+        keep, p = DILUTION.thin(
+            self._thin,
+            snap,
+            mask,
+            None,
+            positions=(
+                snap.positions + self._offset
+                if DILUTION.camera is not None
+                else None
+            ),
+        )
+        if isinstance(p, np.ndarray):
+            return keep, p[keep]
+        if p < 1.0:
+            # The same fraction everywhere (before the camera is known):
+            # each halo kept stands for 1/p of them all the same.
+            n = int(np.count_nonzero(keep))
+            return keep, np.full(n, p, dtype=np.float32)
+        return mask, None
+
+    def prepare_sample(self) -> None:
+        """Work out the sample for the current view (numpy only, so it can
+        run off the server's thread); the next redraw finds it ready."""
+        if self._snapshot is not None:
+            self._sampled_mask()
+
     def _combined_mask(self) -> np.ndarray | None:
         masks = [
             m
@@ -155,8 +195,10 @@ class HaloLayer:
             self._clear_actors()
             return
 
-        # Combined focus + filter mask
-        mask = self._combined_mask()
+        # Combined focus + filter mask, then (dilution following the
+        # camera) a sample of those, each halo kept enlarged to cover the
+        # ones it stands for, as the galaxies (GalaxyLayer._redraw).
+        mask, chance = self._sampled_mask()
         if mask is not None and len(mask) == snap.count:
             from visage.io.halo_reader import HaloSnapshot as _HS
 
@@ -174,6 +216,10 @@ class HaloLayer:
 
         colors = self._compute_colors(snap)
         radii = halo_world_radii(snap.masses)
+        if chance is not None:
+            # Alpha-blended, the haze keeps its look when each halo kept
+            # covers the area of the ones it stands for.
+            radii = radii * np.maximum(chance, 1e-4) ** -0.5
 
         # Full rebuild every redraw — the layered NFW-style stack has
         # three actors per halo population so the in-place fast-path

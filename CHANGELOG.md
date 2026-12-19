@@ -10,6 +10,63 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.26.0] — 2026-12-19
+
+### Changed
+
+- `visage --bench` also times HD while dragging for the most massive single, pair and triplet, with Gas off and on.
+- The galaxy cache (`visage --index` / `--prepare`) also holds what drawing a snapshot reads next: its gas, bulge, star formation, motion and the activity markers, 18 columns that were read from every rank file at each snapshot change (27-37 s of miniUchuu's 32 s on Lustre). The cache is about 2.5 times larger (112 bytes a galaxy) and is rebuilt once; the glow crowding already worked out is kept.
+- Big boxes (more than 4 M galaxies and haloes in a snapshot) open with level of detail on, before anything is drawn: drawing all of miniUchuu's 20 M galaxies and 24 M haloes took 23 s a frame on an OzSTAR CPU node (software OpenGL) and minutes to the first frame. The budget is 2 M of each on a GPU and 50 k when drawing on the CPU; a click shows everything.
+- Draw a sample (big boxes) is now level of detail: every galaxy and halo near the camera is drawn and a thinner sample further away, each kept one enlarged to stand for the ones it replaces, chosen again when the view comes to rest. On a 9.6-million-galaxy box (mini-Millennium tiled to miniUchuu's size) it draws 1.5 M at 34 fps instead of 4-6 fps, matching the full view's brightness within 8% (haloes within 1%).
+
+- **The galaxies' light now comes from SAGE26.** Run SAGE26 with `MentariSEDOn 1` and `MentariOutput 2` (its Mentari post-processing: Triani et al. 2020, 2023) and LightSAGE carries its magnitudes, dust and rest-frame spectra into the cone. ViSAGE's photometry observes those spectra: magnitudes at each galaxy's own redshift through the filters and the intergalactic medium, survey noise, catalogues, mock images, the spectrum view and fibre spectra, as before. FSPS is no longer used or installed, and the `[sed]` extra is astropy alone.
+- Viewing a SAGE26 run (a box) shows SAGE26's own magnitudes (`Mag_*` from `model_sed_N.hdf5`) where the run has them.
+- Intracluster stars' light uses Bruzual & Charlot (2003) populations, as Mentari does (BC03's 1 Å optical sampling kept as 5 Å bins, flux conserved: within 0.003 mag).
+- Filter curves are Mentari's (as SAGE26 packs them) wherever Mentari has the band, FSPS's for the rest, and SAGE26's spectra are read in Mentari's L☉, so ViSAGE's rest-frame magnitudes are SAGE26's own `Mag_*`.
+- Galaxy colours (g − r, u − r, ...) are SAGE26's own, from its `Mag_*`: in boxes too, the colour-magnitude and colour-colour plots, the galaxy card's M_r, rest-frame g − r and A_V, and two new Colour-by options, g − r and u − r (rest frame).
+- Rest-frame magnitudes are SAGE26's own `Mag_*` alone: the photometry stage makes observed-frame magnitudes only (`--frame` and the wizard's `SED_FRAME` are gone), and removes the `mag_rest_*` copies older cones had. A lightcone shows SAGE26's `Mag_*` (and colours) without ViSAGE's photometry. Without SAGE26's spectra ViSAGE makes no observed magnitudes, spectra, mock images or spectroscopy, and says why; nothing falls back.
+- Resolved discs place SAGE26's `SpectrumYoung` and `SpectrumOld` (no dust) through Mentari's dust; together they are the dust-free spectrum in the spectrum view.
+- Mock images' colour balance uses a Bruzual & Charlot (2003) old population.
+- HD takes its colours and dust from SAGE26 alone: the galaxy's colour is matched to SAGE26's g, r, i (observed on a lightcone, `Mag_*` in a box), its young and older stars' colours are SAGE26's `SpectrumYoung` and `SpectrumOld`, its dust is SAGE26's `TauV_ISM` and `EtaISM` (none when SAGE26 ran without dust). Without SAGE26's SED, HD keeps its own look: its own colours and its own dust estimate.
+- A box galaxy's spectrum, as SAGE26 wrote it (rest frame, at 10 pc, its `Mag_*` on it), from the Photometry tab of a run with SAGE26's SED files.
+- Released cones keep SAGE26's SED columns with SAGE26's types and units; the spectra go into each piece's `_histories.h5`, and `MentariHeader` holds the spectral grid.
+- The wizard's lightcone script and the HPC photometry job drop the synthesis options (metallicity, dust model, dust emission, disk/bulge) and pass SAGE26's output folder; the wizard's SAGE26 parameters gain `MentariSEDOn` and `MentariOutput`.
+- ViSAGE tells SAGE26's SED files (`model_sed_N.hdf5`) from its rank files everywhere it looks for them.
+
+### Removed
+
+- ViSAGE's own SED synthesis (FSPS stellar populations, its dust and infrared re-emission, the disk and bulge magnitudes) and the GPU photometry option.
+- ViSAGE's own AGN light: the quasar continuum (`agn_mag_obs_*`, `AGNObscured`), the AGN narrow-line emission (`LineLumAGN_*`, and its share of `LineLum_*`), and `LAGN`, `EddingtonRatio` and `LogU_AGN`. AGN emission is left to SAGE26 and the tools built on it; anything AGN in ViSAGE now uses what SAGE26 outputs. Making a cone's photometry again removes these columns, and the older synthesis' own (`DustUmin`, `DustMassCold`, `DustToGas`, `LDust`, `disk_mag_*`, `bulge_mag_*`).
+- AGN points in mock images, survey catalogues and fibre spectra, and the AGN rows of a cone galaxy's card.
+
+### Fixed
+
+- Fibre spectra carry the HII regions' emission lines (H-alpha, H-beta, [OII], [OIII], [NII], [SII], through each galaxy's dust), the disk's share inside the fibre at the instrument's resolution; they showed the stars' absorption alone, so star-forming galaxies measured H-alpha in absorption.
+- A lightcone built from Launch Mode uses the running ViSAGE for its input check and photometry, not another installed copy (ViSAGE run from a checkout refused a box with SAGE26's SED files as "Haloes only").
+- Load a lightcone finds named cones (<folder>/<name>/), also right after switching from Explore.
+- No "leaked semaphore objects" warning when ViSAGE switches modes (Explore to Lightcone and back).
+- A spectrum plot's credit line (models and dust) wraps instead of running off the right edge.
+- A lightcone's rest-frame luminosity functions (and anything else per volume) were 5-10 times low for a cone shallower than the Plotting tab's z range (0-0.2): the volume was the range's, not the cone's. It now stops at the cone's depth, and the tab's range starts at it.
+- The colour-magnitude and colour-colour diagrams and the rest-frame luminosity functions were greyed out for catalogues with SAGE26's `Mag_*` (a cone, or a box's SED files): the tab looked for ViSAGE's old `mag_rest_*` names.
+- The Survey view (survey catalogue, catalogue export, fibre spectra) works on cones whose light is SAGE26's: with no disk and bulge magnitudes, the total is shared by bulge-to-total stellar mass, as the mock images already did.
+- ViSAGE uses its LightSAGE fork everywhere: an upstream checkout follows the fork when ViSAGE finds it (on the HPC menu's update too), the LightSAGE card says "Update needed" until it holds release `visage-11` or later, and a lightcone isn't started with an older one (it can't carry SAGE26's light, or a run without every snapshot).
+- SAGEswarm runs with ViSAGE's own Python (where Install put its packages), not whichever `python3` comes first on the PATH.
+- A run's elapsed clock keeps counting while the run prints nothing (SAGEswarm's particles), and a run you cancel says "Cancelled." instead of "It stopped with an error (exit code -2)".
+
+- LightSAGE's setup greyed out models, and switched photometry off, by whether they saved star-formation histories; it is now by whether SAGE26 wrote its spectra (`MentariSEDOn 1`, `MentariOutput 2`), which photometry observes.
+- The README and the user guide no longer say photometry needs FSPS, and describe running big boxes on HPC: preparing a run, the galaxy cache, level of detail (Draw a sample) and viewing on a CPU node.
+- Opening a big box no longer waits on work nothing needs yet (miniUchuu on an OzSTAR CPU node, 194 s before the first frame): the Regions tab counts its region's galaxies only while it is open; in a Slurm job memory is read from the job's cgroup instead of walking every process on the node (1.5 s a call); the trees' cosmology is checked in one tree file, not all of them (512); and the filters' ranges for extra fields come from the first rank file, not all of them.
+- No "leaked semaphore objects" warning when ViSAGE closes: its last-resort exit releases what multiprocessing holds first.
+- Reading a run's rank files from Python fed on stdin (`python - <<EOF`) reads them one by one instead of failing (worker processes can't load a script with no file).
+
+- A band's magnitude no longer depends on how finely the spectrum is sampled across it: the filter's normalisation is taken on the same samples as the flux (with SAGE26's far-infrared spectra, a few points per Herschel band, it was off by up to 0.35 mag).
+- Making a released piece's photometry again finds its histories in `_histories.h5` (the intracluster light needs them).
+- HD on a lightcone draws its own face-on dust from SAGE26's `ColdDust` (SAGE26's `TauV_ISM` is at Mentari's random inclination); the card shows SAGE26's A_V.
+- HD on a lightcone draws a galaxy's nucleus from SAGE26's quasar-mode accretion, as it does in a box.
+- Mock images draw intracluster stars whenever the cone has their magnitudes (they were only drawn on cones that also had AGN magnitudes).
+
+---
+
 ## [2.25.1] — 2026-12-12
 
 ### Fixed

@@ -355,10 +355,11 @@ def test_old_population_is_white_in_a_neutral_survey():
     assert max(f) / min(f) == pytest.approx(1.0)
 
 
-def test_every_band_has_a_reference():
+def test_every_band_balanced_by_colour_has_a_reference():
     with np.load(mi.REFERENCE_FILE) as d:
         have = set(d["bands"].tolist())
-    assert {b for s in mi.SURVEYS.values() for b in s.bands} <= have
+    used = {b for s in mi.SURVEYS.values() if not s.by_noise for b in s.bands}
+    assert used <= have
 
 
 def test_measured_psfs_cover_their_surveys():
