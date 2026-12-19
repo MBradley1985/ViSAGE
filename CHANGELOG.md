@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The HPC menu prepares a run as two jobs, the second after the first, each sized to its own work (the OzSTAR guide): the halo index and galaxy cache on 4 cores, then the crowding on 8 (94% busy), its memory from the run's biggest snapshot instead of the cache workers'. On a cluster the galaxy cache runs two workers to a core: each mostly waits on Lustre (miniUchuu: 3.3 of 8 cores busy, 55% for the old single job; 594 s with 8 workers, 799 s with 4).
+
 ## [2.27.2] — 2026-12-19
 
 ### Fixed

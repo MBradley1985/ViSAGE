@@ -163,9 +163,13 @@ def test_hpc_start_page_submits_a_job(hpc_server):
         browser.close()
 
     calls = fake_slurm.submissions(slurm)
-    assert len(calls) == 1 and calls[0][0] == "--parsable"
-    script = Path(calls[0][-1])
-    text = script.read_text()
-    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
-    assert "python -m visage --prepare --par" in text
+    # The index and galaxy cache, then the crowding after it.
+    assert len(calls) == 2 and all(c[0] == "--parsable" for c in calls)
+    assert any(a.startswith("--dependency=afterok:") for a in calls[1])
+    first, second = (Path(c[-1]).read_text() for c in calls)
+    for c in calls:
+        assert subprocess.run(["bash", "-n", c[-1]]).returncode == 0
+    assert "python -m visage --index --par" in first
+    assert "python -m visage --prepare --par" in second
+    text = first + second
     assert "--account" not in text and "--partition" not in text

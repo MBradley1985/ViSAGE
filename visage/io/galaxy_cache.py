@@ -71,6 +71,12 @@ COLUMNS = (
 # 4 MB or more; OzSTAR user guide).
 MERGE_GAP = 1 << 20
 MAX_READ = 64 << 20
+# On a cluster's parallel filesystem (Lustre) a worker mostly waits on its
+# reads: miniUchuu kept 3.3 of 8 cores busy with 8 workers, 2.5 of 4 with 4,
+# and the build went as fast as the workers (594 s with 8, 799 s with 4).
+# Two to a core keep the job's cores busy.  (On a desktop's disk the build
+# is decoding, one worker to a core.)
+HPC_READERS_PER_CORE = 2
 
 
 def cache_dir(first: str | Path) -> Path:
@@ -331,7 +337,13 @@ def build(first: str | Path, snaps=None, progress=None, workers=None) -> int:
         return 0
     need = int(1.2 * _rank_bytes(todo[0])) + 256 * 1024**2
     n = workers or max(
-        1, min(system.workers(), len(todo), budget.cap_bytes() // need)
+        1,
+        min(
+            system.workers()
+            * (HPC_READERS_PER_CORE if budget.hpc_mode() else 1),
+            len(todo),
+            budget.cap_bytes() // need,
+        ),
     )
     done = len(srcs) - len(todo)
     if n <= 1:

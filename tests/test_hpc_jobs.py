@@ -840,18 +840,23 @@ def test_an_interrupted_kdtree_build_resumes(tmp_path, monkeypatch):
 
 
 def test_prepare_job_is_sized_from_the_run(tmp_path, monkeypatch):
+    """Two jobs, each sized to its own work: the index and galaxy cache
+    (4 cores, reading Lustre), then the crowding (a snapshot to a core)."""
     from visage.hpc import tasks
 
-    # miniUchuu-like: a cache worker 5.6 GB, the scratch file 36 GB.
-    monkeypatch.setattr(tasks, "_prepare_sizes", lambda par: (5.6, 44))
+    # miniUchuu-like: a cache worker 5.6 GB, the scratch file 44 GB, a
+    # crowding worker 2.7 GB.
+    monkeypatch.setattr(tasks, "_prepare_sizes", lambda par: (5.6, 44, 2.7))
     s = _settings(tmp_path)
     s.jobfs = True
-    job = tasks.index_chain("/runs/mini.par", s).jobs[0]
-    assert job.cpus == 8
-    # 8 workers (sized with a margin), of which ViSAGE uses 85%.
-    assert job.memory_gb == 53
-    assert job.tmp_gb == 44
-    # A run that can't be read here: the old per-core sizing.
+    index, crowding = tasks.index_chain("/runs/mini.par", s).jobs
+    assert "--index" in index.commands[0] and index.cpus == 4
+    # 8 cache workers, two to a core (sized with a margin), of which
+    # ViSAGE uses 85%.
+    assert index.memory_gb == 53 and index.tmp_gb == 44
+    assert "--prepare" in crowding.commands[0] and crowding.cpus == 8
+    assert crowding.memory_gb == 26 and crowding.tmp_gb == 0
+    # A run that can't be read here: the measured defaults.
     monkeypatch.undo()
-    job = tasks.index_chain(str(tmp_path / "none.par"), s).jobs[0]
-    assert (job.memory_gb, job.tmp_gb) == (31, 4)
+    index, crowding = tasks.index_chain(str(tmp_path / "none.par"), s).jobs
+    assert (index.memory_gb, index.tmp_gb, crowding.memory_gb) == (31, 4, 26)

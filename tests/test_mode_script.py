@@ -129,11 +129,13 @@ def test_prepare_and_lightcone_are_submitted(setup):
     assert "Submitted: 1001" in p.stdout, p.stdout[-3000:]
 
     calls = fake_slurm.submissions(slurm)
-    assert len(calls) >= 3  # prepare, then the cone's stages
-    assert calls[0][-1].endswith("1_prepare.sh")
+    assert len(calls) >= 4  # index, prepare, then the cone's stages
+    assert calls[0][-1].endswith("1_index.sh")
     assert not any(a.startswith("--dependency") for a in calls[0])
+    assert calls[1][-1].endswith("2_prepare.sh")
+    assert "--dependency=afterok:1001" in calls[1]
     # The cone's stages: each after the one before.
-    for i, call in enumerate(calls[2:], start=2):
+    for i, call in enumerate(calls[3:], start=3):
         assert f"--dependency=afterok:{1001 + i - 1}" in call, call
 
     for call in calls:

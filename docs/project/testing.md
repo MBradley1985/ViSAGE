@@ -46,7 +46,7 @@ The HPC and script tests run against a stand-in Slurm (`tests/fake_slurm.py`), s
 - inside a Slurm job (`SLURM_JOB_ID`, `SLURM_MEM_PER_NODE`), ViSAGE knows it is on a compute node and caps its memory at 85% of the job;
 - outside a job, the cap is the 4 GB default;
 - ViSAGE's start page, opened where Slurm is, shows the HPC page first, with the cluster's partitions and account;
-- Prepare a run → Submit sends one valid job script that runs `visage --prepare`;
+- Prepare a run → Submit sends two valid job scripts: `visage --index`, then `visage --prepare` after it;
 - the page leads on to the normal start page and back.
 
 **By hand**, on the cluster (OzSTAR), in one short interactive session (no batch jobs):

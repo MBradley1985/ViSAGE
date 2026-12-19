@@ -482,7 +482,11 @@ def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
 def do_index(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     par = choose_par(ui, s)
     return review(
-        ui, tk.index_chain(par, s, int(ui.number("Cores", 8))), s, c, sbatch
+        ui,
+        tk.index_chain(par, s, int(ui.number("Cores for the crowding", 8))),
+        s,
+        c,
+        sbatch,
     )
 
 

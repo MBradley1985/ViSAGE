@@ -175,9 +175,12 @@ snapshot):
   - every snapshot's **glow crowding**, one snapshot to a core.
 
   Viewing after that only reads, so it fits a small allocation. The menu
-  sizes the prepare job from the run (memory from the largest rank file,
-  node-local disk from the trees; 8 cores by default). It prints how many
-  cores each stage kept busy. miniUchuu (64 rank files, ~20 M galaxies a
+  submits it as two jobs, the second after the first, each sized from the
+  run to its own work: the halo index and galaxy cache (4 cores, two cache
+  workers to a core, as each mostly waits on Lustre; memory from the largest
+  rank file, node-local disk from the trees), then the crowding (8 cores by
+  default; memory from the biggest snapshot). Each prints how many cores it
+  kept busy. miniUchuu (64 rank files, ~20 M galaxies a
   snapshot) on an OzSTAR CPU node with 8 cores: about 19 minutes.
 - **Level of detail** comes on by itself when a snapshot holds more than
   4 M galaxies and haloes: everything near the camera is drawn, and a thinner

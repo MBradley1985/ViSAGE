@@ -749,20 +749,35 @@ def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
     return Chain(Path(out).stem, [job])
 
 
-def _prepare_sizes(par: str) -> tuple[float, int]:
-    """(GB a worker needs, GB of node-local disk) for preparing `par`'s run:
-    a galaxy-cache worker holds its snapshot's columns (galaxy_cache), a
-    crowding worker peaked at 2.31 GB on miniUchuu; the halo index's
-    scratch file is under a quarter of the tree files (halo_index.build).
-    (3.25, 4) when the run can't be read here."""
+def _prepare_sizes(par: str) -> tuple[float, int, float]:
+    """(GB a galaxy-cache worker needs, GB of node-local disk, GB a crowding
+    worker needs) for preparing `par`'s run: a cache worker holds one rank
+    file's columns (galaxy_cache); a crowding worker its snapshot's rows
+    (prepare.workers_for, measured on OzSTAR); the halo index's scratch
+    file is under a quarter of the tree files (halo_index.build).
+    (3.25, 4, 2.7) when the run can't be read here."""
     try:
+        import h5py
+
+        from visage import prepare
         from visage.io import galaxy_cache, halo_reader
         from visage.io.par_reader import parse_par
+        from visage.io.sage_files import galaxy_files
 
         cfg = parse_par(par)
         worker = max(
             3.25, 1.2 * galaxy_cache._rank_bytes(cfg.hdf5_path) / 1e9 + 0.25
         )
+        rows: dict = {}
+        for f in galaxy_files(cfg.hdf5_path):
+            with h5py.File(f, "r") as h:
+                for k in h:
+                    if k.startswith("Snap_") and "Mvir" in h[k]:
+                        rows[k] = rows.get(k, 0) + h[k]["Mvir"].shape[0]
+        crowd = (
+            prepare.WORKER_BASE_BYTES
+            + prepare.WORKER_BYTES_PER_ROW * max(rows.values(), default=0)
+        ) / 1024**3
         trees = halo_reader._resolve_tree_files(
             Path(cfg.tree_dir),
             cfg.tree_name,
@@ -771,31 +786,57 @@ def _prepare_sizes(par: str) -> tuple[float, int]:
             getattr(cfg, "tree_type", ""),
         )
         scratch = sum(Path(f).stat().st_size for f in trees) / 4 / 1e9
-        return worker, max(4, int(scratch * 1.2) + 1)
+        return worker, max(4, int(scratch * 1.2) + 1), max(0.5, crowd)
     except Exception:
-        return 3.25, 4
+        return 3.25, 4, 2.7
+
+
+# Building the galaxy cache reads Lustre: each worker is mostly waiting
+# (0.4-0.6 of a core busy), so its job has 4 cores and runs two workers
+# to a core (galaxy_cache.HPC_READERS_PER_CORE).
+INDEX_CORES = 4
 
 
 def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
-    """visage --prepare: the halo index, the galaxy cache and every
-    snapshot's crowding, one snapshot to a core, with the memory and
-    node-local disk the run needs (_prepare_sizes), so viewing later needs
-    little.  8 cores: on miniUchuu the cache workers fit ~7 at once and
-    the crowding kept 8 busy (16 left half of them idle)."""
-    worker, tmp = _prepare_sizes(par)
-    job = Job(
+    """Preparing a run, as two jobs sized to their own work, the second
+    after the first: the halo index and the galaxy cache (visage --index,
+    INDEX_CORES, node-local disk for the index's scratch file), then every
+    snapshot's crowding (visage --prepare, one snapshot to a core: 94% of
+    8 busy on miniUchuu).  Memory from the run (_prepare_sizes); ViSAGE
+    uses 85% of a job's memory, so the workers' sizes come to ~125% of
+    their measured peak.  Viewing later needs little."""
+    from visage.io import galaxy_cache
+
+    worker, tmp, crowd = _prepare_sizes(par)
+    setup = setup_lines(s)
+    index = Job(
+        "index",
+        [f"python -m visage --index --par {_q(par)}"],
+        cpus=INDEX_CORES,
+        memory_gb=int(
+            -(
+                -worker
+                * INDEX_CORES
+                * galaxy_cache.HPC_READERS_PER_CORE
+                // 0.85
+            )
+        ),
+        hours=0.3,
+        tmp_gb=tmp if s.jobfs else 0,
+        setup=setup,
+        note="halo index and galaxy cache (reading the run's files)",
+    )
+    crowding = Job(
         "prepare",
         [f"python -m visage --prepare --par {_q(par)}"],
         cpus=cores,
-        # The workers' sizes carry a margin, and ViSAGE uses 85% of the
-        # job's memory: ~125% of their measured peak.
-        memory_gb=int(-(-worker * cores // 0.85)),
-        hours=0.5,
-        tmp_gb=tmp if s.jobfs else 0,
-        setup=setup_lines(s),
-        note="prepare the run once: halo index, galaxy cache, crowding",
+        memory_gb=int(-(-crowd * cores // 0.85)),
+        hours=0.2,
+        tmp_gb=0,
+        setup=setup,
+        note="every snapshot's crowding, one snapshot to a core",
     )
-    return Chain(Path(par).stem + "_prepare", [job])
+    return Chain(Path(par).stem + "_prepare", [index, crowding])
 
 
 # ── ViSAGE itself, on a compute node ─────────────────────────────────────
