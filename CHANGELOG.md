@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [2.26.0] — 2026-12-19
+
 ### Changed
 
 - `visage --bench` also times HD while dragging for the most massive single, pair and triplet, with Gas off and on.
