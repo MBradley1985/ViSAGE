@@ -80,9 +80,9 @@ def test_a_changed_run_is_read_from_its_files(run):
     # Spoil a cache file's values: still used while the run is unchanged...
     import h5py
 
-    path = galaxy_cache.snap_path(first, snaps[-1])
+    path = galaxy_cache.cache_dir(first) / first.name
     with h5py.File(path, "r+") as f:
-        f["Posx"][...] = -1.0
+        f[f"Snap_{snaps[-1]}/Posx"][...] = -1.0
     galaxy_cache._SOURCES.clear()
     assert (
         np.asarray(_load(cfg, table, first, snaps[-1]).positions)[:, 0] == -1
@@ -107,9 +107,11 @@ def test_drawn_columns_come_from_the_cache(run):
     snap = written_snapshots(first)[-1]
     raw = np.asarray(_load(cfg, table, first, snap).cold_gas)
     galaxy_cache.build(first, [snap])
-    path = galaxy_cache.snap_path(first, snap)
+    path = galaxy_cache.cache_dir(first) / first.name
     with h5py.File(path, "r+") as f:
-        f["ColdGas"][...] = 7.0  # spoiled: shows where it was read
+        f[f"Snap_{snap}/ColdGas"][
+            ...
+        ] = 7.0  # spoiled: shows where it was read
     galaxy_cache._SOURCES.clear()
     cached = np.asarray(_load(cfg, table, first, snap).cold_gas)
     np.testing.assert_allclose(cached, 7.0e10 / cfg.hubble_h, rtol=1e-6)

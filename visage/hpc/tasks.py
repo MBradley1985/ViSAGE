@@ -758,12 +758,10 @@ def _prepare_sizes(par: str) -> tuple[float, int]:
     try:
         from visage.io import galaxy_cache, halo_reader
         from visage.io.par_reader import parse_par
-        from visage.io.sage_files import written_snapshots
 
         cfg = parse_par(par)
-        snaps = written_snapshots(cfg.hdf5_path)
         worker = max(
-            3.25, galaxy_cache._worker_bytes(cfg.hdf5_path, snaps) / 1e9
+            3.25, 1.2 * galaxy_cache._rank_bytes(cfg.hdf5_path) / 1e9 + 0.25
         )
         trees = halo_reader._resolve_tree_files(
             Path(cfg.tree_dir),
