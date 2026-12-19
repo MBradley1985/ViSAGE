@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.27.2] — 2026-12-19
+
+### Fixed
+
+- On macOS ViSAGE's memory cap counts each process's physical footprint (what Activity Monitor shows), not its resident size, which also counts freed pages the allocator keeps for reuse: an HD build worker showed 1.6 GB resident with 0.15 GB in use. The bench's HD singles, pairs and triplets on millennium peak at 3.0 GB of the 4 GB cap (4.77 GB counted before).
+- An HD build splats its star-map levels two at a time and blurs each PSF class as soon as it is whole, so a full-quality build holds ~0.5 GB less (same images, same 2.8 s).
+
 ## [2.27.1] — 2026-12-19
 
 ### Documentation

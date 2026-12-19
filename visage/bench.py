@@ -93,8 +93,10 @@ class _PeakSampler:
         try:
             import psutil
 
+            from visage.utils import budget
+
             return max(
-                (c.memory_info().rss for c in psutil.Process().children()),
+                (budget.process_bytes(c) for c in psutil.Process().children()),
                 default=0,
             )
         except Exception:

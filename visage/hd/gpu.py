@@ -98,7 +98,9 @@ def _splat_plane(pts, half, n, px_proto):
     """Deposit disk-plane point populations into an emissivity-per-area map
     (RGB, n x n over [-half, half]^2), blurred by each population's PSF."""
     cell = 2 * half / n
-    layers: dict = {}
+    # Each point's place and PSF class (a factor of 2 apart: one blur per
+    # class); the classes in the order they first appear.
+    where, order = [], []
     for p in pts:
         fx = (p.pos[:, 0] + half) / cell - 0.5
         fy = (p.pos[:, 1] + half) / cell - 0.5
@@ -111,14 +113,23 @@ def _splat_plane(pts, half, n, px_proto):
             else 1.0
         )
         sig = np.maximum(k * p.sigma * px_proto / cell, 0.6)
-        # PSF classes a factor of 2 apart: one blur per class.
         cls = 2.0 ** np.round(np.log2(sig))
-        for s in np.unique(cls[ok]):
+        where.append((fx, fy, ok, cls))
+        for c in np.unique(cls[ok]):
+            if float(c) not in order:
+                order.append(float(c))
+    # One class's layer at a time, blurred and added as soon as it is
+    # whole: a 2048^2 map holds one layer, not one per class at once.
+    img = np.zeros((n, n, 3), np.float64)
+    for s in order:
+        layer = np.zeros((3, n * n))
+        for p, (fx, fy, ok, cls) in zip(pts, where, strict=True):
             m = ok & (cls == s)
+            if not m.any():
+                continue
             x0, y0 = fx[m].astype(int), fy[m].astype(int)
             wx, wy = fx[m] - x0, fy[m] - y0
             val = p.lum[m, None] * p.rgb[m] / (cell * cell)
-            layer = layers.setdefault(float(s), np.zeros((3, n * n)))
             for dx, dy, w in (
                 (0, 0, (1 - wx) * (1 - wy)),
                 (1, 0, wx * (1 - wy)),
@@ -130,11 +141,10 @@ def _splat_plane(pts, half, n, px_proto):
                     layer[c] += np.bincount(
                         flat, weights=val[:, c] * w, minlength=n * n
                     )
-    img = np.zeros((n, n, 3), np.float64)
-    for s, layer in layers.items():
         img += gaussian_filter(
             layer.reshape(3, n, n).astype(np.float32), (0, s, s), truncate=3.0
         ).transpose(1, 2, 0)
+        del layer
     return img.astype(np.float32)
 
 
@@ -377,6 +387,10 @@ def point_grid(
 # faded in by the galaxy's local star density.
 SHARED_STARS = False
 SHARED_DC_N = 256
+# Levels splatted at once: two are as fast as five (2.8 s a full build)
+# and a worker holds ~0.5 GB less (a 2048^2 level takes ~300 MB).
+SPLAT_THREADS = 2
+
 BANK_N = 1024
 # Per population (as build_points makes them): its point sets, stars per
 # coarse texel, brightness law (as drawn there), blur (offline PSF units)
@@ -1237,7 +1251,7 @@ def prepare(
                     atlas[L * nd : (L + 1) * nd, s * nd : (s + 1) * nd] = img
             tex["rest0Tex"] = (atlas, "linear")
         else:
-            with ThreadPoolExecutor(len(rest)) as ex:
+            with ThreadPoolExecutor(SPLAT_THREADS) as ex:
                 splats = list(
                     ex.map(
                         lambda a: _splat_plane(
