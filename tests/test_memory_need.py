@@ -68,3 +68,32 @@ def test_a_model_over_the_cap_is_refused(mini_par_path):
     finally:
         budget.set_cap_gb(None)
         pl.close()
+
+
+def test_estimate_is_the_same_from_the_galaxy_cache(mini_par_path, tmp_path):
+    import shutil
+
+    from visage.io import galaxy_cache
+    from visage.io.sage_files import written_snapshots
+
+    cfg = parse_par(mini_par_path)
+    out = tmp_path / "out"
+    shutil.copytree(
+        cfg.hdf5_path.parent,
+        out,
+        ignore=shutil.ignore_patterns("visage_index"),
+    )
+    cfg.output_dir = out
+    table = SnapshotTable(cfg.snap_list_path)
+    L = ld.SnapshotLoader(cfg, table, min_particles=20, min_stellar_mass=0.0)
+    try:
+        before = ld.biggest_snapshot_points(L)
+        assert galaxy_cache.build(
+            cfg.hdf5_path, written_snapshots(cfg.hdf5_path)
+        )
+        snap = written_snapshots(cfg.hdf5_path)[-1]
+        with galaxy_cache.open_cached(cfg.hdf5_path, snap) as cached:
+            assert cached is not None and "Mvir" in cached
+        assert ld.biggest_snapshot_points(L) == before
+    finally:
+        L.shutdown()

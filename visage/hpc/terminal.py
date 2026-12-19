@@ -450,7 +450,8 @@ def do_report(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
 
 def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     par = choose_par(ui, s)
-    cores = int(ui.number("Cores", 16))
+    # Drawing on a CPU node (llvmpipe) kept a median 8 cores busy.
+    cores = int(ui.number("Cores", 8))
     mem = int(ui.number("Memory (GB) (ViSAGE uses 85% of it)", 64))
     hours = ui.number("Hours", 4)
     port = int(ui.number("Port", 8765))
@@ -481,7 +482,7 @@ def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
 def do_index(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     par = choose_par(ui, s)
     return review(
-        ui, tk.index_chain(par, s, int(ui.number("Cores", 16))), s, c, sbatch
+        ui, tk.index_chain(par, s, int(ui.number("Cores", 8))), s, c, sbatch
     )
 
 

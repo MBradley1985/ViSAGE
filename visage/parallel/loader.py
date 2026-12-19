@@ -270,7 +270,9 @@ def biggest_snapshot_points(loader) -> int:
     snapshot, counted without loading it: the last snapshot and two earlier
     ones (a big box peaks at intermediate redshift), from the columns the
     cut reads and the halo index."""
-    from visage.io import halo_index
+    from contextlib import ExitStack
+
+    from visage.io import galaxy_cache, halo_index
     from visage.io.sage_files import open_snapshot
     from visage.utils.resolution import resolved_stellar_mass
 
@@ -286,7 +288,14 @@ def biggest_snapshot_points(loader) -> int:
         reverse=True,
     ):
         gals = 0
-        with open_snapshot(cfg.hdf5_path, snap) as grp:
+        # The galaxy cache (visage --prepare) holds these columns whole:
+        # a few large reads instead of every rank file's small ones.
+        with ExitStack() as stack:
+            grp = stack.enter_context(
+                galaxy_cache.open_cached(cfg.hdf5_path, snap)
+            )
+            if grp is None:
+                grp = stack.enter_context(open_snapshot(cfg.hdf5_path, snap))
             if grp is not None and "Mvir" in grp:
                 mvir = np.asarray(grp["Mvir"])
                 if "StellarMass" in grp:

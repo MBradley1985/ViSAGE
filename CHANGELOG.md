@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `visage --prepare` and `--index` keep their cores busy: the galaxy cache is built several snapshots at once (as many as the cores and memory hold; a worker measured 1.14x its snapshot's columns), and the halo index writes each snapshot once per column instead of in one piece per tree file (miniUchuu on an OzSTAR CPU node: 1262 s and 674 s on about one core of 16). Its scratch file goes to node-local disk ($JOBFS) when that has a quarter of the trees free.
+- The HPC menu sizes a prepare job from the run (memory for its biggest snapshot's workers, node-local disk for the halo index), and asks for 8 cores for prepare and viewing by default (measured: 16 left half idle).
+
+### Fixed
+
+- Opening a big box after `visage --prepare` counts its biggest snapshot from the galaxy cache, not every rank file (miniUchuu on an OzSTAR CPU node: about 45 s of the start).
+
 ---
 
 ## [2.26.0] — 2026-12-19

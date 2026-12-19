@@ -185,19 +185,100 @@ def build_snapshot(first: str | Path, snap: int) -> Path | None:
     return path
 
 
-def build(first: str | Path, snaps, progress=None) -> int:
+# A worker holds a snapshot's columns while it writes them: measured 1.14x
+# the columns' bytes (5 M rows, SAGE26's 8,192-row gzip chunks), with a
+# margin; and its own cost.
+WORKER_COPIES = 1.25
+WORKER_BASE_BYTES = 256 * 1024**2
+
+
+def _worker_bytes(first, snaps) -> int:
+    """Memory one worker needs for the biggest of `snaps` (rows from the
+    last, middle and three-quarter snapshots, as a big box peaks between)."""
+    from visage.io.sage_files import open_snapshot
+
+    k, rows, per_row = len(snaps), 0, 0
+    for s in {snaps[-1], snaps[k // 2], snaps[(3 * k) // 4 if k > 1 else 0]}:
+        with open_snapshot(first, s) as grp:
+            if grp is None or "Mvir" not in grp:
+                continue
+            rows = max(rows, int(grp["Mvir"].shape[0]))
+            per_row = per_row or sum(
+                np.dtype(grp[n].dtype).itemsize for n in COLUMNS if n in grp
+            )
+    return int(WORKER_BASE_BYTES + WORKER_COPIES * rows * per_row)
+
+
+def build_workers(first, snaps) -> int:
+    """Snapshots built at once: one per core (the job's allocation on HPC),
+    no more than the snapshots, as many as the memory cap holds."""
+    from visage import system
+    from visage.utils import budget
+
+    if len(snaps) <= 1:
+        return 1
+    fit = budget.cap_bytes() // max(_worker_bytes(first, snaps), 1)
+    return max(1, min(system.workers(), len(snaps), int(fit)))
+
+
+def build(first: str | Path, snaps, progress=None, workers=None) -> int:
     """Build every snapshot's cache file that isn't current; the number
-    built.  `progress(done, total, snap, built)` after each."""
+    built.  `progress(done, total, snap, built)` after each.  Snapshots are
+    built side by side by `workers` processes (default build_workers), one
+    snapshot each, latest (biggest) first; the files are the same however
+    many build them."""
     srcs = sources(first)
-    snaps = list(snaps)
+    snaps = sorted(snaps)
+    todo = [s for s in snaps if not is_current(snap_path(first, s), srcs)]
+    done = len(snaps) - len(todo)
+    if progress is not None:
+        for s in snaps:
+            if s not in todo:
+                progress(snaps.index(s) + 1, len(snaps), s, False)
+    if not todo:
+        return 0
+    n = build_workers(first, todo) if workers is None else max(1, workers)
     built = 0
-    for i, s in enumerate(snaps):
-        made = False
-        if not is_current(snap_path(first, s), srcs):
+    if n <= 1:
+        for s in todo:
             made = build_snapshot(first, s) is not None
             built += made
-        if progress is not None:
-            progress(i + 1, len(snaps), s, made)
+            done += 1
+            if progress is not None:
+                progress(done, len(snaps), s, made)
+        return built
+
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+
+    from visage import procs
+
+    pool = ProcessPoolExecutor(
+        max_workers=n,
+        mp_context=mp.get_context("spawn"),
+        initializer=procs.watch_parent,
+        initargs=(os.getpid(),),
+        max_tasks_per_child=1,  # each worker's memory returned after
+    )
+    stop = lambda: procs.stop_pool(pool)  # noqa: E731
+    procs.add_cleanup(stop)
+    try:
+        futures = {
+            pool.submit(build_snapshot, str(first), s): s
+            for s in sorted(todo, reverse=True)
+        }
+        for fut in as_completed(futures):
+            made = fut.result() is not None
+            built += made
+            done += 1
+            if progress is not None:
+                progress(done, len(snaps), futures[fut], made)
+    except BaseException:
+        procs.stop_pool(pool)
+        raise
+    finally:
+        procs.remove_cleanup(stop)
+    pool.shutdown(wait=True)
     return built
 
 
