@@ -22,6 +22,7 @@ import os
 import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -239,26 +240,41 @@ def build_rank(src: str, out: str) -> int:
                         )
                     )
     plan.sort(key=lambda p: p[0])
+    spans = []  # (first, last plan index, start, end): one merged read each
+    i = 0
+    while i < len(plan):
+        j, a, b = i, plan[i][0], plan[i][0] + plan[i][1]
+        while (
+            j + 1 < len(plan)
+            and plan[j + 1][0] - b <= MERGE_GAP
+            and plan[j + 1][0] + plan[j + 1][1] - a <= MAX_READ
+        ):
+            j += 1
+            b = max(b, plan[j][0] + plan[j][1])
+        spans.append((i, j, a, b))
+        i = j + 1
+    # The next span is read while this one decodes, so the worker's core
+    # isn't left waiting on the disk.
     fd = os.open(src, os.O_RDONLY)
     try:
-        i = 0
-        while i < len(plan):
-            j, a, b = i, plan[i][0], plan[i][0] + plan[i][1]
-            while (
-                j + 1 < len(plan)
-                and plan[j + 1][0] - b <= MERGE_GAP
-                and plan[j + 1][0] + plan[j + 1][1] - a <= MAX_READ
-            ):
-                j += 1
-                b = max(b, plan[j][0] + plan[j][1])
-            buf = os.pread(fd, b - a, a)
-            for off, size, mask, arr, row, flt in plan[i : j + 1]:
-                n = min(arr.shape[0] - row, len(arr))
-                vals = _decode(
-                    buf[off - a : off - a + size], flt, mask, arr.dtype, n
+        with ThreadPoolExecutor(1) as io:
+
+            def fetch(k):
+                return io.submit(
+                    os.pread, fd, spans[k][3] - spans[k][2], spans[k][2]
                 )
-                arr[row : row + len(vals)] = vals
-            i = j + 1
+
+            nxt = fetch(0) if spans else None
+            for k, (i, j, a, _) in enumerate(spans):
+                buf = nxt.result()
+                if k + 1 < len(spans):
+                    nxt = fetch(k + 1)
+                for off, size, mask, arr, row, flt in plan[i : j + 1]:
+                    n = min(arr.shape[0] - row, len(arr))
+                    vals = _decode(
+                        buf[off - a : off - a + size], flt, mask, arr.dtype, n
+                    )
+                    arr[row : row + len(vals)] = vals
     finally:
         os.close(fd)
     path = Path(out)
