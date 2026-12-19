@@ -62,3 +62,21 @@ def test_noise_has_sky_lines():
     near = np.abs(lam - 5577) < 3
     clear = (lam > 5300) & (lam < 5500)
     assert s[near].max() > 1.5 * np.median(s[clear])
+
+
+def test_emission_lines_keep_their_flux_and_place():
+    loglam = sp.observe(*_spectrum(), Z, D_L)[0]
+    lam = 10**loglam
+    dlam = lam * np.log(10) * sp.DLOGLAM
+    lum = 1e41  # erg/s
+    f = sp.line_flam(loglam, Z, D_L, {"Halpha": lum, "Hbeta": np.nan})
+    want = lum / (4 * np.pi * D_L**2) / sp.UNIT
+    assert np.sum(f * dlam) == pytest.approx(want, rel=0.01)
+    assert lam[np.argmax(f)] == pytest.approx(6564.6 * (1 + Z), abs=1.5)
+    # A doublet's two lines share its light.
+    f2 = sp.line_flam(loglam, Z, D_L, {"SII6716_6731": lum})
+    assert np.sum(f2 * dlam) == pytest.approx(want, rel=0.01)
+    near = lambda w: np.abs(lam - w * (1 + Z)) < 3  # noqa: E731
+    assert np.sum((f2 * dlam)[near(6718.3)]) == pytest.approx(
+        np.sum((f2 * dlam)[near(6732.7)]), rel=0.05
+    )

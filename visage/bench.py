@@ -660,6 +660,53 @@ def _app(par: str, n_jobs: int | None) -> dict:
             server.controller.toggle_hd()
             state.flush()
             await asyncio.sleep(1.0)
+
+            # HD's frame rate while dragging, for the most massive single,
+            # pair and triplet (its halo's galaxies), Gas off and on.
+            ids, size = np.unique(gal.central_id, return_counts=True)
+            members = size[np.searchsorted(ids, gal.central_id)]
+            out["hd_drag_fps"] = {}
+            for n_gal, kind in ((1, "single"), (2, "pair"), (3, "triplet")):
+                pick = np.flatnonzero(members == n_gal)
+                if not len(pick):
+                    continue
+                state.nav_gal_idx = int(
+                    pick[np.argmax(gal.stellar_mass[pick])]
+                )
+                state.flush()
+                await asyncio.sleep(0.5)
+                server.controller.toggle_hd()
+                state.flush()
+                for gas in (False, True):
+                    state.hd_gas = gas
+                    state.flush()
+                    await asyncio.sleep(1.0)
+                    t0 = time.perf_counter()
+                    while (
+                        state.hd_building or not state.hd_active
+                    ) and time.perf_counter() - t0 < 300:
+                        await asyncio.sleep(0.2)
+                    for _ in range(10):  # warm up (shaders, textures)
+                        frame_delivery.render_jpeg(win, QUALITY, grabbers)
+                        await asyncio.sleep(0)
+                    n, t0 = 0, time.perf_counter()
+                    while time.perf_counter() - t0 < 5.0:
+                        scene.plotter.camera.azimuth = 1.0
+                        frame_delivery.render_jpeg(win, QUALITY, grabbers)
+                        n += 1
+                        await asyncio.sleep(0)
+                    fps = n / (time.perf_counter() - t0)
+                    out["hd_drag_fps"][
+                        f"{kind}_gas_{'on' if gas else 'off'}"
+                    ] = fps
+                    print(
+                        f"   HD drag, {kind}, Gas {'on' if gas else 'off'}: "
+                        f"{fps:.1f} frames/s",
+                        flush=True,
+                    )
+                server.controller.toggle_hd()
+                state.flush()
+                await asyncio.sleep(1.0)
         watcher.cancel()
 
     asyncio.run(main())

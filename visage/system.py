@@ -692,6 +692,7 @@ def relaunch_visage(argv: list[str]):
 
     # This process's workers and runs don't carry over to the new one.
     procs.cleanup()
+    procs.release_multiprocessing()
     argv = [*argv, *SESSION_ARGS]
     cmd = [sys.executable, "-m", "visage.cli", *argv]
     env = dict(os.environ)

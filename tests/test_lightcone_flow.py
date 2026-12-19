@@ -6,6 +6,7 @@ subprocess calls."""
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 from visage.wizard.controller import (
@@ -785,3 +786,35 @@ def test_reader_shows_sage26s_own_magnitudes(tmp_path):
     mags = lc.galaxies.sed_mags
     assert np.all(mags["mag_rest_sdss_r"] == -20.0)
     assert np.all(mags["mag_rest_sdss_g"] == -18.0)
+
+
+def test_named_cones_found_beside_the_current_one(tmp_path, monkeypatch):
+    # Named cones are written to <folder>/<name>/<name>.h5; after a mode
+    # switch the run script isn't loaded yet, so it's read from disk, and
+    # every cone beside the current one is offered.
+    import h5py as _h5
+    import numpy as _np
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    cones = tmp_path / "elsewhere"
+    for name in ("a", "b"):
+        (cones / name).mkdir(parents=True)
+        with _h5.File(cones / name / f"{name}.h5", "w") as f:
+            f["ra"] = _np.zeros(3)
+    (tmp_path / ".visage").mkdir()
+    (tmp_path / ".visage" / "run_lightcone.sh").write_text(
+        f'OUTDIR="{cones / "a"}"\nOUTFILE="a.h5"\n'
+    )
+    c = _ctrl()
+    assert not c._st.wiz_lc_script_text
+    found = c._discover_lightcones()
+    assert (cones / "a" / "a.h5").resolve() in found
+    assert (cones / "b" / "b.h5").resolve() in found
+
+
+def test_lightcone_script_runs_this_visage():
+    from visage.wizard.controller import _this_visage_env
+
+    root = Path(_this_visage_env()["PYTHONPATH"].split(os.pathsep)[0])
+    assert (root / "visage" / "wizard" / "controller.py").is_file()

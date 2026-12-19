@@ -107,6 +107,3 @@ target-version = ["py311", "py312", "py313"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
-markers = [
-    "slow: runs a real FSPS SSP-grid build (~15-20s); still runs by default, filter with -m 'not slow' to skip",
-]

@@ -248,9 +248,9 @@ def cleanup() -> None:
             pass
 
 
-def _hard_exit(code: int = 0) -> None:
-    """os._exit, after releasing what multiprocessing holds (its queues'
-    semaphores): os._exit skips the finalizers that do it, and Python's
+def release_multiprocessing() -> None:
+    """Release what multiprocessing holds (its queues' semaphores) before
+    os._exit or an exec, which skip the finalizers that do it: Python's
     resource tracker then warns of "leaked semaphore objects"."""
     try:
         from multiprocessing import util
@@ -258,6 +258,11 @@ def _hard_exit(code: int = 0) -> None:
         util._run_finalizers()
     except Exception:
         pass
+
+
+def _hard_exit(code: int = 0) -> None:
+    """os._exit, after release_multiprocessing."""
+    release_multiprocessing()
     os._exit(code)
 
 

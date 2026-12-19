@@ -563,6 +563,15 @@ def _survey_blocks() -> dict:
     }
 
 
+def _this_visage_env() -> dict:
+    """PYTHONPATH putting this ViSAGE first, so the lightcone script's
+    ``python -m visage...`` steps run the code that's running, not another
+    installed copy (ViSAGE run from a checkout)."""
+    root = str(Path(__file__).resolve().parents[2])
+    old = os.environ.get("PYTHONPATH")
+    return {"PYTHONPATH": root + (os.pathsep + old if old else "")}
+
+
 _LC_RUN_SCRIPT_TEMPLATE = """\
 #!/bin/bash
 # ViSAGE-managed LightSAGE run script.
@@ -3409,6 +3418,11 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         the edited run script, resolved relative to the script's dir."""
         text = str(self._st.wiz_lc_script_text or "")
         script_dir = self._lc_script_path().parent
+        if not text:  # not opened this session (after a mode switch)
+            try:
+                text = self._lc_script_path().read_text()
+            except OSError:
+                pass
 
         def _var(name: str, default: str) -> str:
             m = _re.search(
@@ -3471,6 +3485,11 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             cur = self._lc_output_file()
             if cur is not None and _is_cone(cur):
                 _add(cur)
+            # Named cones sit side by side (<folder>/<name>/<name>.h5).
+            if cur is not None and cur.parent.parent.is_dir():
+                for f in sorted(cur.parent.parent.glob("*/*.h5")):
+                    if _is_cone(f):
+                        _add(f)
         except Exception:
             pass
         try:
@@ -3982,7 +4001,9 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             stem = out.name[:-3] if out.name.endswith(".h5") else out.name
             kdtree = out.with_name(f"{stem}-kdtree.h5")
             procs.add_cleanup(lambda: kdtree.unlink(missing_ok=True))
-        rc = await self._run_cmd(["bash", script], cwd=script.parent)
+        rc = await self._run_cmd(
+            ["bash", script], cwd=script.parent, env=_this_visage_env()
+        )
         if kdtree is not None:
             kdtree.unlink(missing_ok=True)
         if rc != 0:

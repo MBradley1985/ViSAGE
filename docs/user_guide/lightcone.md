@@ -161,7 +161,10 @@ python -m visage.sed.spectroscopy --input cone.h5 --survey sdss_main --output sp
 **Make fibre spectra** in the Survey view runs the same thing in its own process.
 This writes SDSS Main fibre spectra and what's measured from them. The first
 extension is the catalogue; `FLUX`, `LOGLAM` and `SIGMA` hold the spectra. About
-2,000 galaxies take a few minutes. A fibre mixes SAGE26's disk and bulge, so it
-can't show gradients within either; noise comes from real faint SDSS spectra, sky
-lines included, without each galaxy's own shot noise; and Balmer lines aren't
-corrected for stellar absorption.
+2,000 galaxies take under a minute. The spectra carry the HII regions' emission
+lines (H-alpha, H-beta, [OII], [OIII], [NII], [SII]) through each galaxy's dust,
+the disk's share inside the fibre, so the cone needs its emission lines on. A
+fibre mixes SAGE26's disk and bulge, so it can't show gradients within either;
+noise comes from real faint SDSS spectra, sky lines included, without each
+galaxy's own shot noise; and Balmer lines aren't corrected for stellar
+absorption.
