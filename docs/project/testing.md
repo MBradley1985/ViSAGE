@@ -101,6 +101,7 @@ Check what changed before committing the new reference.
 
 - [ ] SAGE26 with MPI (`mpirun -np 4 ./sage run.par`), into a fresh output folder.
 - [ ] `visage --prepare --par run.par`: the summary line shows the cores busy.
+- [ ] On a cluster, the prepare job's report (`seff <jobid>`) shows no under-used resource: CPU 75% or more, memory requested about 1.25 times the peak, time about 60% used (the OzSTAR guide).
 - [ ] Open the run: the info panel's pipeline manifest lists every stage, with no warnings.
 - [ ] Make a cone and its photometry; `visage --validate` writes the report.
 - [ ] Screenshots and exports carry the manifest.

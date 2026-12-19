@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.27.1] — 2026-12-19
+
+### Documentation
+
+- The HPC docs describe how `visage --prepare` builds its galaxy cache (one worker per SAGE26 rank file), where the halo index's scratch goes, how the menu sizes the job, and how long miniUchuu takes; the testing checklist checks the job's report against the OzSTAR guide.
+
 ## [2.27.0] — 2026-12-19
 
 ### Changed
