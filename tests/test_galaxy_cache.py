@@ -20,7 +20,11 @@ def run(mini_par_path, tmp_path):
     """A copy of the mini run (so its cache folder is the test's own)."""
     cfg = parse_par(mini_par_path)
     out = tmp_path / "out"
-    shutil.copytree(cfg.hdf5_path.parent, out)
+    shutil.copytree(
+        cfg.hdf5_path.parent,
+        out,
+        ignore=shutil.ignore_patterns("visage_index"),
+    )
     first = out / cfg.hdf5_path.name
     return cfg, SnapshotTable(cfg.snap_list_path), first
 
@@ -76,9 +80,9 @@ def test_a_changed_run_is_read_from_its_files(run):
     # Spoil a cache file's values: still used while the run is unchanged...
     import h5py
 
-    path = galaxy_cache.snap_path(first, snaps[-1])
+    path = galaxy_cache.cache_dir(first) / first.name
     with h5py.File(path, "r+") as f:
-        f["Posx"][...] = -1.0
+        f[f"Snap_{snaps[-1]}/Posx"][...] = -1.0
     galaxy_cache._SOURCES.clear()
     assert (
         np.asarray(_load(cfg, table, first, snaps[-1]).positions)[:, 0] == -1
@@ -103,9 +107,11 @@ def test_drawn_columns_come_from_the_cache(run):
     snap = written_snapshots(first)[-1]
     raw = np.asarray(_load(cfg, table, first, snap).cold_gas)
     galaxy_cache.build(first, [snap])
-    path = galaxy_cache.snap_path(first, snap)
+    path = galaxy_cache.cache_dir(first) / first.name
     with h5py.File(path, "r+") as f:
-        f["ColdGas"][...] = 7.0  # spoiled: shows where it was read
+        f[f"Snap_{snap}/ColdGas"][
+            ...
+        ] = 7.0  # spoiled: shows where it was read
     galaxy_cache._SOURCES.clear()
     cached = np.asarray(_load(cfg, table, first, snap).cold_gas)
     np.testing.assert_allclose(cached, 7.0e10 / cfg.hubble_h, rtol=1e-6)
@@ -115,3 +121,16 @@ def test_drawn_columns_come_from_the_cache(run):
     np.testing.assert_array_equal(
         np.asarray(_load(cfg, table, first, snap).cold_gas), raw
     )
+
+
+def test_parallel_build_writes_the_same_files(run, tmp_path):
+    cfg, table, first = run
+    snaps = written_snapshots(first)
+    assert galaxy_cache.build(first, snaps, workers=1) > 0
+    one = {s: _load(cfg, table, first, s) for s in snaps}
+    shutil.rmtree(galaxy_cache.cache_dir(first))
+    assert galaxy_cache.build(first, snaps, workers=2) > 0
+    for s in snaps:
+        two = _load(cfg, table, first, s)
+        for f in FIELDS:
+            assert np.array_equal(getattr(one[s], f), getattr(two, f))

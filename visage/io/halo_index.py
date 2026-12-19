@@ -262,12 +262,13 @@ def build(
     scratch = path.with_suffix(f".runs.{os.getpid()}.hdf5")
     # In an HPC job with node-local disk ($JOBFS), the scratch file goes
     # there: the shared filesystem then sees only the index itself.
-    # Only with room for it (about the index, at most half the trees).
+    # Only with room for it: 20 bytes a halo (position, mass, vmax), where
+    # the trees store at least ~80 (LHalo: 104), so under a quarter of them.
     jobfs = os.environ.get("JOBFS")
     if jobfs and os.path.isdir(jobfs):
         import shutil
 
-        need = sum(Path(f).stat().st_size for f in tree_files) // 2
+        need = sum(Path(f).stat().st_size for f in tree_files) // 4
         if shutil.disk_usage(jobfs).free > need:
             scratch = Path(jobfs) / scratch.name
     building = path.with_suffix(f".building.{os.getpid()}.hdf5")
@@ -313,7 +314,9 @@ def build(
                 if progress is not None:
                     progress(i + 1, len(tree_files))
 
-        # Each snapshot's haloes, file by file, straight into place.
+        # Each snapshot's haloes, gathered from every file in file order,
+        # then written once per column (on a parallel filesystem each small
+        # write costs far more than its bytes).
         last = max((s for spans in runs for s in spans), default=-1)
         counts = np.zeros(last + 2, np.int64)
         for spans in runs:
@@ -327,13 +330,15 @@ def build(
                 "vmax": dst.create_dataset("vmax", (total,), np.float32),
             }
             srcs = {name: src[name] for name in out}
-            cursor = offsets[:-1].copy()
-            for spans in runs:
-                for s, (start, n) in sorted(spans.items()):
-                    at = int(cursor[s])
-                    for name in out:
-                        out[name][at : at + n] = srcs[name][start : start + n]
-                    cursor[s] += n
+            for s in range(last + 1):
+                pieces = [sp[s] for sp in runs if s in sp and sp[s][1]]
+                if not pieces:
+                    continue
+                at = int(offsets[s])
+                for name in out:
+                    out[name][at : at + int(counts[s + 1])] = np.concatenate(
+                        [srcs[name][a : a + n] for a, n in pieces]
+                    )
             dst.create_dataset("offsets", data=offsets)
             field = np.full(last + 1, -1, np.int8)
             for s, k in fields.items():

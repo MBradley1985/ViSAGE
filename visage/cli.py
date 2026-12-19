@@ -394,31 +394,35 @@ def _build_index(par: str) -> None:
 
 
 def _build_galaxy_cache(cfg) -> None:
-    """The galaxy snapshot cache: each written snapshot's columns ViSAGE
-    reads to load it, in one file of large sequential reads."""
+    """The galaxy cache: a lean copy of each rank file (the columns ViSAGE
+    reads to load a snapshot), one worker per rank file."""
+    import os
     import time
 
-    from visage.io import galaxy_cache, galaxy_reader
-    from visage.io.sage_files import written_snapshots
+    from visage import system
+    from visage.io import galaxy_cache
 
-    galaxy_reader.VERBOSE = False
-    snaps = written_snapshots(cfg.hdf5_path)
-    t = time.perf_counter()
+    t, c0 = time.perf_counter(), os.times()
 
-    def progress(done, total, snap, built):
-        if built:
-            print(
-                f"  galaxy cache: snapshot {snap} ({done}/{total}, "
-                f"{time.perf_counter() - t:.0f} s)",
-                flush=True,
-            )
+    def progress(done, total, name, built):
+        print(
+            f"  galaxy cache: {name} ({done}/{total}, "
+            f"{time.perf_counter() - t:.0f} s)",
+            flush=True,
+        )
 
-    built = galaxy_cache.build(cfg.hdf5_path, snaps, progress)
+    built = galaxy_cache.build(cfg.hdf5_path, progress=progress)
     where = galaxy_cache.cache_dir(cfg.hdf5_path)
     if built:
+        wall = time.perf_counter() - t
+        c1 = os.times()
+        cpu = sum(
+            getattr(c1, k) - getattr(c0, k)
+            for k in ("user", "system", "children_user", "children_system")
+        )
         print(
-            f"Galaxy cache written: {where} ({built} snapshots, "
-            f"{time.perf_counter() - t:.0f} s)"
+            f"Galaxy cache written: {where} ({built} rank files, {wall:.0f} s, "
+            f"{cpu / max(wall, 1e-9):.1f} of {system.workers()} cores busy)"
         )
     else:
         print(f"Galaxy cache is up to date: {where}")

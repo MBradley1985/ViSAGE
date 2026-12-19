@@ -1068,7 +1068,11 @@ def load_galaxy_snapshot(
             # else from the run's files: the same values.
             if cached is not None and all(n in cached for n in names):
                 return {
-                    n: cached[n][()] if rows is None else cached[n][()][rows]
+                    n: (
+                        np.asarray(cached[n])
+                        if rows is None
+                        else np.asarray(cached[n])[rows]
+                    )
                     for n in names
                 }
             return _read_columns(grp, names, rows)

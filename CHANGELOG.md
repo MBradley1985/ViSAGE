@@ -8,6 +8,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.27.0] — 2026-12-19
+
+### Changed
+
+- The galaxy cache (`visage --prepare` / `--index`) follows SAGE26's MPI layout: a lean copy of each rank file (the columns ViSAGE reads, uncompressed), one worker per rank file reading it front to back in large reads (OzSTAR guide: 4 MB or more), the next read under way while the last one decodes. Reading it a snapshot at a time was tens of thousands of small reads scattered over every rank file (miniUchuu on an OzSTAR CPU node: ~110 MB/s however many processes, 21-23 min; now 10 min on 8 cores). The halo index writes each snapshot once per column instead of in one piece per tree file (832 -> 279 s), its scratch file on node-local disk ($JOBFS) when that has a quarter of the trees free.
+- The HPC menu sizes a prepare job from the run (memory for its biggest snapshot's workers, node-local disk for the halo index), and asks for 8 cores for prepare and viewing by default (measured: 16 left half idle).
+
+### Fixed
+
+- Opening a big box after `visage --prepare` counts its biggest snapshot from the galaxy cache, not every rank file (miniUchuu on an OzSTAR CPU node: about 45 s of the start).
+
 ---
 
 ## [2.26.0] — 2026-12-19

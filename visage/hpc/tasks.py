@@ -749,18 +749,49 @@ def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
     return Chain(Path(out).stem, [job])
 
 
-def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
+def _prepare_sizes(par: str) -> tuple[float, int]:
+    """(GB a worker needs, GB of node-local disk) for preparing `par`'s run:
+    a galaxy-cache worker holds its snapshot's columns (galaxy_cache), a
+    crowding worker peaked at 2.31 GB on miniUchuu; the halo index's
+    scratch file is under a quarter of the tree files (halo_index.build).
+    (3.25, 4) when the run can't be read here."""
+    try:
+        from visage.io import galaxy_cache, halo_reader
+        from visage.io.par_reader import parse_par
+
+        cfg = parse_par(par)
+        worker = max(
+            3.25, 1.2 * galaxy_cache._rank_bytes(cfg.hdf5_path) / 1e9 + 0.25
+        )
+        trees = halo_reader._resolve_tree_files(
+            Path(cfg.tree_dir),
+            cfg.tree_name,
+            cfg.first_file,
+            cfg.last_file,
+            getattr(cfg, "tree_type", ""),
+        )
+        scratch = sum(Path(f).stat().st_size for f in trees) / 4 / 1e9
+        return worker, max(4, int(scratch * 1.2) + 1)
+    except Exception:
+        return 3.25, 4
+
+
+def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
     """visage --prepare: the halo index, the galaxy cache and every
-    snapshot's crowding, one snapshot to a core (3.25 GB a core: a worker
-    on a miniUchuu snapshot peaked at 2.31 GB), so viewing later needs
-    little."""
+    snapshot's crowding, one snapshot to a core, with the memory and
+    node-local disk the run needs (_prepare_sizes), so viewing later needs
+    little.  8 cores: on miniUchuu the cache workers fit ~7 at once and
+    the crowding kept 8 busy (16 left half of them idle)."""
+    worker, tmp = _prepare_sizes(par)
     job = Job(
         "prepare",
         [f"python -m visage --prepare --par {_q(par)}"],
         cpus=cores,
-        memory_gb=int(3.25 * cores),
+        # The workers' sizes carry a margin, and ViSAGE uses 85% of the
+        # job's memory: ~125% of their measured peak.
+        memory_gb=int(-(-worker * cores // 0.85)),
         hours=0.5,
-        tmp_gb=4 if s.jobfs else 0,
+        tmp_gb=tmp if s.jobfs else 0,
         setup=setup_lines(s),
         note="prepare the run once: halo index, galaxy cache, crowding",
     )
@@ -773,7 +804,7 @@ def index_chain(par: str, s: Settings, cores: int = 16) -> Chain:
 def viewer_chain(
     par: str,
     s: Settings,
-    cores: int = 16,
+    cores: int = 8,
     memory_gb: int = 64,
     hours: float = 4,
     port: int = 8765,

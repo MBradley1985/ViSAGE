@@ -82,16 +82,15 @@ def _prepare_one(par: str, snap: int, cuts: dict) -> tuple:
 
 
 def _rows(first, snap) -> int:
-    """A snapshot's galaxy rows (from its cache file), to order by size."""
-    import h5py
-
+    """A snapshot's galaxy rows (from the cache), to order by size."""
     from visage.io import galaxy_cache
 
-    try:
-        with h5py.File(galaxy_cache.snap_path(first, snap), "r") as f:
-            return int(f["Mvir"].shape[0])
-    except (OSError, KeyError):
-        return 0
+    with galaxy_cache.open_cached(first, snap) as grp:
+        return (
+            int(grp["Mvir"].shape[0])
+            if grp is not None and "Mvir" in grp
+            else 0
+        )
 
 
 def workers_for(rows: int, cores: int, cap: int) -> int:

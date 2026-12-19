@@ -313,7 +313,7 @@ def test_prepared_run_reads_the_same(pipeline):
                 names = [n for n in galaxy_cache.COLUMNS if n in grp]
                 want = _read_columns(grp, names)
             for n in names:
-                np.testing.assert_array_equal(cached[n][()], want[n])
+                np.testing.assert_array_equal(np.asarray(cached[n]), want[n])
 
     cfg = parse_par(par_path)
     loader = SnapshotLoader(cfg, SnapshotTable(cfg.snap_list_path), **_cuts())
