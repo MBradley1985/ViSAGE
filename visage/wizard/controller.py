@@ -24,9 +24,10 @@ _SAGESWARM_REPO = "https://github.com/MBradley1985/SAGEswarm.git"
 # patches/lightsage/ still apply to one that hasn't been.
 _LIGHTSAGE_REPO = "https://github.com/MBradley1985/LightSAGE"
 _LIGHTSAGE_UPSTREAM = "https://github.com/sage-home/sage-lightcone"
-# The fork's first release that reads SAGE26's SED files (and takes any
-# snapshots a run wrote): a checkout without it can't make ViSAGE's cones.
-_LIGHTSAGE_MIN_TAG = "visage-11"
+# The fork's first release that reads SAGE26's SED files whatever order the
+# folder lists them in (visage-11 could take one for the galaxies and stop):
+# a checkout without it can't be relied on to make ViSAGE's cones.
+_LIGHTSAGE_MIN_TAG = "visage-12"
 
 
 def lightsage_follow_fork(lc: str | Path) -> bool:

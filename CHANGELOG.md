@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.27.3] — 2026-12-20
+
+### Fixed
+
+- Lightcones from SAGE26 runs with `MentariSEDOn`: LightSAGE could take a run's SED file (`model_sed_0.hdf5`) for its galaxies and stop with "Missing required fields: Posx Posy Posz", depending on the order the folder lists its files. Fixed in LightSAGE `visage-12`, which ViSAGE now needs: update it on the LightSAGE page.
+
 ## [2.27.2] — 2026-12-19
 
 ### Fixed
