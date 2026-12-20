@@ -7,6 +7,9 @@ import gc
 import numpy as np
 import pytest
 
+# (several tests edit the snapshots they loaded)
+pytestmark = pytest.mark.usefixtures("keep_snapshots")
+
 
 @pytest.fixture
 def panel(mini_par_path, tmp_path):

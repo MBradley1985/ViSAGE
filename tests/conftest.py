@@ -230,3 +230,12 @@ def _fresh_budget():
         except Exception:
             pass
     reset()
+
+
+@pytest.fixture
+def keep_snapshots(monkeypatch):
+    """Hold every snapshot read. For tests that edit a loaded snapshot: one
+    dropped to save memory (as when HD opens) comes back without the edit."""
+    from visage.parallel.loader import _SnapshotCache
+
+    monkeypatch.setattr(_SnapshotCache, "_over", lambda self: False)

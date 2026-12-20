@@ -863,7 +863,7 @@ def test_galaxy_context_hd_draws_only_the_galaxy(hd_panel):
     ctrl.toggle_hd()
 
 
-def test_hd_follows_the_galaxy_to_another_snapshot(hd_panel):
+def test_hd_follows_the_galaxy_to_another_snapshot(hd_panel, keep_snapshots):
     """Changing snapshot rebuilds HD for the same galaxy (by
     GalaxyIndex) instead of leaving HD; gone from the snapshot: HD off."""
     server, scene = hd_panel

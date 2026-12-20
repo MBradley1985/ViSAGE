@@ -4,6 +4,7 @@ and full detail is drawn for saved images then put back."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import numpy as np
@@ -136,6 +137,15 @@ def test_the_app_wiring_runs(mini_par_path, monkeypatch):
             assert isinstance(layer._thin.get("p"), np.ndarray)
         for fn in callbacks:
             fn()
+
+        # Switched on before the event loop ran: the first frame drawn in
+        # it starts following the camera.
+        async def first_frame():
+            for fn in callbacks:
+                fn()
+            return [t.get_coro().__name__ for t in asyncio.all_tasks()]
+
+        assert "_lod_loop" in asyncio.run(first_frame())
         state.snap_num = scene.active_model.current_snap - 1
         state.flush()
         state.dilute = False
