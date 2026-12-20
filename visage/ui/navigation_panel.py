@@ -1210,8 +1210,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
         if dilute:
             DILUTION.switch_on(_drawn())
             _look_now()
-            if _lod_task[0] is None:
-                _lod_task[0] = asyncio.ensure_future(_lod_loop())
+            _start_lod()
             # The browser records a Whole window capture as shown, so full
             # detail needs View only.
             if state.movie_capture == "window":
@@ -1232,11 +1231,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
     def _on_frame() -> None:
         ms = _fd.last_render_s[0]
         DILUTION.note_frame(ms)
-        if DILUTION.enabled and _lod_task[0] is None:
+        if DILUTION.enabled and _start_lod():
             # Switched on before the app ran (a big box): follow the
             # camera from the first frame on.
             _look_now()
-            _lod_task[0] = asyncio.ensure_future(_lod_loop())
             _redraw_layers()
             _dilute_refresh()
             _push()
@@ -1267,6 +1265,19 @@ def build_navigation_panel(server, scene: Scene) -> None:
         c = scene.plotter.camera
         DILUTION.look_from(c.position, c.focal_point, c.view_angle)
         _lod_key[0] = _cam_key()
+
+    def _start_lod() -> bool:
+        """Follow the camera, if not already: True when this started it.
+        Before the app's event loop runs there is nothing to run it in;
+        the first frame drawn then starts it (_on_frame)."""
+        if _lod_task[0] is not None:
+            return False
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        _lod_task[0] = loop.create_task(_lod_loop())
+        return True
 
     async def _lod_loop():
         import time

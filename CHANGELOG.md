@@ -13,6 +13,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Lightcones from SAGE26 runs with `MentariSEDOn`: LightSAGE could take a run's SED file (`model_sed_0.hdf5`) for its galaxies and stop with "Missing required fields: Posx Posy Posz", depending on the order the folder lists its files. Fixed in LightSAGE `visage-12`, which ViSAGE now needs: update it on the LightSAGE page.
+- On Python 3.14, a big box opened with point dilution on no longer raises "There is no current event loop": the sample starts following the camera at the first frame.
 
 ## [2.27.2] — 2026-12-19
 

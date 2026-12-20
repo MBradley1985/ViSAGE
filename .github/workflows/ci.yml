@@ -39,11 +39,11 @@ jobs:
       - name: Install package and dev deps
         if: runner.os == 'Linux'
         run: pip install -e ".[dev]"
-      # python-fsps (the optional [sed] extra) needs a Fortran compiler to
-      # build, which the macOS/Windows runners lack; its tests skip cleanly.
-      - name: Install package and test deps (no FSPS)
+      # With the optional [sed] extra (astropy): the photometry and FITS
+      # tests need it.
+      - name: Install package and test deps
         if: runner.os != 'Linux'
-        run: pip install -e . pytest pytest-cov pytest-xdist
+        run: pip install -e ".[sed]" pytest pytest-cov pytest-xdist
       # OpenGL for headless VTK on every runner (Xvfb on Linux, Mesa on
       # Windows; macOS has it built in).
       - uses: pyvista/setup-headless-display-action@v4
