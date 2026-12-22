@@ -93,7 +93,6 @@ def lightsage_too_old(
     return ""
 
 
-import html as _html_mod
 import re as _re
 
 # ANSI SGR codes for each wizard message kind — used when writing directly to
@@ -131,46 +130,6 @@ _ANSI_FG = {
     "96": "#67e8f9",
     "97": "#f9fafb",
 }
-
-
-def _ansi_to_html(text: str) -> str:
-    """Convert ANSI SGR codes to HTML spans; escape all other HTML."""
-    # Strip non-SGR control sequences (cursor movement, clear, etc.)
-    text = _ANSI_OTHER.sub("", text)
-
-    out: list[str] = []
-    in_span = False
-    pos = 0
-
-    for m in _ANSI_CSI.finditer(text):
-        # Emit plain text before this escape sequence (HTML-escaped)
-        out.append(_html_mod.escape(text[pos : m.start()]))
-        pos = m.end()
-
-        cmd = m.group(2)
-        if cmd != "m":
-            continue  # not a colour code — skip
-
-        codes = m.group(1).split(";") if m.group(1) else ["0"]
-        if in_span:
-            out.append("</span>")
-            in_span = False
-
-        bold = "1" in codes
-        color = next((c for c in codes if c in _ANSI_FG), None)
-        reset = "0" in codes or "" in codes
-
-        if not reset and color:
-            style = f"color:{_ANSI_FG[color]}"
-            if bold:
-                style += ";font-weight:700"
-            out.append(f'<span style="{style}">')
-            in_span = True
-
-    out.append(_html_mod.escape(text[pos:]))
-    if in_span:
-        out.append("</span>")
-    return "".join(out)
 
 
 def _wizard_image(name: str) -> str:
@@ -1456,41 +1415,6 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             pass
         return info
 
-    async def _report_git_status(self, name: str, repo: Path | None) -> dict:
-        """Emit a one-line update report and return the status."""
-        st = await self._git_status(repo)
-        if not st["repo"]:
-            if repo is not None:
-                self._emit(f"  {name} updates   : not a git checkout", "warn")
-            return st
-        where = f"{st['branch']} @ {st['short']}" if st["short"] else "HEAD"
-        if st["offline"]:
-            self._emit(
-                f"  {name} updates   : {where} — could not reach remote",
-                "warn",
-            )
-        elif st["behind"]:
-            self._emit(
-                f"  {name} updates   : {st['behind']} behind "
-                f"({where}) — update available",
-                "warn",
-            )
-        elif not st["upstream"]:
-            self._emit(
-                f"  {name} updates   : {where} — no upstream branch to "
-                f"compare against",
-                "warn",
-            )
-        elif st["ahead"]:
-            self._emit(
-                f"  {name} updates   : up to date, {st['ahead']} local "
-                f"commit(s) ahead ({where})",
-                "ok",
-            )
-        else:
-            self._emit(f"  {name} updates   : up to date ({where})", "ok")
-        return st
-
     async def _git_update(self, name: str, repo: Path | None) -> None:
         """Fast-forward a checkout to its remote, submodules included."""
         if repo is None or not (Path(repo) / ".git").exists():
@@ -1771,9 +1695,6 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
     # ── state machine ────────────────────────────────────────────────────────
 
     async def _step_scan(self) -> None:
-        await self._go_home()
-
-    async def _step_main_choice(self) -> None:
         await self._go_home()
 
     # ── home and mode screens ────────────────────────────────────────────

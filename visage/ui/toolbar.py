@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
-import os as _os
 
 import numpy as np
 from trame.widgets import html, vuetify3 as v3

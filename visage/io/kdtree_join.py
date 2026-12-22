@@ -36,7 +36,9 @@ def snapshot_bytes(
     import fnmatch
 
     sizes: dict[int, int] = {}
-    for f in sorted(Path(output_dir).glob("*_[0-9]*.hdf5")):
+    from visage.io.sage_files import run_files
+
+    for f in run_files(output_dir, sed=True):
         try:
             with h5py.File(f, "r") as h:
                 for key in h:

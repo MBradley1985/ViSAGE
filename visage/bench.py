@@ -448,7 +448,6 @@ def _time_frames(positions, radii, colours, max_frames=20, max_s=60.0):
 def _render(par: str, n_jobs: int | None) -> dict:
     import numpy as np
 
-    from visage import system
     from visage.io import galaxy_reader
     from visage.utils.sizing import galaxy_world_radii_rvir
 

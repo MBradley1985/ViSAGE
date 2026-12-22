@@ -8,7 +8,8 @@ from threading import Lock
 
 import h5py
 import numpy as np
-from joblib import Parallel, delayed
+import os
+from concurrent.futures import ThreadPoolExecutor
 
 # Matches the C struct written by lhalo_binary tree code
 HALO_DTYPE = np.dtype(
@@ -399,7 +400,7 @@ def load_halo_snapshot(
                halo of exactly that many)
     max_halos: optional random downsample ceiling.  None (the default)
                loads every halo — no thinning of the field.
-    n_jobs:    joblib parallel workers (-1 = all CPUs)
+    n_jobs:    tree files read side by side (-1 = all CPUs)
 
     The mass is read from the first populated column of MASS_FIELDS, so tree
     sets that leave Mvir at zero and carry the mass in M_TopHat / M_Mean200
@@ -470,14 +471,22 @@ def load_halo_snapshot(
             for tf in hdf5_files
         ]
     else:
-        # prefer="threads": file I/O releases the GIL so threads are fully parallel
-        # and avoid the semaphore / mmap leak that loky process pools produce
-        results = Parallel(n_jobs=n_jobs, prefer="threads")(
-            delayed(_read_tree_file)(
-                tf, snap_num, mass_cut, hubble_h, box_size, min_mass_raw
+        # Threads: file I/O releases the GIL, so they read side by side.
+        workers = n_jobs if n_jobs and n_jobs > 0 else (os.cpu_count() or 1)
+        with ThreadPoolExecutor(max(1, min(workers, len(tree_files)))) as ex:
+            results = list(
+                ex.map(
+                    lambda tf: _read_tree_file(
+                        tf,
+                        snap_num,
+                        mass_cut,
+                        hubble_h,
+                        box_size,
+                        min_mass_raw,
+                    ),
+                    tree_files,
+                )
             )
-            for tf in tree_files
-        )
 
     results = [r for r in results if len(r[0]) > 0]
     if not results:

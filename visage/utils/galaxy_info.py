@@ -2,28 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import h5py
 import numpy as np
 
-from visage.io.galaxy_reader import GalaxySnapshot
+from visage.io.galaxy_reader import GalaxySnapshot, _age_lcdm
 from visage.io.snapshot_table import SnapshotTable
-
-
-def _age_lcdm(
-    a: np.ndarray | float,
-    h: float = 0.673,
-    Om: float = 0.315,
-    OL: float = 0.685,
-) -> np.ndarray:
-    """Cosmic age (Gyr) at scale factor a in flat ΛCDM (Planck 2018 defaults)."""
-    H0_inv = 9.778 / max(h, 0.01)  # Gyr
-    a = np.asarray(a, dtype=np.float64)
-    return (
-        (2.0 / 3.0)
-        / np.sqrt(OL)
-        * np.arcsinh(np.sqrt(OL / Om) * a**1.5)
-        * H0_inv
-    )
 
 
 def _ffb_label(flag: int) -> str:
@@ -32,54 +14,6 @@ def _ffb_label(flag: int) -> str:
 
 def _cgm_label(flag: int) -> str:
     return "CGM (cold)" if int(flag) == 0 else "Hot atmosphere"
-
-
-def _sfh_age_gyr(
-    hdf5_path: str | Path,
-    snap_num: int,
-    raw_index: int,
-    snap_table: SnapshotTable,
-    h: float,
-) -> float | None:
-    """Mass-weighted stellar age (Gyr) computed from SFHMassDisk + SFHMassBulge.
-
-    Returns None if the SFH arrays aren't available.  raw_index is the
-    galaxy's position in the unfiltered HDF5 dataset; the caller must
-    translate downsample/cut indices back to this.
-    """
-    from visage.io.sage_files import open_snapshot
-
-    try:
-        # raw_index is a row of the whole run (MPI rank files joined).
-        with open_snapshot(hdf5_path, snap_num) as grp:
-            if (
-                grp is None
-                or "SFHMassDisk" not in grp
-                or "SFHMassBulge" not in grp
-            ):
-                return None
-            sfh_d = np.asarray(
-                grp["SFHMassDisk"][raw_index, :], dtype=np.float64
-            )
-            sfh_b = np.asarray(
-                grp["SFHMassBulge"][raw_index, :], dtype=np.float64
-            )
-            sfh = sfh_d + sfh_b
-    except Exception:
-        return None
-    total = sfh.sum()
-    if total <= 0:
-        return None
-    # Each SFH bin maps to a snapshot; use the midpoint scale factor between
-    # consecutive snapshots to compute the lookback time of formation.
-    n_bins = sfh.size
-    n_snaps = snap_table.count
-    n = min(n_bins, n_snaps)
-    a_bin = snap_table.scale_factors[:n]
-    age_bin = _age_lcdm(a_bin, h=h)
-    age_now = _age_lcdm(snap_table.snap_to_a(snap_num), h=h)
-    lookback = age_now - age_bin
-    return float(np.sum(sfh[:n] * lookback) / total)
 
 
 # -- lightcones: where a galaxy is on the sky, how it looks, its dust ----
@@ -351,9 +285,16 @@ def cone_details(
     return info
 
 
-def cone_age_gyr(galaxies: GalaxySnapshot, i: int, snap_table, h: float):
-    """Mass-weighted stellar age (Gyr) of a lightcone galaxy from its SFH
-    (as _sfh_age_gyr, at its own snapshot); None without one."""
+def cone_age_gyr(
+    galaxies: GalaxySnapshot,
+    i: int,
+    snap_table,
+    h: float,
+    om: float = 0.315,
+    ol: float = 0.685,
+):
+    """Mass-weighted stellar age (Gyr) of a lightcone galaxy from its SFH,
+    at its own snapshot, in the run's cosmology; None without one."""
     if not getattr(galaxies, "has_sfh", False) or snap_table is None:
         return None
     from visage.io.galaxy_reader import find_sfh_datasets
@@ -378,8 +319,8 @@ def cone_age_gyr(galaxies: GalaxySnapshot, i: int, snap_table, h: float):
     if total <= 0:
         return None
     n = min(sfh.size, snap_table.count)
-    age_bin = _age_lcdm(snap_table.scale_factors[:n], h=h)
-    age_now = _age_lcdm(snap_table.snap_to_a(galaxies.snap_of(i)), h=h)
+    age_bin = _age_lcdm(snap_table.scale_factors[:n], h, om, ol)
+    age_now = _age_lcdm(snap_table.snap_to_a(galaxies.snap_of(i)), h, om, ol)
     lookback = np.maximum(age_now - age_bin, 0.0)
     return float(np.sum(sfh[:n] * lookback) / total)
 
@@ -392,6 +333,8 @@ def build_galaxy_info(
     hubble_h: float,
     hdf5_path: str | Path | None = None,
     sage_indices: np.ndarray | None = None,
+    omega_m: float = 0.315,
+    omega_l: float = 0.685,
 ) -> dict:
     """Return a display-friendly dict of properties for galaxy at `idx`.
 
@@ -518,7 +461,7 @@ def build_galaxy_info(
     )
     if getattr(galaxies, "is_cone", False) and galaxies.has_sfh:
         # (A lightcone's ages aren't precomputed: from its SFH, now.)
-        a = cone_age_gyr(galaxies, idx, snap_table, hubble_h)
+        a = cone_age_gyr(galaxies, idx, snap_table, hubble_h, omega_m, omega_l)
         info["Approximate age"] = f"{a:.2f} Gyr" if a else "—"
     elif not fields_available.get("mean_age", False):
         # The catalogue has no star-formation histories (SAGE's

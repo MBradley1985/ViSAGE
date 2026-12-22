@@ -424,17 +424,15 @@ The Plotting tab's observations are from the following.
 - **Stellar mass density:** Dickinson M. et al. 2003, *ApJ* 587, 25; Drory N. et al. 2005, *ApJ* 619, L131; Pérez-González P. G. et al. 2008, *ApJ* 675, 234; Glazebrook K. et al. 2004, *Nature* 430, 181; Fontana A. et al. 2006, *A&A* 459, 745; Rudnick G. et al. 2006, *ApJ* 650, 624; Elsner F., Feulner G., Hopp U. 2008, *A&A* 477, 503
 - **Observed:** Driver S. P. et al. 2012, *MNRAS* 427, 3244 (luminosity functions); Driver S. P. et al. 2016, *ApJ* 827, 108 (number counts); Kauffmann G. et al. 2003, *MNRAS* 346, 1055; Kewley L. J. et al. 2001, *ApJ* 556, 121 (BPT)
 
-LightSAGE's synthetic photometry, spectra and mock images build on the following. The full list is in [Lightcone Photometry](docs/physics/photometry.md#references).
+The light in LightSAGE cones is SAGE26's; ViSAGE's observing of it (photometry, spectra, mock images) builds on the following. The full list is in [Lightcone Photometry](docs/physics/photometry.md#references).
 
 - **Galaxy light (SAGE26's Mentari):** Triani D. P. et al. 2020, *MNRAS* 493, 2490; Triani D. P. et al. 2023, *MNRAS* 519, 2500
 - **Stellar populations (intracluster light, colour balance):** Bruzual G., Charlot S. 2003, *MNRAS* 344, 1000
 - **Filter curves** not in Mentari: FSPS's set (Conroy C., Gunn J. E., White M. 2009, *ApJ* 699, 486)
 - **Dust mass:** Triani D. P. et al. 2020, *MNRAS* 493, 2490 (Dusty SAGE)
 - **Dust attenuation:** Charlot S., Fall S. M. 2000, *ApJ* 539, 718; Trayford J. W. et al. 2020, *MNRAS* 491, 3937; Lagos C. d. P. et al. 2019, *MNRAS* 489, 4196 (Shark); Triani D. P. et al. 2023, *MNRAS* 519, 2500
-- **Dust emission:** Draine B. T., Li A. 2007, *ApJ* 657, 810
+- **Dust emission (SAGE26's Mentari):** Dale D. A. et al. 2014, *ApJ* 784, 83; Safarzadeh M. et al. 2016, *ApJ* 818, 62
 - **Emission lines:** Gutkin J., Charlot S., Bruzual G. 2016, *MNRAS* 462, 1757; Feltre A., Charlot S., Gutkin J. 2016, *MNRAS* 456, 3354; Hirschmann M. et al. 2017, *MNRAS* 472, 2468
-- **AGN light curves:** Hopkins P. F., Hernquist L. 2009, *ApJ* 698, 1550
-- **AGN continuum:** Shen X. et al. 2020, *MNRAS* 495, 3252; Ueda Y. et al. 2014, *ApJ* 786, 104
 - **Intracluster stars:** Montes M., Trujillo I. 2019, *MNRAS* 482, 2838; Alonso Asensio I. et al. 2020, *MNRAS* 494, 1859; Duffy A. R. et al. 2008, *MNRAS* 390, L64; Bartelmann M. 1996, *A&A* 313, 697
 - **Measured PSFs:** the STDPSF library of J. Anderson, STScI (HST); Euclid Q1 MER PSF grids, IRSA; Perrin M. D. et al. 2014, *Proc. SPIE* 9143, 91433X (STPSF)
 - **Intergalactic absorption:** Madau P. 1995, *ApJ* 441, 18

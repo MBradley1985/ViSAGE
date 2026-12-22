@@ -152,18 +152,6 @@ def _read_file(path: str, dsets: tuple, rows=None, sl=None) -> list:
     return out
 
 
-def _read_slice(path: str, name: str, start: int, stop: int) -> np.ndarray:
-    """Worker: rows start:stop of one file's column."""
-    return np.asarray(_dataset(path, name)[start:stop])
-
-
-def _read_rows(path: str, name: str, rows: np.ndarray) -> np.ndarray:
-    """Worker: chosen rows (sorted, local) of one file's column."""
-    from visage.io.galaxy_reader import read_rows
-
-    return read_rows(_dataset(path, name), rows)
-
-
 # Reads smaller than this many values aren't worth sharing out.
 MIN_VALUES = 1_000_000
 # Rows a job reads at least (a block of a column).

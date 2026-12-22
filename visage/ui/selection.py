@@ -1094,6 +1094,8 @@ def build_selection(server, scene) -> None:
             idx=i,
             snap_table=scene._snap_table,
             hubble_h=scene._cfg.hubble_h,
+            omega_m=scene._cfg.omega,
+            omega_l=scene._cfg.omega_lambda,
         )
         state.sel_info_items = [
             {"label": k, "value": v} for k, v in info.items()

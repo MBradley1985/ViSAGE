@@ -6,7 +6,7 @@ import numpy as np
 
 from visage.utils import labels
 from visage.plots import obs
-from visage.plots.base import density, log_edges, plot
+from visage.plots.base import log_edges, plot
 from visage.plots.local import M_STAR
 from visage.plots.style import observed, plasma
 

@@ -969,20 +969,6 @@ class GalaxyLayer(Redraw):
         lean snapshot's subset reads only the columns it is asked for)."""
         return snap.subset(mask)
 
-    def _render_by_type(self, snap: GalaxySnapshot, radii: np.ndarray) -> None:
-        mass_colors = normalize_log(
-            snap.stellar_mass, *_RANGES["stellar_mass"]
-        )
-        for mask, cmap in [
-            (snap.gal_type == 0, _CENTRAL_CMAP),
-            (snap.gal_type > 0, _SATELLITE_CMAP),
-        ]:
-            if not np.any(mask):
-                continue
-            self._render_gaussian(
-                snap.positions[mask], mass_colors[mask], radii[mask], cmap
-            )
-
     def _render_structure(
         self,
         snap: GalaxySnapshot,

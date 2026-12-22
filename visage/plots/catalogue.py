@@ -10,6 +10,7 @@ from __future__ import annotations
 import h5py
 import numpy as np
 
+from visage.sed.cosmology import comoving_mpc
 from visage.io.sage_files import galaxy_files, open_snapshot
 
 MASS_FIELDS = {
@@ -147,16 +148,6 @@ def box_volume(path, box_size: float, hubble_h: float) -> float:
                 run.attrs.get("frac_volume_processed", 0.0) if run else 0.0
             )
     return (box_size / hubble_h) ** 3 * (share or 1.0)
-
-
-def comoving_mpc(z, hubble_h: float, omega_m: float, omega_l: float):
-    """Comoving distance to redshift `z`, in Mpc."""
-    grid = np.linspace(0.0, max(float(np.max(z)), 1e-6), 4000)
-    e = np.sqrt(omega_m * (1 + grid) ** 3 + omega_l)
-    chi = np.concatenate(
-        ([0.0], np.cumsum(0.5 * (1 / e[1:] + 1 / e[:-1]) * np.diff(grid)))
-    )
-    return np.interp(z, grid, chi) * 2997.92458 / hubble_h
 
 
 def cone_area(ra: np.ndarray, dec: np.ndarray) -> float:

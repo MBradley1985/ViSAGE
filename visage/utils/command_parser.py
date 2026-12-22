@@ -105,11 +105,6 @@ def _h_clear_history(_m, ctx) -> str:
     return "(history cleared)"
 
 
-def _h_reset_filters(_m, ctx) -> str:
-    ctx.ctrl.reset_filters()
-    return "Filters reset."
-
-
 # Canonical environment classes — each maps to a state flag env_show_<class>.
 _ENV_CLASSES = ("field", "group", "cluster", "pairs")
 

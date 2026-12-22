@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 
 import numpy as np
-import pyvista as pv
 from trame.widgets import html
 from trame.widgets import vuetify3 as v3
 

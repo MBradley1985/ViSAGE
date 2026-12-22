@@ -15,10 +15,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 from visage.hd.model import (
-    BULGE_RGB,
     BULGE_SOFT,
-    OLD_RGB,
-    YOUNG_RGB,
     THICK,
     YOUNG_SMOOTH,
     GalaxyRecipe,

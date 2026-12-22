@@ -93,22 +93,6 @@ def _q(path) -> str:
     return shlex.quote(str(path))
 
 
-def _gb(nbytes: float, least: int = 10) -> int:
-    return max(least, int(-(-nbytes // 1024**3)))
-
-
-def run_bytes(output_dir) -> int:
-    """The size of a SAGE26 run's rank files (and its SED files: their
-    columns go into the KD-tree too)."""
-    total = 0
-    for f in Path(output_dir).glob("*_[0-9]*.hdf5"):
-        try:
-            total += f.stat().st_size
-        except OSError:
-            pass
-    return total
-
-
 def cone_snapshots(alist, zmax: float) -> set[int]:
     """The snapshots sage2kdtree --zmax keeps: z <= zmax and the next above."""
     import numpy as np
@@ -226,13 +210,11 @@ def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
     import h5py
     import numpy as np
 
-    from visage.io.sage_files import is_sed_file
+    from visage.io.sage_files import run_files
 
     counts: dict[int, int] = {}
     box = om = None
-    for f in sorted(Path(output_dir).glob("*_[0-9]*.hdf5")):
-        if is_sed_file(f):
-            continue  # (the same galaxies, their light)
+    for f in run_files(output_dir):
         try:
             with h5py.File(f, "r") as h:
                 if box is None and "Header/Simulation" in h:
@@ -257,16 +239,10 @@ def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
     if not counts or not box:
         return 0
     zs = 1.0 / np.atleast_1d(np.loadtxt(alist, usecols=0)) - 1.0
-    # Comoving distance (Mpc/h), flat LCDM: c/H0 times the integral of
-    # dz/E(z), on a fine grid (no optional packages needed to plan).
-    zg = np.linspace(0.0, max(float(zs.max()), z[1]) + 0.01, 20001)
-    inv_e = 1.0 / np.sqrt(om * (1 + zg) ** 3 + (1 - om))
-    dg = 2997.92458 * np.concatenate(
-        [[0.0], np.cumsum((inv_e[1:] + inv_e[:-1]) / 2 * np.diff(zg))]
-    )
+    from visage.sed.cosmology import comoving_mpc
 
-    def dc(x):
-        return np.interp(x, zg, dg)
+    def dc(x):  # Mpc/h
+        return comoving_mpc(x, 1.0, om, 1 - om)
 
     area = np.radians(ra[1] - ra[0]) * abs(
         np.sin(np.radians(dec[1])) - np.sin(np.radians(dec[0]))

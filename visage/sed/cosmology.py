@@ -16,6 +16,17 @@ def age_at_scale_factor(
     return _age_lcdm(a, h, om, ol)
 
 
+def comoving_mpc(z, hubble_h: float, omega_m: float, omega_l: float):
+    """Comoving distance to redshift `z`, in Mpc (Mpc/h with hubble_h=1),
+    flat LCDM, by the trapezium rule: numpy only, no astropy needed."""
+    grid = np.linspace(0.0, max(float(np.max(z)), 1e-6), 4000)
+    e = np.sqrt(omega_m * (1 + grid) ** 3 + omega_l)
+    chi = np.concatenate(
+        ([0.0], np.cumsum(0.5 * (1 / e[1:] + 1 / e[:-1]) * np.diff(grid)))
+    )
+    return np.interp(z, grid, chi) * 2997.92458 / hubble_h
+
+
 def luminosity_distance_mpc(
     z: np.ndarray, h: float, om: float, ol: float
 ) -> np.ndarray:

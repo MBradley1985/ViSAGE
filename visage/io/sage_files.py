@@ -54,6 +54,19 @@ def first_files(folder: str | Path) -> list[Path]:
     )
 
 
+def run_files(folder: str | Path, sed: bool = False) -> list[Path]:
+    """Every rank file of every run in ``folder`` (galaxy_files: never one
+    an earlier run with more ranks left behind), and with ``sed`` each one's
+    SED file where SAGE26 wrote one."""
+    out = []
+    for first in first_files(folder):
+        for f in galaxy_files(first):
+            out.append(f)
+            if sed and (s := sed_file(f)) is not None:
+                out.append(s)
+    return out
+
+
 def galaxy_files(first: str | Path) -> list[Path]:
     """Every rank file of the run whose first file is ``first`` (cached per
     file: see _galaxy_files)."""
@@ -439,18 +452,6 @@ def snapshot_group(first: str | Path, snap_num: int):
         while len(_GROUPS) > _GROUPS_KEEP:
             _GROUPS.popitem(last=False)
         return grp
-
-
-def close_open_files() -> None:
-    """Close every rank file snapshot_group kept open."""
-    with _open_lock:
-        _GROUPS.clear()
-        for h in _OPEN_FILES.values():
-            try:
-                h.close()
-            except Exception:
-                pass
-        _OPEN_FILES.clear()
 
 
 def written_snapshots(first: str | Path) -> list[int]:

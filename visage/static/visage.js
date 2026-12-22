@@ -819,9 +819,6 @@
     function _getState(key) {
       try { return window.trame.state.get(key); } catch (e) { return undefined; }
     }
-    function _trigger(name, args) {
-      try { window.trame.trigger(name, args); } catch (e) {}
-    }
     function _uint8ToB64(bytes) {
       var s = '';
       for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);

@@ -72,7 +72,7 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
-from functools import lru_cache, cache
+from functools import cache
 from pathlib import Path
 
 import h5py

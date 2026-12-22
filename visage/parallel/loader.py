@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
 import weakref
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import fields as dataclass_fields
-from threading import BoundedSemaphore, Condition, Lock
+from threading import Lock
 from collections.abc import Callable
-from typing import Optional
 
 import h5py
 import numpy as np
@@ -240,12 +238,6 @@ class _SnapshotCache:
             self.evictions += 1
             evicted.append(victim)
         return evicted
-
-    def cache_clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-            self._sizes.clear()
-            self._bytes = 0
 
 
 # ── Background reads in processes ─────────────────────────────────────

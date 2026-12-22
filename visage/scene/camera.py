@@ -424,23 +424,6 @@ class CameraController:
         self._pl.remove_actor(self._central_actor, render=False)
         self._central_actor = None
 
-    def _add_central_indicator(
-        self, center: tuple[float, float, float]
-    ) -> None:
-        """Thin white screen-space ring marking the FOF central."""
-        self._clear_central_indicator()
-        cloud = pv.PolyData(np.array([center], dtype=np.float64))
-        self._central_actor = self._pl.add_mesh(
-            cloud,
-            color="white",
-            point_size=22.0,
-            render_points_as_spheres=False,
-            opacity=0.95,
-            show_scalar_bar=False,
-            render=False,
-            reset_camera=False,
-        )
-
     # ---- Group-sized red circle ---------------------------------------
 
     def _clear_group_ring(self) -> None:
@@ -448,45 +431,6 @@ class CameraController:
             return
         self._pl.remove_actor(self._group_ring_actor, render=False)
         self._group_ring_actor = None
-
-    def _add_group_ring(
-        self,
-        center: tuple[float, float, float],
-        radius: float,
-    ) -> None:
-        """Red ring face-on to the camera, sized to enclose the whole group."""
-        self._clear_group_ring()
-        if radius <= 0:
-            return
-        c = np.array(center, dtype=np.float64)
-        cam = np.array(self._pl.camera.position, dtype=np.float64)
-        view = cam - c
-        norm = np.linalg.norm(view)
-        if norm < 1e-10:
-            return
-        view /= norm
-        up = np.array([0.0, 1.0, 0.0])
-        if abs(np.dot(view, up)) > 0.99:
-            up = np.array([1.0, 0.0, 0.0])
-        right = np.cross(view, up)
-        right /= np.linalg.norm(right)
-        up_perp = np.cross(right, view)
-        up_perp /= np.linalg.norm(up_perp)
-
-        theta = np.linspace(0, 2 * np.pi, 128, endpoint=False)
-        pts = c + radius * (
-            np.outer(np.cos(theta), right) + np.outer(np.sin(theta), up_perp)
-        )
-        pts = np.vstack([pts, pts[0]])  # close the ring
-        circle = pv.lines_from_points(pts)
-        self._group_ring_actor = self._pl.add_mesh(
-            circle,
-            color="red",
-            line_width=2.0,
-            opacity=0.9,
-            render=False,
-            reset_camera=False,
-        )
 
     def _add_box_indicator(
         self,
@@ -557,27 +501,6 @@ class CameraController:
             self._indicator_actor.GetProperty().SetPointSize(0)
         except Exception:
             pass
-
-    def _add_point_indicator(
-        self,
-        center: tuple[float, float, float],
-        radius: float = 1.0,
-    ) -> None:
-        """Small sphere marking a specific halo or galaxy position."""
-        self._clear_indicator()
-        sphere = pv.Sphere(
-            radius=radius,
-            center=center,
-            theta_resolution=12,
-            phi_resolution=12,
-        )
-        self._indicator_actor = self._pl.add_mesh(
-            sphere,
-            color=_INDICATOR_COLOR,
-            opacity=_INDICATOR_OPACITY,
-            style="wireframe",
-            line_width=_INDICATOR_WIDTH,
-        )
 
     # ------------------------------------------------------------------
     # Navigation
@@ -735,21 +658,6 @@ class CameraController:
         cam.position = tuple(pos + delta)
         cam.focal_point = tuple(focal + delta)
 
-    def go_to_coords(
-        self,
-        x: float,
-        y: float,
-        z: float,
-        distance: float = 5.0,
-    ) -> None:
-        """Point camera at (x, y, z) from a given standoff distance, and
-        draw a wireframe sphere of radius `distance` at the target so the
-        focus region is visible (matches the Box-mode wireframe convention)."""
-        self._pl.camera.focal_point = (x, y, z)
-        self._pl.camera.position = (x, y, z + distance)
-        self._pl.camera.up = (0.0, 1.0, 0.0)
-        self._add_sphere_indicator((x, y, z), distance)
-
     def go_to_halo(self, halo_idx: int, distance: float = 5.0) -> None:
         """Fly to the halo at halo_idx and mark it with a red circle."""
         pos = self._halo_index.position_of(halo_idx)
@@ -758,17 +666,6 @@ class CameraController:
         self._pl.camera.position = (cx, cy, cz + distance)
         self._pl.camera.up = (0.0, 1.0, 0.0)
         self._add_circle_indicator((cx, cy, cz), distance * 0.015)
-
-    def go_to_nearest_halo(
-        self,
-        x: float,
-        y: float,
-        z: float,
-        distance: float = 5.0,
-    ) -> int:
-        idx = self._halo_index.nearest((x, y, z))
-        self.go_to_halo(idx, distance)
-        return idx
 
     def go_to_galaxy(self, galaxy_idx: int, radius: float = 3.0) -> tuple:
         """Fly to galaxy_idx; camera sits on the sphere surface looking inward.
@@ -809,24 +706,3 @@ class CameraController:
         self._pl.camera.position = (cx, cy, cz + distance)
         self._pl.camera.up = (0.0, 1.0, 0.0)
         self._add_sphere_indicator(center, radius)
-
-    def zoom_to_box(
-        self,
-        xmin: float,
-        xmax: float,
-        ymin: float,
-        ymax: float,
-        zmin: float,
-        zmax: float,
-    ) -> None:
-        """Frame an axis-aligned sub-box and draw a wireframe box indicator."""
-        cx = (xmin + xmax) / 2.0
-        cy = (ymin + ymax) / 2.0
-        cz = (zmin + zmax) / 2.0
-        radius = max(xmax - xmin, ymax - ymin, zmax - zmin) / 2.0
-        fov_rad = np.deg2rad(self._pl.camera.view_angle)
-        distance = radius / np.tan(fov_rad / 2.0) * 1.2
-        self._pl.camera.focal_point = (cx, cy, cz)
-        self._pl.camera.position = (cx, cy, cz + distance)
-        self._pl.camera.up = (0.0, 1.0, 0.0)
-        self._add_box_indicator(xmin, xmax, ymin, ymax, zmin, zmax)

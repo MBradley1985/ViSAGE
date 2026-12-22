@@ -529,13 +529,3 @@ def read_snapshot(
         vvir=_compute_vvir(rvir),
         snap_num=snap_num,
     )
-
-
-def close_all() -> None:
-    with _build_lock:
-        for f in _open.values():
-            try:
-                f.close()
-            except Exception:
-                pass
-        _open.clear()

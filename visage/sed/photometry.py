@@ -767,10 +767,7 @@ def compute_photometry_parallel(
     if snaps is None or workers <= 1 or len(snaps) < 2 * CHUNK_MIN:
         return compute_photometry(path, progress_cb=progress_cb, **kw)
 
-    import multiprocessing as mp
-    from concurrent.futures import ProcessPoolExecutor, as_completed
-
-    from visage import procs
+    from concurrent.futures import as_completed
 
     chunks = _chunks(snaps, workers)
     n = len(snaps)
@@ -931,7 +928,7 @@ def write_photometry(path: str | Path, results: dict[str, np.ndarray]) -> None:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(
         prog="visage-sed",
-        description="Synthesize broadband AB magnitudes for a LightSAGE lightcone.",
+        description="Observe SAGE26's galaxy light in a LightSAGE lightcone: observed-frame AB magnitudes from SAGE26's spectra.",
     )
     p.add_argument(
         "--input",

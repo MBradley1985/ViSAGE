@@ -10,6 +10,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Tidied: about 400 lines of code nothing called (old camera indicators and jumps, unused panel helpers and readers) and unused imports removed (the linter now catches them); one comoving distance (`visage.sed.cosmology.comoving_mpc`, numpy, within 3e-7 of astropy) and one cosmic-age formula instead of four and two; the KD-tree and cone sizing find a run's files as everything else does (`sage_files.run_files`), so rank files left by an earlier run are never counted. Nine images nothing showed (4.9 MB) are no longer shipped. `joblib` is no longer needed (threads from the standard library); `pyyaml` is declared (MIMIC's parameter files).
+
+### Fixed
+
+- A lightcone galaxy's card works out its mean stellar age in the run's cosmology (it used Planck 2018's whatever the run).
+
 - On a headless GPU node ViSAGE draws on the GPU (EGL) only when NVIDIA's OpenGL driver is installed; with the compute-only driver (OzSTAR's GPU nodes) it draws on the CPU instead of failing.
 - HPC: jobs carry no account or partition (Slurm's defaults); `SBATCH_ACCOUNT` / `SBATCH_PARTITION` choose others, as the docs now say (they said the script asked). The slow account lookup at every start is gone. Prepare jobs' time limits grow with the run (miniUchuu's for miniUchuu, more for bigger). The SSH tunnel command names the login node in full. `sinteractive` gets a proper time for part hours. Log paths and photometry file lists with spaces work. "Install / update tools" no longer fills the home quota with pip's cache and installs `[sed]`; it is terminal-only (not on the HPC page, which runs the code it would update). `./visage-hpc.sh install` remembers its environment. The cone's "Use MPI?" question is gone (it runs as one process: more were slower). The standalone report asks for one core.
 - Docs: the memory cap, `--memory-gb`, `--hpc`, `--prepare`, `--index`, `--bench`, `--validate`, `--diagnose`, `--no-browser` and `--side-by-side` described; "half of RAM" and "every snapshot preloaded" corrected.

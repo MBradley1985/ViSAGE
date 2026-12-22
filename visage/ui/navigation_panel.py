@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import math as _math
 import pathlib
 import time
 
@@ -823,9 +822,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         )
         if hasattr(server.controller, "view_update"):
             server.controller.view_update()
-
-    def _focused() -> bool:
-        return bool(state.focus_active)
 
     # ------------------------------------------------------------------
     # Filter recompute — runs whenever any filter changes OR snapshot changes
@@ -1674,32 +1670,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         state.flush()
         _push()
 
-    def _find_central_pos_and_extent(galaxies, gidx) -> tuple:
-        """Return (central_position, group_extent_mpch, central_idx_in_galaxies)."""
-        import numpy as np
-        from visage.utils.group_info import member_indices
-
-        members = member_indices(galaxies, gidx)
-        if len(members) == 0:
-            return None, 0.0, -1
-        pos = galaxies.positions[members]
-        gt = galaxies.gal_type[members]
-        # Prefer the type==0 central; fall back to the geometric centre
-        central_mask = gt == 0
-        if central_mask.any():
-            central_idx_local = int(np.argmax(central_mask))
-            central_pos = pos[central_idx_local]
-            central_idx = int(members[central_idx_local])
-        else:
-            central_pos = pos.mean(axis=0)
-            central_idx = -1
-        extent = (
-            float(np.linalg.norm(pos - central_pos, axis=1).max())
-            if len(pos)
-            else 0.0
-        )
-        return central_pos, extent, central_idx
-
     # ------------------------------------------------------------------
     # Export catalogue
     # ------------------------------------------------------------------
@@ -2518,22 +2488,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         base = pil_img.convert("RGBA")
         base.paste(overlay, (pan_x, pan_y), overlay)
         return base.convert("RGB")
-
-    def _save_image(image, path) -> None:
-        """Write a vtkImageData to disk; format inferred from extension."""
-        import vtk
-
-        ext = str(path).lower().rsplit(".", 1)[-1]
-        if ext in ("jpg", "jpeg"):
-            writer = vtk.vtkJPEGWriter()
-            writer.SetQuality(95)
-        elif ext in ("tif", "tiff"):
-            writer = vtk.vtkTIFFWriter()
-        else:
-            writer = vtk.vtkPNGWriter()
-        writer.SetFileName(str(path))
-        writer.SetInputData(image)
-        writer.Write()
 
     def _make_outdir(sub: str) -> pathlib.Path:
         outdir = pathlib.Path.cwd() / sub
@@ -3449,13 +3403,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
         CommandContext,
         execute_command,
     )
-    import subprocess as _subprocess
     import os as _os
     import sys as _sys
-    import socket as _socket
-    import getpass as _getpass
     import base64 as _base64
-    import pathlib as _pathlib_pty
 
     _cmd_ctx = CommandContext(scene=scene, state=state, ctrl=ctrl)
 
@@ -4962,13 +4912,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         state.hd_set_mem_now = f"{mb / 1024:.1f} GB"
         state.hd_set_models_now = len(qs)
 
-    def _hd_layer():
-        if _hd["layer"] is None:
-            from visage.hd.layer import HDGalaxyLayer
-
-            _hd["layer"] = HDGalaxyLayer(scene.plotter)
-        return _hd["layer"]
-
     def _hd_group():
         if _hd["group"] is None:
             from visage.hd.group import HDGroupLayer
@@ -5807,7 +5750,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         """If HD is on and the Galaxy index is one of the galaxies drawn in
         HD (a member or a neighbour), fly to it (keeping the view
         direction) and return True."""
-        import numpy as np
 
         grp = _hd["group"]
         if _hd["mode"] != "halo" or grp is None or not grp.active:

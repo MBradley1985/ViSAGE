@@ -24,8 +24,6 @@ import numpy as np
 
 from visage.hd.layer import HDGalaxyLayer
 from visage.hd.model import (
-    CGM_RGB,
-    HOT_GAS_RGB,
     OLD_LIGHT,
     SageGalaxy,
     display_sizes,

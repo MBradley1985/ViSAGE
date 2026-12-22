@@ -42,7 +42,3 @@ class SimConfig:
     @property
     def tree_dir(self) -> Path:
         return self.simulation_dir
-
-    @property
-    def n_output_files(self) -> int:
-        return self.last_file - self.first_file + 1

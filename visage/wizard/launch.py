@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 from trame.app import get_server
 from trame.ui.vuetify3 import SinglePageLayout
-from trame.widgets import html, vuetify3 as v3
+from trame.widgets import vuetify3 as v3
 from trame_vtk.modules.vtk import has_capabilities
 
 from visage.hpc.web import HpcPage

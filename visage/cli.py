@@ -373,7 +373,6 @@ def _say_where_to_open(port: int) -> None:
 def _build_index(par: str) -> None:
     """Build (or confirm) the halo index and the galaxy snapshot cache of
     the run in `par`."""
-    import time
 
     from visage.io import halo_index, halo_reader
     from visage.io.par_reader import parse_par

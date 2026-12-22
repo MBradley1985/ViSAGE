@@ -30,7 +30,6 @@ from visage.hd.model import (
     BULGE_RGB,
     BULGE_SOFT,
     HII_LOOK,
-    YOUNG_RGB,
     OLD_CORE,
     OLD_SMOOTH,
     YOUNG_SMOOTH,

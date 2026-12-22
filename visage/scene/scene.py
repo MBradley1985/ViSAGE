@@ -419,20 +419,6 @@ class Scene:
             cb()
         return model
 
-    def remove_model(self, name: str) -> None:
-        if name == self._primary_name or name not in self._models:
-            return
-        model = self._models.pop(name)
-        model.visible = False
-        model.halo_layer._clear_actors()
-        model.galaxy_layer._clear_actors()
-        model.shutdown()
-        if name in self._adjacent_order:
-            self._adjacent_order.remove(name)
-        self._remove_label(name)
-        for cb in self._on_model_change:
-            cb()
-
     def switch_primary(self, name: str) -> None:
         """Switch the active primary model.
 
@@ -836,16 +822,6 @@ class Scene:
             halo_pos,
             gal_pos,
         )
-
-    def next_snap_num(self) -> int:
-        return (
-            self.active_model.current_snap + 1
-        ) % self.active_model.snap_count
-
-    def prev_snap_num(self) -> int:
-        return (
-            self.active_model.current_snap - 1
-        ) % self.active_model.snap_count
 
     # ------------------------------------------------------------------
     # Callbacks

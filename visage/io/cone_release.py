@@ -28,7 +28,6 @@ again does only what is missing.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from pathlib import Path
 
@@ -638,7 +637,3 @@ def read_header(path: Path) -> tuple[dict, np.ndarray]:
             else np.zeros(0)
         )
         return dict(g.attrs.items()), t
-
-
-def save_listing(listing_path: Path, listing: dict) -> None:
-    listing_path.write_text(json.dumps(listing, indent=1))

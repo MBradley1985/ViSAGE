@@ -78,16 +78,6 @@ def normalize_log_mass(
     return np.clip((log_m - vmin) / (vmax - vmin + 1e-10), 0.0, 1.0)
 
 
-def normalize_log_halo_mass(
-    mass: np.ndarray,
-    vmin: float = HALO_MASS_RANGE[0],
-    vmax: float = HALO_MASS_RANGE[1],
-) -> np.ndarray:
-    """Map halo masses (Msun) to [0, 1] via log10."""
-    log_m = np.log10(np.maximum(mass, 1.0))
-    return np.clip((log_m - vmin) / (vmax - vmin + 1e-10), 0.0, 1.0)
-
-
 def normalize_log_ssfr(
     ssfr: np.ndarray,
     vmin: float = SSFR_RANGE[0],
