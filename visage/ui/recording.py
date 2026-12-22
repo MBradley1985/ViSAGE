@@ -341,10 +341,10 @@ def build(
         max_visible = max(1, (pop_h - pad_y - 4) // line_h)
         lines = []
         for entry in list(getattr(state, "console_history", [])):
-            cmd = str(entry.get("SAGE", "")).strip()
+            cmd = str(entry.get("cmd", "")).strip()
             out = str(entry.get("out", "")).strip()
             if cmd:
-                lines.append((cmd, (6, 182, 212)))
+                lines.append((cmd, (34, 211, 238)))
             for ol in out.split("\n"):
                 ol = ol.rstrip()
                 if ol:

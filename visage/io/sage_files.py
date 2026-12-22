@@ -57,10 +57,16 @@ def first_files(folder: str | Path) -> list[Path]:
 def run_files(folder: str | Path, sed: bool = False) -> list[Path]:
     """Every rank file of every run in ``folder`` (galaxy_files: never one
     an earlier run with more ranks left behind), and with ``sed`` each one's
-    SED file where SAGE26 wrote one."""
+    SED file where SAGE26 wrote one.  A run missing some of its rank files
+    (crashed, or still being written) is left out, not an error: callers
+    size and plan from what is there."""
     out = []
     for first in first_files(folder):
-        for f in galaxy_files(first):
+        try:
+            files = galaxy_files(first)
+        except OSError:
+            continue
+        for f in files:
             out.append(f)
             if sed and (s := sed_file(f)) is not None:
                 out.append(s)

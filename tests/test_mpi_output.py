@@ -14,6 +14,7 @@ from visage.io.sage_files import (
     galaxy_files,
     main,
     open_snapshot,
+    run_files,
     stale_rank_files,
 )
 
@@ -166,3 +167,13 @@ def test_written_snapshots(tmp_path):
                 f.create_group(f"Snap_{s}")
             f.create_group("Header")
     assert written_snapshots(tmp_path / "model_0.hdf5") == [16, 37, 63]
+
+
+def test_run_files_skips_a_run_missing_rank_files(tmp_path):
+    """A crashed run beside a good one: sizing and cone planning see the
+    good run, not an error."""
+    _write_rank(tmp_path / "good_0.hdf5", 0, 3, 1)
+    _write_rank(
+        tmp_path / "crashed_0.hdf5", 0, 3, 2
+    )  # crashed_1 never written
+    assert [f.name for f in run_files(tmp_path)] == ["good_0.hdf5"]

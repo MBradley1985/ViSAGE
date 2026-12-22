@@ -149,7 +149,7 @@ def build(
         history.append(
             {
                 "id": d["counter"],
-                "SAGE": f"{prompt} {cmd}" if cmd else prompt,
+                "cmd": f"{prompt} {cmd}" if cmd else prompt,
                 "out": _truncate(out) if out else "",
             }
         )

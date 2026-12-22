@@ -19,6 +19,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Console's command mode shows the commands you typed again (each history line kept them under the wrong name, so only the answers showed).
+- Sizing a KD-tree or planning a cone skips a run in the folder that is missing rank files (crashed or still being written) instead of stopping with an error.
 - A lightcone galaxy's card works out its mean stellar age in the run's cosmology (it used Planck 2018's whatever the run).
 
 - On a headless GPU node ViSAGE draws on the GPU (EGL) only when NVIDIA's OpenGL driver is installed; with the compute-only driver (OzSTAR's GPU nodes) it draws on the CPU instead of failing.

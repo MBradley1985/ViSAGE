@@ -707,3 +707,16 @@ def test_a_track_can_be_isolated(panel):
     ctrl.track_shower(path, {}, centres, True, False, False, True)(snap)
     kept = scene._focus_region["galaxy_indices"]
     assert sorted(kept) == [2, 4]
+
+
+def test_console_history_shows_the_command(panel):
+    """Both Console templates print entry.cmd: the history must use it."""
+    import asyncio
+
+    server, _ = panel
+    st, ctrl = server.state, server.controller
+    ctrl.console_mode_sage()
+    st.console_input = "snap 1"
+    asyncio.run(ctrl.console_submit())
+    entry = st.console_history[-1]
+    assert entry["cmd"].endswith("snap 1")

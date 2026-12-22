@@ -1597,7 +1597,7 @@ def _run_view(server) -> None:
                 ):
                     html.Span(
                         "{{ s.k }}",
-                        style=("font-size:0.68rem;color:#94a3b8;" ""),
+                        style="font-size:0.68rem;color:#94a3b8;",
                     )
                     html.Span(
                         "{{ s.v }}",
