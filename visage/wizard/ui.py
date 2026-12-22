@@ -239,8 +239,7 @@ _WIZ_CSS = """
 @media (prefers-reduced-motion: reduce) { .wiz-root::before, .wiz-root::after { animation: none; } }
 /* Header, as Explore Mode's toolbar */
 .wiz-bar { height: 48px; padding: 0 10px; display: flex;
-  align-items: center; gap: 4px; flex-shrink: 0;
-  font-family: Roboto, 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  align-items: center; gap: 4px; flex-shrink: 0; }
 .wiz-brand { display: flex; align-items: center; height: 36px; margin-left: 8px;
   padding: 0 12px 0 4px; border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 12px; color: #fff; font-size: 1.05rem; font-weight: 700; }
@@ -259,21 +258,20 @@ _WIZ_CSS = """
 .wiz-close { width: 28px; height: 28px; margin: 0 6px 0 18px; border: 1px solid #ef4444;
   border-radius: 8px; color: #ef4444; display: flex; align-items: center;
   justify-content: center; cursor: pointer; }
-.wiz-title { color: #06b6d4; font-weight: 700; letter-spacing: 0.08em; }
+.wiz-title { color: #22d3ee; font-weight: 700;  }
 .wiz-ok    { color: #22c55e; }
 .wiz-warn  { color: #f59e0b; }
 .wiz-err   { color: #ef4444; font-weight: 600; }
-.wiz-cmd   { color: #06b6d4; }
-.wiz-out   { color: #9ca3af; }
-.wiz-sep   { color: #374151; }
+.wiz-cmd   { color: #22d3ee; }
+.wiz-out   { color: #94a3b8; }
+.wiz-sep   { color: #334155; }
 .wiz-info  { color: #e2e8f0; }
-/* Par-file textarea: match terminal font size, override DOS-blue theme */
+/* Par-file textarea: the terminal's font size */
 .wiz-par-area .v-field__input,
 .wiz-par-area textarea { font-size: 0.75rem !important; line-height: 1.45 !important; }
 /* Home cards and mode-screen buttons */
 .wiz-big { cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease,
-  border-color 0.15s ease, filter 0.15s ease; font-family: 'Space Grotesk',
-  'Segoe UI', system-ui, -apple-system, sans-serif; }
+  border-color 0.15s ease, filter 0.15s ease; }
 .wiz-big:hover:not(:disabled) { transform: translateY(-3px);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.25); }
 .wiz-big:focus-visible { outline: 2px solid #22d3ee; outline-offset: 3px; }
@@ -293,15 +291,9 @@ _WIZ_CSS = """
 @keyframes wiz-pop { 0% { transform: scale(0.4); } 70% { transform: scale(1.25); }
   100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .wiz-dot, .wiz-dot-on { animation: none; } }
-.wiz-sans { font-family: 'Space Grotesk', 'Segoe UI', system-ui, -apple-system, sans-serif; }
-/* One font on every page: Vuetify's fields, labels and buttons too; the
-   terminal keeps its own. */
-.wiz-sans *:not(.v-icon):not(.mdi) { font-family: inherit; }
+/* The font is sage_theme.css's, as everywhere; the terminal keeps its own. */
 .wiz-sans .xterm, .wiz-sans .xterm * {
   font-family: "Menlo", "Monaco", "Consolas", "DejaVu Sans Mono", monospace; }
-@font-face { font-family: 'Space Grotesk'; font-style: normal;
-  font-weight: 300 700; font-display: swap;
-  src: url('/sage_static/fonts/SpaceGrotesk-wght.woff2') format('woff2'); }
 """
 
 
@@ -317,7 +309,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
         classes="wiz-root",
         style=(
             "display:flex;flex-direction:column;height:100%;"
-            "font-family:monospace;position:relative;"
+            "font-variant-numeric:tabular-nums;position:relative;"
         ),
     ):
         html.Link(rel="stylesheet", href=css_url)
@@ -460,7 +452,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                     with html.Div(
                         classes="wiz-sans",
                         style=(
-                            "border-top:1px solid #374151;"
+                            "border-top:1px solid #334155;"
                             "background:#000000;"
                             "padding:10px 14px;"
                             "flex-shrink:0;"
@@ -470,7 +462,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                         v3.VProgressLinear(
                             v_show=("wiz_busy",),
                             indeterminate=True,
-                            color="#06b6d4",
+                            color="#22d3ee",
                             height=3,
                             style="width:100%;",
                         )
@@ -484,7 +476,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                                 label="Config file name",
                                 variant="outlined",
                                 density="compact",
-                                color="cyan",
+                                color="#22d3ee",
                                 bg_color="#000000",
                                 hide_details=True,
                                 suffix=".par",
@@ -500,7 +492,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                                 label="Parent directory (SAGE26 will be created inside)",
                                 variant="outlined",
                                 density="compact",
-                                color="cyan",
+                                color="#22d3ee",
                                 bg_color="#000000",
                                 hide_details=True,
                                 style="max-width:520px;",
@@ -562,7 +554,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                     ),
                     style=(
                         "flex:1;min-width:0;"
-                        "background:#000000;border:2px solid #06b6d4;"
+                        "background:#000000;border:2px solid #22d3ee;"
                         "display:flex;flex-direction:column;"
                     ),
                     elevation=0,
@@ -570,20 +562,20 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                 ):
                     with html.Div(
                         style=(
-                            "padding:8px 14px;border-bottom:1px solid #374151;"
+                            "padding:8px 14px;border-bottom:1px solid #334155;"
                             "flex-shrink:0;display:flex;align-items:center;gap:8px;"
                         ),
                     ):
                         v3.VIcon(
                             "mdi-file-document-outline",
-                            color="#06b6d4",
+                            color="#22d3ee",
                             size="small",
                         )
                         html.Span(
                             "{{ wiz_lc_config_show ? 'Lightcone Parameters' "
                             ": (wiz_sw_config_show ? 'SAGEswarm Parameters' "
                             ": 'SAGE26 Parameters') }}",
-                            style="color:#06b6d4;font-size:0.82rem;",
+                            style="color:#22d3ee;font-size:0.82rem;",
                         )
                     # Parameter form: one labelled box per option (from the
                     # underlying .par / run_pso.sh / run_lightcone.sh).  Edited
@@ -618,8 +610,8 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                                         f"(wiz_pcb_{i} ? "
                                         f"'min-width:120px;max-width:120px;' : "
                                         f"'min-width:200px;max-width:200px;') + "
-                                        f"'text-align:right;color:#9ca3af;"
-                                        f"font-family:monospace;font-size:0.78rem;"
+                                        f"'text-align:right;color:#94a3b8;"
+                                        f"font-variant-numeric:tabular-nums;font-size:0.78rem;"
                                         f"overflow:hidden;text-overflow:ellipsis;"
                                         f"white-space:nowrap;flex-shrink:0;'",
                                     ),
@@ -636,7 +628,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                                     false_value="0",
                                     density="compact",
                                     hide_details=True,
-                                    color="cyan",
+                                    color="#22d3ee",
                                     style="flex:0 0 auto;",
                                 )
                                 v3.VTextField(
@@ -646,10 +638,10 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                                     density="compact",
                                     hide_details=True,
                                     bg_color="#000000",
-                                    color="cyan",
+                                    color="#22d3ee",
                                     classes="wiz-par-area",
                                     style=(
-                                        "font-family:monospace;color:#e2e8f0;"
+                                        "font-variant-numeric:tabular-nums;color:#e2e8f0;"
                                         "flex:1;"
                                     ),
                                 )
@@ -657,7 +649,7 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                         html.Div(
                             "No editable parameters found.",
                             v_show=("wiz_param_count === 0",),
-                            style="flex:0 0 100%;color:#9ca3af;font-size:0.8rem;",
+                            style="flex:0 0 100%;color:#94a3b8;font-size:0.8rem;",
                         )
 
 
@@ -1173,7 +1165,6 @@ def _setup_view(server) -> None:
                     style=(
                         "{fontSize: g.small ? '0.72rem' : '0.78rem',"
                         "textAlign:'center',"
-                        "letterSpacing:'0.12em',textTransform:'uppercase',"
                         "color: g.small ? '#475569' : '#64748b',"
                         "marginTop: g.small ? '0' : '6px'}",
                     ),
@@ -1606,10 +1597,7 @@ def _run_view(server) -> None:
                 ):
                     html.Span(
                         "{{ s.k }}",
-                        style=(
-                            "font-size:0.68rem;color:#94a3b8;"
-                            "letter-spacing:0.08em;text-transform:uppercase;"
-                        ),
+                        style=("font-size:0.68rem;color:#94a3b8;" ""),
                     )
                     html.Span(
                         "{{ s.v }}",

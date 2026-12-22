@@ -1,7 +1,7 @@
 """Story playback engine.
 
 ``StoryPlayer`` owns the active story, the current scene index, and the async
-playback task.  It applies scenes (camera + state + focus + target + theme),
+playback task.  It applies scenes (camera + state + focus + target),
 runs per-scene motion, and steps with Next / Previous / Play / Pause.  It is a
 non-destructive overlay: entering stashes the user's state, exiting restores it,
 and pausing simply stops auto-advance without locking anything.
@@ -582,7 +582,6 @@ class StoryPlayer:
         # re-renders a single time per scene (multiple flushes caused stutter).
         self._apply_flat_state(sc)
         self._propagate_layer_visibility(sc)
-        self._apply_theme(sc)
         self._apply_chrome(sc)
         self._apply_overlays(sc)
         self._apply_focus(sc)
@@ -752,11 +751,6 @@ class StoryPlayer:
         for m in models:
             m.halo_layer.visible = halos
             m.galaxy_layer.visible = gals
-
-    def _apply_theme(self, sc) -> None:
-        theme = sc.theme or (self._story.theme if self._story else None)
-        if theme and getattr(self.state, "ui_theme", None) != theme:
-            self.state.ui_theme = theme
 
     def _available_models(self) -> list[str]:
         """Names of all models the app can load (discovered + loaded)."""
@@ -1985,7 +1979,6 @@ class StoryPlayer:
                 k: deepcopy(getattr(st, k, None)) for k in STORY_STATE_KEYS
             },
             "snap_num": int(getattr(st, "snap_num", self._scene.current_snap)),
-            "ui_theme": getattr(st, "ui_theme", "dos_blue"),
             "focus_active": bool(getattr(st, "focus_active", False)),
             "panels_hidden": bool(getattr(st, "panels_hidden", False)),
             "primary": self._scene.primary_name,
@@ -2044,7 +2037,6 @@ class StoryPlayer:
         scene.clear_focus()
         st.focus_active = False
 
-        st.ui_theme = saved["ui_theme"]
         st.panels_hidden = saved.get("panels_hidden", False)
         st.story_overlays_json = "[]"
 

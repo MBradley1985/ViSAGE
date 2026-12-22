@@ -29,9 +29,8 @@ a story is data-driven, user-steppable, and pausable.
   camera mover. Pausing then resuming flies smoothly back to the current scene.
 - **Self-contained scenes** — each scene captures the *complete* state, so
   scenes are reorderable with no hidden inter-scene dependencies.
-- **Theme-aware** — the active Vuetify theme is already reactive
-  (`state.ui_theme`, bound at `app.py`); a story or scene can set it, and exit
-  restores the user's prior theme. The DOS-blue palette is not wired in.
+- **One look** — stories use ViSAGE's own look (`visage/ui/theme.py`,
+  `sage_theme.css`); there is no per-story theme.
 
 ## Story file format
 
@@ -44,7 +43,6 @@ tab scans `sage_library/` / `sage_outputs/`).
   "title": "My Conference Talk",
   "author": "A. Presenter",
   "description": "A guided tour of the SAGE26 galaxy formation story.",
-  "theme": "dos_blue",              // story-wide default theme
   "requirements": {
     "model": "miniMillennium",      // single-box for MVP
     "snapshots": [63, 50, 40, 32]   // explicit list OR {"from": 0, "to": 63}
@@ -72,7 +70,6 @@ delta from the previous one).
 
   // ── Context (sandbox resolves these to loaded data) ─────────
   "snap_num": 63,
-  "theme": "dos_blue",                  // optional; omit = inherit story theme
 
   // ── Camera ──────────────────────────────────────────────────
   "camera": { "position": [..], "focal_point": [..], "up": [0, 1, 0] },
@@ -231,7 +228,7 @@ captured/restored with the `box_profile` save/load pattern.
 
 | Group | Keys |
 |---|---|
-| **Context** | `snap_num` (model + theme handled at story/scene level) |
+| **Context** | `snap_num` (model handled at story/scene level) |
 | **Layers** (8) | `halos_visible`, `galaxies_visible`, `halo_opacity`, `galaxy_opacity`, `halo_color_mode`, `halo_colormap`, `galaxy_color_mode`, `galaxy_colormap` |
 | **Colourbars** (6) | `gal_cbar_min`, `gal_cbar_max`, `gal_cbar_style`, `halo_cbar_min`, `halo_cbar_max`, `halo_cbar_style` |
 | **Filters** (43) | 7 × `filter_halo_*` + 36 × `filter_gal_*` — from the canonical list below |
@@ -319,7 +316,7 @@ the first frame.
 ## Playback semantics
 
 - **Next / Previous** — `_smooth_move` the camera to the target scene's pose,
-  apply its full state (filters/layers/env), reconstruct focus, set theme.
+  apply its full state (filters/layers/env), reconstruct focus.
 - **Play** — auto-advance: run each scene's `motion`, wait `dwell_secs`,
   transition to the next. A scene with `"hold": true` parks after its motion
   (no auto-advance) until the user presses Next — useful for title cards, videos,
@@ -328,7 +325,7 @@ the first frame.
   remains; nothing is locked.
 - **Resume (Play after Pause)** — smoothly fly back to the *current* scene's
   pose/state, then continue.
-- **Exit** — restore the user's pre-story state profile and prior theme.
+- **Exit** — restore the user's pre-story state profile.
 
 ## Capture / restore mechanism
 
@@ -346,7 +343,7 @@ Reuses the `box_profile.py` pattern (a key whitelist plus `save_profile(state)`
   stashed for restore on exit.
 - **Apply scene** → `load_profile`-style write of `STORY_SCENE_KEYS`,
   `_smooth_move` the camera, reconstruct focus via `scene.set_focus_sphere` /
-  `set_focus_box`, resolve + highlight target, set `ui_theme`.
+  `set_focus_box`, resolve + highlight target.
 
 ## UI surface
 
@@ -362,7 +359,3 @@ Reuses the `box_profile.py` pattern (a key whitelist plus `save_profile(state)`
 1. Define the canonical filter-key list once; re-point `box_profile.FILTER_KEYS`
    at it to end the drift.
 2. Capture camera / focus / target outside the flat-state whitelist.
-3. Generalise the theme CSS — `_THEME_CSS` / `sage_theme.css` is currently
-   scoped almost entirely to `.v-theme--dos_blue`; a second theme needs its own
-   block or de-scoping, and additional palettes registered in the Vuetify
-   config. (Theme-switching infra itself is already reactive.)

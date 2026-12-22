@@ -30,8 +30,8 @@ SCALES = [
     {"title": "Linear", "value": "linear"},
 ]
 HEADING = (
-    "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
-    "color:#06b6d4;display:block;padding:4px 0 6px;"
+    "font-size:0.85rem;font-weight:700;"
+    "color:#22d3ee;display:block;padding:4px 0 6px;"
 )
 
 
@@ -361,7 +361,7 @@ def tab(ctrl) -> None:
                             html.Div(
                                 "{{ sec.title }}",
                                 style=(
-                                    "font-size:0.68rem;color:#9ca3af;"
+                                    "font-size:0.68rem;color:#94a3b8;"
                                     "padding:10px 0 2px;"
                                 ),
                             )
@@ -377,7 +377,7 @@ def tab(ctrl) -> None:
                                 ),
                                 density="compact",
                                 hide_details=True,
-                                color="cyan",
+                                color="#22d3ee",
                             )
             v3.VDivider(classes="sage-step-rule")
             _step(2, "Choose galaxies")
@@ -385,7 +385,7 @@ def tab(ctrl) -> None:
                 v_model=("plot_region",),
                 label="Galaxies",
                 classes="sage-right sage-sel-cyan",
-                color="cyan",
+                color="#22d3ee",
                 items=("plot_regions",),
                 density="compact",
                 hide_details=True,
@@ -397,7 +397,7 @@ def tab(ctrl) -> None:
                 label="Use the Filters tab",
                 density="compact",
                 hide_details=True,
-                color="cyan",
+                color="#22d3ee",
                 style="margin-top:6px;",
             )
             with html.Div(
@@ -421,13 +421,13 @@ def tab(ctrl) -> None:
                 label="Show each galaxy as a point",
                 density="compact",
                 hide_details=True,
-                color="cyan",
+                color="#22d3ee",
             )
             v3.VSelect(
                 v_show=("plot_scatter",),
                 v_model=("plot_colour",),
                 classes="sage-sel-cyan",
-                color="cyan",
+                color="#22d3ee",
                 items=("plot_colours",),
                 label="Colour by",
                 density="compact",
@@ -449,7 +449,7 @@ def tab(ctrl) -> None:
                             v3.VSelect(
                                 v_model=(f"plot_{axis}scale",),
                                 classes="sage-sel-cyan",
-                                color="cyan",
+                                color="#22d3ee",
                                 items=("plot_scales",),
                                 label=f"{axis} scale",
                                 density="compact",
@@ -477,7 +477,7 @@ def tab(ctrl) -> None:
                         label=kind.upper(),
                         density="compact",
                         hide_details=True,
-                        color="cyan",
+                        color="#22d3ee",
                     )
         with html.Div(style="flex:none;padding-top:12px;"):
             v3.VCheckbox(
@@ -485,7 +485,7 @@ def tab(ctrl) -> None:
                 label="Dark mode",
                 density="compact",
                 hide_details=True,
-                color="cyan",
+                color="#22d3ee",
             )
             # Also one figure of all the plots made, side by side.
             v3.VCheckbox(
@@ -493,14 +493,13 @@ def tab(ctrl) -> None:
                 label="Grid of the plots",
                 density="compact",
                 hide_details=True,
-                color="cyan",
+                color="#22d3ee",
             )
             v3.VBtn(
                 "{{ plot_selected.length > 1 ? 'Make ' + plot_selected.length"
                 " + ' plots' : 'Make plot' }}",
                 v_show=("!plot_busy",),
                 block=True,
-                color="cyan",
                 variant="flat",
                 disabled=("!plot_selected.length",),
                 click=ctrl.plot_make,
@@ -509,13 +508,12 @@ def tab(ctrl) -> None:
             )
             with html.Div(v_show=("plot_busy",)):
                 v3.VProgressLinear(
-                    model_value=("plot_percent",), color="cyan", height=4
+                    model_value=("plot_percent",), color="#22d3ee", height=4
                 )
                 v3.VBtn(
                     "Cancel",
                     block=True,
                     variant="text",
-                    color="#ef4444",
                     density="compact",
                     click=ctrl.plot_cancel,
                     classes="sage-danger",
@@ -523,5 +521,5 @@ def tab(ctrl) -> None:
             html.Div(
                 "{{ plot_status }}",
                 v_show=("plot_status",),
-                style="font-size:0.7rem;color:#9ca3af;padding-top:8px;",
+                style="font-size:0.7rem;color:#94a3b8;padding-top:8px;",
             )

@@ -32,6 +32,7 @@ def create_launch_app(port: int):
         {
             "serve": {"sage_static": _sage_static_dir},
             "scripts": [f"sage_static/visage.js?v={_v}"],
+            "styles": [f"sage_static/sage_theme.css?v={_v}"],
         }
     )
 
@@ -39,36 +40,19 @@ def create_launch_app(port: int):
     server.enable_module(
         {
             "styles": [
-                "https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css",
+                "sage_static/xterm/xterm.css",
             ],
             "scripts": [
-                "https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js",
-                "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js",
+                "sage_static/xterm/xterm.js",
+                "sage_static/xterm/addon-fit.js",
                 # Canvas renderer: block characters (SAGE26's banner) fill
                 # their cells, as in a normal terminal.
-                "https://cdn.jsdelivr.net/npm/xterm-addon-canvas@0.5.0/lib/xterm-addon-canvas.js",
+                "sage_static/xterm/xterm-addon-canvas.js",
             ],
         }
     )
 
-    _vuetify_config = {
-        "theme": {
-            "defaultTheme": "dos_blue",
-            "themes": {
-                "dos_blue": {
-                    "dark": True,
-                    "colors": {
-                        "primary": "#ffff55",
-                        "secondary": "#ffffff",
-                        "background": "#0000aa",
-                        "surface": "#0000aa",
-                        "on-surface": "#ffffff",
-                        "on-background": "#ffffff",
-                    },
-                },
-            },
-        }
-    }
+    from visage.ui.theme import VUETIFY_CONFIG as _vuetify_config
 
     ctrl = WizardController(server, port, standalone=True)
     hpc_page = HpcPage(server)

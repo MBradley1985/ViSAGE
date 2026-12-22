@@ -114,10 +114,9 @@ def build_settings_card(server) -> None:
 
     pill = dict(size="small", variant="outlined", rounded="pill")
     sec = (
-        "font-size:0.7rem;letter-spacing:0.08em;color:#22d3ee;"
-        "font-weight:700;margin:12px 0 4px;"
+        "font-size:0.7rem;color:#22d3ee;" "font-weight:700;margin:12px 0 4px;"
     )
-    head = "font-size:0.6rem;color:#9ca3af;display:block;padding:4px 0 2px;"
+    head = "font-size:0.6rem;color:#94a3b8;display:block;padding:4px 0 2px;"
 
     def pills(model, items):
         with v3.VChipGroup(
@@ -131,7 +130,9 @@ def build_settings_card(server) -> None:
 
     with v3.VDialog(v_model=("hd_set_dialog",), max_width=400):
         with v3.VCard(
-            classes="sage-popout", elevation=0, style="color:#e2e8f0;"
+            classes="sage-popout sage-dialog",
+            elevation=0,
+            style="color:#e2e8f0;",
         ):
             with html.Div(
                 classes="sage-popout-handle",
@@ -144,7 +145,7 @@ def build_settings_card(server) -> None:
                     )
                     html.Div(
                         "HD quality and memory",
-                        style="font-size:0.78rem;color:#9ca3af;margin-top:2px;",
+                        style="font-size:0.78rem;color:#94a3b8;margin-top:2px;",
                     )
                 v3.VBtn(
                     icon="mdi-close",
@@ -153,10 +154,10 @@ def build_settings_card(server) -> None:
                     click="hd_set_dialog = false",
                 )
             with html.Div(style="padding:4px 18px 16px;"):
-                html.Div("PRESET", style=sec)
+                html.Div("Preset", style=sec)
                 pills("hd_set_preset", _PRESETS)
 
-                html.Div("WHAT YOU GET", style=sec)
+                html.Div("What you get", style=sec)
                 html.Div(
                     "{{ line }}",
                     v_for="line in hd_set_info",
@@ -173,7 +174,7 @@ def build_settings_card(server) -> None:
                     style="font-size:0.75rem;color:#fbbf24;margin-top:4px;",
                 )
 
-                html.Div("CUSTOM", style=sec)
+                html.Div("Custom", style=sec)
                 v3.VLabel("Best quality", style=head)
                 pills("hd_set_quality", _QUALITY)
                 v3.VLabel("Render resolution (Retina screens)", style=head)
@@ -188,7 +189,7 @@ def build_settings_card(server) -> None:
                     max=settings.PRESETS["crazy"]["memory_mb"] / 1000,
                     step=0.05,
                     thumb_label=True,
-                    color="cyan",
+                    color="#22d3ee",
                     density="compact",
                     hide_details=True,
                 )
@@ -202,7 +203,7 @@ def build_settings_card(server) -> None:
                     max=100,
                     step=1,
                     thumb_label=True,
-                    color="cyan",
+                    color="#22d3ee",
                     density="compact",
                     hide_details=True,
                 )

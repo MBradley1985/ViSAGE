@@ -8,7 +8,6 @@ from pathlib import Path
 
 from trame.app import get_server
 from trame.ui.vuetify3 import SinglePageLayout
-from textwrap import dedent
 
 from trame.widgets import html, vuetify3 as v3
 from trame_vtk.modules.vtk import has_capabilities
@@ -27,111 +26,6 @@ from visage.scene.scene import Scene
 from visage.utils import frame_delivery
 from visage.utils.discover import find_models
 
-# ──────────────────────────────────────────────────────────────────────────
-# UI palettes
-# ──────────────────────────────────────────────────────────────────────────
-# black versions disagree on how to wrap `dedent("""…""")` (24.x puts the
-# string on its own line, 26.x hugs the paren), which made every commit bounce
-# as the hook and a local black reformatted each other. Fence it (the directive
-# must be a bare `# fmt: off` on its own line) so no black version touches it.
-# fmt: off
-_THEME_CSS = dedent(
-    """
-/* Force the page root to black so no theme colour bleeds through
-   above the toolbar or in any uncovered gap. */
-html, body, .v-application { background: #000000 !important; }
-.v-app-bar, .v-toolbar { background: #000000 !important; box-shadow: none !important; }
-
-/* ============================================================
-   MODERN (default) — colours come from the Vuetify theme.  No
-   structural overrides; Vuetify defaults apply.
-   ============================================================ */
-
-/* ============================================================
-   DOS BLUE — Norton-Commander-style high-contrast IBM blue.
-   Vuetify adds `.v-theme--dos_blue` to the application root when
-   the theme is active; everything below is scoped to that class.
-   ============================================================ */
-/* Border-radius zero on everything (including icons — no harm) */
-.v-theme--dos_blue,
-.v-theme--dos_blue *,
-.v-theme--dos_blue *::before,
-.v-theme--dos_blue *::after { border-radius: 0 !important; }
-
-/* VT323 font on text-bearing elements, but explicitly NOT on any icon
-   wrapper / glyph so MDI keeps its own font and continues to render. */
-.v-theme--dos_blue,
-.v-theme--dos_blue *:not(.v-icon):not(.v-icon *):not(i.mdi):not(.mdi):not([class*="mdi-"]):not(.material-icons):not(.material-icons *) {
-    font-family: 'VT323','Perfect DOS VGA 437','Courier New',monospace !important;
-    letter-spacing: 0.03em;
-}
-/* VT323 renders smaller than equivalent-pt sans-serif fonts; bump every
-   text-bearing element in DOS Blue mode so it reads at a comfortable size. */
-.v-theme--dos_blue .v-label,
-.v-theme--dos_blue .v-list-item-title,
-.v-theme--dos_blue .v-list-subheader { font-size: 1.1rem !important; }
-.v-theme--dos_blue .v-list-item-subtitle { font-size: 0.92rem !important; }
-.v-theme--dos_blue .v-btn { font-size: 1.0rem !important; }
-.v-theme--dos_blue .v-card-title { font-size: 1.2rem !important; }
-.v-theme--dos_blue .v-card-text { font-size: 0.95rem !important; }
-.v-theme--dos_blue .v-field__input,
-.v-theme--dos_blue .v-field input,
-.v-theme--dos_blue input { font-size: 1.05rem !important; }
-.v-theme--dos_blue .v-chip { font-size: 1.0rem !important; }
-/* Slider value bubbles (thumb labels) — default is tiny and unreadable;
-   enlarge the bubble and its text on every slider / range slider. */
-.v-theme--dos_blue .v-slider-thumb__label {
-    font-size: 1.05rem !important;
-    font-weight: 700 !important;
-    min-width: 2.4em !important;
-    height: 1.9em !important;
-    padding: 0 6px !important;
-}
-/* Filter range sliders are rendered at transform:scale(0.7) to save space,
-   which shrinks their value bubble. Bump the font so the on-screen size
-   matches the (unscaled) opacity sliders: 1.5rem * 0.7 ~= 1.05rem.
-   Also widen the bubble so values like "-14.0" or "10000" never get clipped.
-   white-space:nowrap prevents the text wrapping inside the bubble. */
-.v-theme--dos_blue .sage-fslider .v-slider-thumb__label {
-    font-size: 1.5rem !important;
-    min-width: 4em !important;
-    white-space: nowrap !important;
-    overflow: visible !important;
-}
-.v-theme--dos_blue .v-select__selection-text { font-size: 1.0rem !important; }
-.v-theme--dos_blue .v-select__selection { font-size: 1.0rem !important; }
-.v-theme--dos_blue span { font-size: 1em; }       /* keep inheritance */
-.v-theme--dos_blue .v-toolbar-title { font-size: 1.25rem !important; }
-.v-theme--dos_blue .v-card {
-    border: 2px solid #ffffff !important;
-    box-shadow: 4px 4px 0 #000 !important;
-    backdrop-filter: none !important;
-}
-.v-theme--dos_blue .v-card-title {
-    background: #aaaaaa !important;
-    color: #000 !important;
-    letter-spacing: 0.12em;
-}
-.v-theme--dos_blue .v-btn {
-    border: 1px solid #ffffff !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.1em !important;
-    box-shadow: 2px 2px 0 #000 !important;
-    font-weight: 700;
-}
-/* Text-variant and icon-only buttons should look borderless — the DOS
-   border treatment is for solid action buttons, not inline controls. */
-.v-theme--dos_blue .v-btn--variant-text,
-.v-theme--dos_blue .v-btn--icon {
-    border: none !important;
-    box-shadow: none !important;
-}
-.v-theme--dos_blue .v-text-field .v-field,
-.v-theme--dos_blue .v-select .v-field { border-radius: 0 !important; }
-.v-theme--dos_blue .v-chip { border-radius: 0 !important; }
-"""
-)
-# fmt: on
 from visage.ui.info_panel import build_info_panel
 from visage.ui.selection import build_selection, selection_card
 from visage.ui.settings_card import build_settings_card
@@ -156,7 +50,7 @@ def _progress_card(anim: str, title: str, detail: str, percent: str):
             indeterminate=(f"{percent} < 0",),
             size=68,
             width=5,
-            color="cyan",
+            color="#22d3ee",
             bg_color="#232a38",
         ):
             html.Span(
@@ -423,41 +317,25 @@ def create_app(
         }
     )
 
-    # xterm.js — browser-side terminal emulator for the console PTY.
+    # xterm.js — browser-side terminal emulator for the console PTY, served
+    # from the package (HPC compute nodes often have no internet).
     server.enable_module(
         {
             "styles": [
-                "https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css",
+                "sage_static/xterm/xterm.css",
             ],
             "scripts": [
-                "https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js",
-                "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js",
+                "sage_static/xterm/xterm.js",
+                "sage_static/xterm/addon-fit.js",
                 # Canvas renderer: block characters (SAGE26's banner) fill
                 # their cells, as in a normal terminal.
-                "https://cdn.jsdelivr.net/npm/xterm-addon-canvas@0.5.0/lib/xterm-addon-canvas.js",
+                "sage_static/xterm/xterm-addon-canvas.js",
             ],
         }
     )
 
-    # Single-theme config — DOS Blue is now the only palette.
-    _vuetify_config = {
-        "theme": {
-            "defaultTheme": "dos_blue",
-            "themes": {
-                "dos_blue": {
-                    "dark": True,
-                    "colors": {
-                        "primary": "#ffff55",  # DOS yellow
-                        "secondary": "#ffffff",
-                        "background": "#000000",
-                        "surface": "#000000",
-                        "on-surface": "#ffffff",
-                        "on-background": "#ffffff",
-                    },
-                },
-            },
-        }
-    }
+    from visage.ui.theme import VUETIFY_CONFIG as _vuetify_config
+
     # Story Mode player + reactive state / controllers.
     init_story_mode(server, scene)
 
@@ -954,15 +832,11 @@ def create_app(
 
     updates.register(server)
 
-    # `theme=("ui_theme",)` reactively binds the active Vuetify theme to
-    # our state variable — Vuetify swaps the entire palette plus the root
-    # `v-theme--<name>` class instantly when ui_theme changes.
-    server.state.ui_theme = "dos_blue"
     with SinglePageLayout(
         server,
         full_height=True,
         vuetify_config=_vuetify_config,
-        theme=("ui_theme",),
+        theme="sage",
         style="background:#000000;",
     ) as layout:
         # Hide the SinglePageLayout's auto-built title — we render our own
@@ -1008,35 +882,35 @@ def create_app(
                 with v3.VList(density="compact", bg_color="transparent"):
                     # ── Launch Mode ────────────────────────────────────────
                     v3.VListSubheader(
-                        "LAUNCH MODE",
-                        style="color:#06b6d4;font-size:0.65rem;",
+                        "Launch Mode",
+                        style="color:#22d3ee;font-size:0.65rem;",
                     )
                     v3.VListItem(
                         title="SAGE26",
                         prepend_icon="mdi-cube-outline",
                         click=server.controller.open_sage26_wizard,
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                     )
                     v3.VListItem(
                         title="LightSAGE",
                         prepend_icon="mdi-telescope",
                         click=server.controller.open_sagelightcone_wizard,
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                     )
                     v3.VListItem(
                         title="SAGEswarm",
                         prepend_icon="mdi-chart-scatter-plot",
                         click=server.controller.open_sageswarm_wizard,
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                     )
                     v3.VListItem(
                         title="Setup Wizard",
                         prepend_icon="mdi-rocket-launch",
                         click=server.controller.open_wizard,
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                     )
                     # ── Session models (boxes + lightcones loaded this
@@ -1048,8 +922,8 @@ def create_app(
                         style="margin:4px 0;",
                     )
                     v3.VListSubheader(
-                        "SESSION MODELS",
-                        style="color:#06b6d4;font-size:0.65rem;",
+                        "Session models",
+                        style="color:#22d3ee;font-size:0.65rem;",
                         v_show=(
                             "session_models && session_models.length > 0",
                         ),
@@ -1071,14 +945,14 @@ def create_app(
                                 "[m.path, m.kind]",
                             ),
                             active=("m.active",),
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                         )
                     v3.VDivider(style="margin:4px 0;")
                     # ── Models (switch rows) ───────────────────────────────
                     v3.VListSubheader(
-                        "MODELS",
-                        style="color:#06b6d4;font-size:0.65rem;",
+                        "Models",
+                        style="color:#22d3ee;font-size:0.65rem;",
                         v_show=("models_list && models_list.length > 0",),
                     )
                     with html.Div(
@@ -1095,7 +969,7 @@ def create_app(
                             ),
                             click=(server.controller.switch_model, "[m.name]"),
                             active=("m.primary",),
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                         )
                     # ── Divider + overlay rows ─────────────────────────────
@@ -1104,8 +978,8 @@ def create_app(
                         style="margin:4px 0;",
                     )
                     v3.VListSubheader(
-                        "OVERLAYS",
-                        style="color:#9ca3af;font-size:0.65rem;",
+                        "Overlays",
+                        style="color:#94a3b8;font-size:0.65rem;",
                         v_show=("models_list && models_list.length > 1",),
                     )
                     with html.Div(
@@ -1125,7 +999,7 @@ def create_app(
                                 "[m.name]",
                             ),
                             active=("m.overlay",),
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                         )
                     # ── Side by side rows ─────────────────────────────────
@@ -1134,8 +1008,8 @@ def create_app(
                         style="margin:4px 0;",
                     )
                     v3.VListSubheader(
-                        "SIDE BY SIDE",
-                        style="color:#06b6d4;font-size:0.65rem;",
+                        "Side by side",
+                        style="color:#22d3ee;font-size:0.65rem;",
                         v_show=("models_list && models_list.length > 1",),
                     )
                     with html.Div(
@@ -1157,7 +1031,7 @@ def create_app(
                                 "[m.name]",
                             ),
                             active=("m.adjacent",),
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                         )
                     # ── Close application ──────────────────────────────────
@@ -1221,7 +1095,7 @@ def create_app(
                     "mdi-rotate-orbit",
                     "Fly-through: approach box then orbit (click to stop)",
                     server.controller.toggle_flythrough,
-                    ("flythrough_active ? 'cyan' : 'white'",),
+                    ("flythrough_active ? '#22d3ee' : 'white'",),
                 ),
                 (
                     "mdi-update",
@@ -1249,21 +1123,6 @@ def create_app(
             build_toolbar(server, scene)
 
         with layout.content:
-            # Pixel-style monospace for the retro palettes — loaded via a
-            # real <link> tag so the browser treats it as a normal external
-            # stylesheet (works even when injected inside a Vue template).
-            html.Link(
-                rel="stylesheet",
-                href=(
-                    "https://fonts.googleapis.com/css2?"
-                    "family=VT323&display=swap"
-                ),
-            )
-            # Vuetify DOS-blue theme overrides are loaded via enable_module
-            # (sage_static/sage_theme.css) — that's the only path that reliably
-            # reaches html/body from inside a Trame/Vue template.
-            html.Style(_THEME_CSS)
-
             # ── Story Mode playback overlay (hidden unless a story is active)
             build_story_hud(server)
 
@@ -1298,7 +1157,9 @@ def create_app(
                             v3.VChip(title, value=value, filter=False, **pill)
 
                 with v3.VCard(
-                    classes="sage-popout", elevation=0, style="color:#e2e8f0;"
+                    classes="sage-popout sage-dialog",
+                    elevation=0,
+                    style="color:#e2e8f0;",
                 ):
                     with html.Div(
                         classes="sage-popout-handle",
@@ -1311,7 +1172,7 @@ def create_app(
                             )
                             html.Div(
                                 "{{ snap_label }}",
-                                style="font-size:0.78rem;color:#9ca3af;margin-top:2px;",
+                                style="font-size:0.78rem;color:#94a3b8;margin-top:2px;",
                             )
                         v3.VBtn(
                             icon="mdi-close",
@@ -1321,10 +1182,10 @@ def create_app(
                         )
                     with html.Div(style="padding:4px 18px 16px;"):
                         sec = (
-                            "font-size:0.7rem;letter-spacing:0.08em;color:#22d3ee;"
+                            "font-size:0.7rem;color:#22d3ee;"
                             "font-weight:700;margin:12px 0 4px;"
                         )
-                        html.Div("WHICH GALAXIES", style=sec)
+                        html.Div("Which galaxies", style=sec)
                         with v3.VChipGroup(
                             v_model=("export_scope",),
                             mandatory=True,
@@ -1349,10 +1210,10 @@ def create_app(
                             )
                             html.Div(
                                 "As set on the Regions tab.",
-                                style="font-size:0.72rem;color:#9ca3af;",
+                                style="font-size:0.72rem;color:#94a3b8;",
                             )
                         with html.Div(v_show=("!is_lightcone",)):
-                            html.Div("SNAPSHOTS", style=sec)
+                            html.Div("Snapshots", style=sec)
                             pills(
                                 "export_snaps",
                                 (
@@ -1384,13 +1245,13 @@ def create_app(
                             "{{ export_count }}",
                             style="font-size:0.78rem;color:#86efac;margin-top:8px;",
                         )
-                        html.Div("FORMAT", style=sec)
+                        html.Div("Format", style=sec)
                         pills(
                             "export_format",
                             [(f["title"], f["value"]) for f in _FMT_ITEMS],
                         )
                         with html.Div(v_show=("export_format === 'hdf5'",)):
-                            html.Div("COMPRESSION", style=sec)
+                            html.Div("Compression", style=sec)
                             pills(
                                 "export_compress",
                                 [
@@ -1398,7 +1259,7 @@ def create_app(
                                     ("Not compressed", "off"),
                                 ],
                             )
-                        html.Div("FILE NAME", style=sec)
+                        html.Div("File name", style=sec)
                         v3.VTextField(
                             v_model=("export_filename",),
                             placeholder="optional",
@@ -1409,7 +1270,7 @@ def create_app(
                         with html.Div(
                             v_show=("export_status",),
                             style=(
-                                "font-size:0.72rem;font-family:monospace;color:#9ca3af;"
+                                "font-size:0.72rem;font-variant-numeric:tabular-nums;color:#94a3b8;"
                                 "margin-top:10px;word-break:break-all;"
                             ),
                         ):
@@ -1419,15 +1280,11 @@ def create_app(
                         ):
                             v3.VBtn(
                                 "Close",
-                                variant="outlined",
-                                size="small",
                                 click="export_dialog_show = false",
                             )
                             v3.VBtn(
                                 "Export",
-                                variant="flat",
-                                size="small",
-                                color="cyan",
+                                classes="sage-main",
                                 loading=("export_busy",),
                                 disabled=("export_busy",),
                                 click=server.controller.do_export,
@@ -1641,7 +1498,7 @@ def create_app(
                                 "CONSOLE  (Console {{ console_active_id }})",
                                 style=(
                                     "font-size:0.75rem;font-weight:700;"
-                                    "letter-spacing:0.08em;color:#06b6d4;"
+                                    "color:#22d3ee;"
                                 ),
                             )
                             v3.VSpacer()
@@ -1649,14 +1506,14 @@ def create_app(
                                 icon="mdi-fullscreen",
                                 size="x-small",
                                 variant="text",
-                                color="#9ca3af",
+                                color="#94a3b8",
                                 classes="sage-popout-max-btn",
                             )
                             v3.VBtn(
                                 icon="mdi-close",
                                 size="x-small",
                                 variant="text",
-                                color="#9ca3af",
+                                color="#94a3b8",
                                 click=server.controller.console_toggle_popout,
                             )
                         # Terminal mode: xterm.js instance in the pop-out.
@@ -1672,7 +1529,7 @@ def create_app(
                             v_show=("console_mode === 'command'",),
                             style=(
                                 "flex:1 1 0;min-height:0;overflow-y:auto;"
-                                "padding:6px 10px;font-family:monospace;"
+                                "padding:6px 10px;font-variant-numeric:tabular-nums;"
                                 "font-size:0.72rem;line-height:1.4;"
                             ),
                         ):
@@ -1687,14 +1544,14 @@ def create_app(
                                 html.Div(
                                     "{{ entry.cmd }}",
                                     style=(
-                                        "color:cyan;white-space:pre-wrap;"
-                                        "font-family:monospace;"
+                                        "color:#22d3ee;white-space:pre-wrap;"
+                                        "font-variant-numeric:tabular-nums;"
                                     ),
                                 )
                                 html.Div(
                                     "{{ entry.out }}",
                                     style=(
-                                        "color:#9ca3af;white-space:pre-wrap;"
+                                        "color:#94a3b8;white-space:pre-wrap;"
                                     ),
                                 )
                         with html.Div(
@@ -1713,7 +1570,7 @@ def create_app(
                                     variant="outlined",
                                     bg_color="#1a1a2e",
                                     density="compact",
-                                    style="font-family:monospace;",
+                                    style="font-variant-numeric:tabular-nums;",
                                     keydown_enter=server.controller.console_submit,
                                 )
 
@@ -1754,7 +1611,7 @@ def create_app(
                             classes="sage-popout-handle",
                             style=(
                                 "display:flex;align-items:center;"
-                                "font-size:0.85rem;letter-spacing:0.06em;"
+                                "font-size:0.85rem;"
                                 "padding:10px 12px 6px;cursor:move;"
                                 "flex-shrink:0;"
                             ),
@@ -1762,7 +1619,7 @@ def create_app(
                             v3.VIcon(
                                 "mdi-folder-multimedia-outline",
                                 size="small",
-                                color="cyan",
+                                color="#22d3ee",
                                 style="margin-right:6px;",
                             )
                             html.Span("{{ item.name }}")
@@ -1825,23 +1682,23 @@ def create_app(
                             color="#1a1a2e",
                             style=(
                                 "padding:40px 56px;border-radius:6px;"
-                                "border:1px solid #06b6d4;"
+                                "border:1px solid #22d3ee;"
                                 "display:flex;flex-direction:column;align-items:center;"
                                 "gap:18px;min-width:480px;max-width:640px;"
-                                "box-shadow:0 0 24px rgba(6,182,212,0.35);"
+                                "box-shadow:0 0 24px rgba(34, 211, 238,0.35);"
                             ),
                         ):
                             v3.VLabel(
                                 "SWITCHING MODELS, PLEASE HOLD…",
                                 style=(
                                     "font-size:1.35rem;font-weight:700;"
-                                    "letter-spacing:0.12em;color:#06b6d4;"
+                                    "color:#22d3ee;"
                                     "text-align:center;"
                                 ),
                             )
                             v3.VProgressLinear(
                                 indeterminate=True,
-                                color="cyan",
+                                color="#22d3ee",
                                 height=4,
                                 style="width:100%;",
                             )
@@ -1882,7 +1739,7 @@ def create_app(
                                 "background:rgba(0,255,255,0.08)' "
                                 ": 'display:flex;align-items:center;gap:6px;"
                                 "padding:4px 10px;border-radius:4px;cursor:pointer;"
-                                "border:1px solid #374151'",
+                                "border:1px solid #334155'",
                             ),
                         ):
                             html.Span(
@@ -1890,9 +1747,9 @@ def create_app(
                                 style=(
                                     "b.active "
                                     "? 'color:#00ffff;font-weight:700;"
-                                    "font-size:0.7rem;font-family:monospace' "
-                                    ": 'color:#9ca3af;"
-                                    "font-size:0.7rem;font-family:monospace'",
+                                    "font-size:0.7rem;font-variant-numeric:tabular-nums;' "
+                                    ": 'color:#94a3b8;"
+                                    "font-size:0.7rem;font-variant-numeric:tabular-nums;'",
                                 ),
                             )
                             v3.VBtn(
@@ -1900,7 +1757,7 @@ def create_app(
                                 v_if=("!b.primary",),
                                 size="x-small",
                                 variant="text",
-                                style="font-size:0.6rem;min-width:28px;color:#6b7280;",
+                                style="font-size:0.6rem;min-width:28px;color:#64748b;",
                                 click=(
                                     server.controller.clear_box,
                                     "[b.name]",

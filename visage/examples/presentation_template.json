@@ -3,7 +3,6 @@
   "title": "Presentation Template",
   "author": "ViSAGE",
   "description": "A full presentation skeleton to copy and fill in: title slide, section cards, two-column layouts, media overlays, motion scenes and a clickable scene menu. It is model-agnostic (symbolic snapshots, no required model), so it runs on whatever output is loaded. Copy this file into sage_stories/, rename it, and replace the placeholder text. See docs/user_guide/story_mode.md for the full schema.",
-  "theme": "dos_blue",
   "requirements": {},
   "autoplay": true,
   "scenes": [

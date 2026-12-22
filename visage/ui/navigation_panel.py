@@ -3078,23 +3078,23 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         style="cursor:pointer;",
                     ):
                         html.Div(
-                            "ABOUT THIS RUN",
+                            "About this run",
                             style=(
                                 "font-size:0.95rem;font-weight:700;"
-                                "letter-spacing:0.08em;color:#06b6d4;"
+                                "color:#22d3ee;"
                                 "padding:6px 0 8px;display:block;"
                             ),
                         )
                         v3.VIcon(
                             "mdi-chevron-down",
                             v_show=("!prov_open",),
-                            color="#06b6d4",
+                            color="#22d3ee",
                             size="small",
                         )
                         v3.VIcon(
                             "mdi-chevron-up",
                             v_show=("prov_open",),
-                            color="#06b6d4",
+                            color="#22d3ee",
                             size="small",
                         )
                     with html.Div(
@@ -3111,13 +3111,13 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             "{{ line }}",
                             v_for=("line in prov_lines",),
                             key=("line",),
-                            style="color:#d1d5db;padding:0 0 3px;",
+                            style="color:#cbd5e1;padding:0 0 3px;",
                         )
                 with html.Div(classes="sage-head-toggle"):
                     html.Div(
-                        "DARK MATTER HALOES",
+                        "Dark matter haloes",
                         style=(
-                            "font-size:0.95rem;font-weight:700;letter-spacing:0.08em;"
+                            "font-size:0.95rem;font-weight:700;"
                             "color:#c084fc;padding:6px 0 8px;display:block;"
                         ),
                     )
@@ -3190,9 +3190,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
                 with html.Div(classes="sage-head-toggle"):
                     v3.VLabel(
-                        "GALAXIES",
+                        "Galaxies",
                         style=(
-                            "font-size:0.95rem;font-weight:700;letter-spacing:0.08em;"
+                            "font-size:0.95rem;font-weight:700;"
                             "color:#FFD700;padding:6px 0 8px;display:block;"
                         ),
                     )
@@ -3335,10 +3335,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 # Which environments' galaxies to show.
                 v3.VDivider(style="margin:26px 0 20px;")
                 v3.VLabel(
-                    "ENVIRONMENT",
+                    "Environment",
                     style=(
-                        "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
-                        "color:#06b6d4;display:block;padding:4px 0 6px;"
+                        "font-size:0.85rem;font-weight:700;"
+                        "color:#22d3ee;display:block;padding:4px 0 6px;"
                     ),
                 )
                 _ENV_CB_STYLE = (
@@ -3350,7 +3350,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     label="Field",
                     hide_details=True,
                     density="compact",
-                    color="cyan",
+                    color="#22d3ee",
                     disabled=("!model_fields.central_mvir",),
                     style=_ENV_CB_STYLE,
                     classes="sage-show-hide",
@@ -3360,7 +3360,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     label="Close pairs",
                     hide_details=True,
                     density="compact",
-                    color="cyan",
+                    color="#22d3ee",
                     disabled=("!model_fields.central_mvir",),
                     style=_ENV_CB_STYLE,
                     classes="sage-show-hide",
@@ -3370,7 +3370,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     label="Groups",
                     hide_details=True,
                     density="compact",
-                    color="cyan",
+                    color="#22d3ee",
                     disabled=("!model_fields.central_mvir",),
                     style=_ENV_CB_STYLE,
                     classes="sage-show-hide",
@@ -3380,7 +3380,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     label="Clusters",
                     hide_details=True,
                     density="compact",
-                    color="cyan",
+                    color="#22d3ee",
                     disabled=("!model_fields.central_mvir",),
                     style=_ENV_CB_STYLE,
                     classes="sage-show-hide",
@@ -3402,10 +3402,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 v_show=("nav_active_tab === 'photometry'",),
             ):
                 v3.VLabel(
-                    "SYNTHETIC PHOTOMETRY (SED)",
+                    "Synthetic photometry (SED)",
                     style=(
-                        "font-size:0.95rem;font-weight:700;letter-spacing:0.08em;"
-                        "color:#7FDBFF;padding:2px 0 8px;display:block;"
+                        "font-size:0.95rem;font-weight:700;"
+                        "color:#22d3ee;padding:2px 0 8px;display:block;"
                     ),
                 )
                 # No photometry → just say so: SAGE26's spectra are there
@@ -3414,20 +3414,20 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     "This lightcone has SAGE26's spectra but hasn't been "
                     "observed: re-run the LightSAGE flow with photometry on.",
                     v_show=("is_lightcone && !has_sed_data && spec_ok",),
-                    style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
+                    style="font-size:0.72rem;color:#94a3b8;line-height:1.4;",
                 )
                 html.Div(
                     "No photometry: its SAGE26 run made no spectra. Run "
                     "SAGE26 with MentariSEDOn 1 or 2 and MentariOutput 2.",
                     v_show=("is_lightcone && !has_sed_data && !spec_ok",),
-                    style="font-size:0.72rem;color:#9ca3af;line-height:1.4;",
+                    style="font-size:0.72rem;color:#94a3b8;line-height:1.4;",
                 )
                 with v3.VBtnToggle(
                     v_model=("phot_view",),
                     mandatory=True,
                     v_show=("is_lightcone && has_sed_data",),
                     density="compact",
-                    color="#7FDBFF",
+                    color="#22d3ee",
                     style=(
                         "width:100%;height:auto;margin-bottom:8px;"
                         "display:flex;flex-wrap:wrap;"
@@ -3456,7 +3456,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             v3.VCheckbox(
                                 v_model=("photometry_visible",),
                                 label="Visible",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 hide_details=True,
                                 density="compact",
                                 classes="sage-show-hide",
@@ -3469,7 +3469,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 max=1.0,
                                 step=0.01,
                                 thumb_label=True,
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 hide_details=True,
                             )
                         with v3.VSheet(color="transparent", style=_FIELD):
@@ -3485,7 +3485,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 closable_chips=True,
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3514,17 +3514,17 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     # Spectrum of the selected galaxy (visage.sed.spectrum).
                     v3.VDivider(style="margin:14px 0 8px;")
                     v3.VLabel(
-                        "SPECTRUM",
+                        "Spectrum",
                         style=(
-                            "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
-                            "color:#7FDBFF;display:block;padding:2px 0 4px;"
+                            "font-size:0.85rem;font-weight:700;"
+                            "color:#22d3ee;display:block;padding:2px 0 4px;"
                         ),
                     )
                     html.Div(
                         "No spectra from SAGE26 here: run it with "
                         "MentariSEDOn 1 or 2 and MentariOutput 2.",
                         v_show=("!spec_ok",),
-                        style="font-size:0.7rem;color:#9ca3af;line-height:1.4;",
+                        style="font-size:0.7rem;color:#94a3b8;line-height:1.4;",
                     )
                     with html.Div(v_show=("spec_ok",)):
                         html.Div(
@@ -3536,7 +3536,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             "Make spectrum",
                             prepend_icon="mdi-chart-bell-curve",
                             block=True,
-                            color="#7FDBFF",
                             variant="tonal",
                             loading=("spec_busy",),
                             disabled=("nav_gal_idx === null",),
@@ -3549,17 +3548,17 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     v_show=("has_sed_data && phot_view === 'survey'",)
                 ):
                     v3.VLabel(
-                        "SURVEY CATALOGUE",
+                        "Survey catalogue",
                         style=(
-                            "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
-                            "color:#7FDBFF;display:block;padding:2px 0 4px;"
+                            "font-size:0.85rem;font-weight:700;"
+                            "color:#22d3ee;display:block;padding:2px 0 4px;"
                         ),
                     )
                     html.Div(
                         "This cone has no disk and bulge magnitudes in a "
                         "survey's detection band.",
                         v_show=("!survey_items.length",),
-                        style="font-size:0.7rem;color:#9ca3af;line-height:1.4;",
+                        style="font-size:0.7rem;color:#94a3b8;line-height:1.4;",
                     )
                     with html.Div(v_show=("survey_items.length",)):
                         with v3.VSheet(color="transparent", style=_FIELD):
@@ -3570,7 +3569,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 classes="sage-top-label",
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3581,7 +3580,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 label="Catalogue format",
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3589,7 +3588,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             "Export catalogue",
                             prepend_icon="mdi-table-arrow-down",
                             block=True,
-                            color="#7FDBFF",
                             variant="tonal",
                             loading=("survey_busy",),
                             click=ctrl.export_survey,
@@ -3609,7 +3607,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 "Make fibre spectra",
                                 prepend_icon="mdi-chart-bell-curve",
                                 block=True,
-                                color="#7FDBFF",
                                 variant="tonal",
                                 loading=("spec_busy",),
                                 click=ctrl.make_fibre_spectra,
@@ -3622,17 +3619,17 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     # Mock survey image: the cone as a telescope would see
                     # it (visage.sed.mock_image).
                     v3.VLabel(
-                        "MOCK IMAGE",
+                        "Mock image",
                         style=(
-                            "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
-                            "color:#7FDBFF;display:block;padding:2px 0 4px;"
+                            "font-size:0.85rem;font-weight:700;"
+                            "color:#22d3ee;display:block;padding:2px 0 4px;"
                         ),
                     )
                     html.Div(
                         "This cone has none of the survey filters a mock "
                         "image needs (e.g. SDSS gri, 2MASS, WISE, GALEX).",
                         v_show=("!mock_surveys.length",),
-                        style="font-size:0.7rem;color:#9ca3af;line-height:1.4;",
+                        style="font-size:0.7rem;color:#94a3b8;line-height:1.4;",
                     )
                     with html.Div(v_show=("mock_surveys.length",)):
                         with v3.VSheet(color="transparent", style=_FIELD):
@@ -3642,7 +3639,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 label="Survey",
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3653,7 +3650,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 label="Field",
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3662,7 +3659,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 v_model=("mock_noisy",),
                                 label="Add sky noise",
                                 disabled=("!mock_has_depth",),
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 hide_details=True,
                                 density="compact",
                             )
@@ -3678,7 +3675,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 disabled=("!mock_backgrounds.length",),
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3691,7 +3688,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 v3.VCheckbox(
                                     v_model=(model,),
                                     label=label,
-                                    color="#7FDBFF",
+                                    color="#22d3ee",
                                     hide_details=True,
                                     density="compact",
                                 )
@@ -3703,7 +3700,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             v3.VCheckbox(
                                 v_model=("mock_ics",),
                                 label="Add intracluster stars",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 hide_details=True,
                                 density="compact",
                             )
@@ -3714,7 +3711,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 label="Image format",
                                 hide_details=True,
                                 variant="outlined",
-                                color="#7FDBFF",
+                                color="#22d3ee",
                                 density="compact",
                                 menu_props=("{contentClass: 'sage-menu'}",),
                             )
@@ -3727,7 +3724,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             "Create mock image",
                             prepend_icon="mdi-telescope",
                             block=True,
-                            color="#7FDBFF",
                             variant="tonal",
                             loading=("mock_busy",),
                             click=ctrl.create_mock_image,
@@ -3759,10 +3755,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     ),
                 ):
                     html.Span(
-                        "CONSOLE",
+                        "Console",
                         style=(
                             "font-size:0.85rem;font-weight:700;"
-                            "letter-spacing:0.08em;color:#06b6d4;"
+                            "color:#22d3ee;"
                             "margin-right:4px;"
                         ),
                     )
@@ -3785,8 +3781,8 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 ": 'outlined'",
                             ),
                             color=(
-                                "console_active_id === c.id ? 'cyan' "
-                                ": '#6b7280'",
+                                "console_active_id === c.id ? '#22d3ee' "
+                                ": '#64748b'",
                             ),
                             click=(
                                 "trigger('console_switch_trigger', [c.id])"
@@ -3801,7 +3797,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             size="x-small",
                             density="compact",
                             variant="text",
-                            color="#6b7280",
+                            color="#64748b",
                             v_show=("consoles_list.length > 1",),
                             click=("trigger('console_close_trigger', [c.id])"),
                             style="min-width:18px;padding:0;height:22px;",
@@ -3811,7 +3807,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         size="x-small",
                         density="compact",
                         variant="outlined",
-                        color="cyan",
+                        color="#22d3ee",
                         click=ctrl.console_new,
                         title="New console",
                         style="min-width:24px;padding:0;height:22px;",
@@ -3825,14 +3821,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             "console_mode === 'terminal' ? 'flat' : 'outlined'",
                         ),
                         color=(
-                            "console_mode === 'terminal' ? 'cyan' : '#6b7280'",
+                            "console_mode === 'terminal' ? '#22d3ee' : '#64748b'",
                         ),
                         click=ctrl.console_mode_terminal,
                         title="Terminal",
                         style=(
                             "text-transform:none;font-size:0.62rem;"
                             "min-width:0;padding:0 6px;height:22px;"
-                            "font-family:monospace;margin-left:4px;"
+                            "font-variant-numeric:tabular-nums;margin-left:4px;"
                         ),
                     )
                     v3.VBtn(
@@ -3843,14 +3839,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             "console_mode === 'command' ? 'flat' : 'outlined'",
                         ),
                         color=(
-                            "console_mode === 'command' ? 'cyan' : '#6b7280'",
+                            "console_mode === 'command' ? '#22d3ee' : '#64748b'",
                         ),
                         click=ctrl.console_mode_sage,
                         title="SAGE command mode",
                         style=(
                             "text-transform:none;font-size:0.62rem;"
                             "min-width:0;padding:0 6px;height:22px;"
-                            "font-family:monospace;"
+                            "font-variant-numeric:tabular-nums;"
                         ),
                     )
 
@@ -3900,7 +3896,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     v3.VBtn(
                         "Pop-out",
                         variant="outlined",
-                        color=("console_popout_show ? 'cyan' : '#6b7280'",),
+                        color=("console_popout_show ? '#22d3ee' : '#64748b'",),
                         density="compact",
                         prepend_icon="mdi-dock-window",
                         click=ctrl.console_toggle_popout,
@@ -3924,7 +3920,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     style=(
                         "flex:1 1 0;min-height:0;overflow-y:auto;"
                         "padding:6px 8px;border:1px solid #1f2937;"
-                        "border-radius:4px;font-family:monospace;"
+                        "border-radius:4px;font-variant-numeric:tabular-nums;"
                         "font-size:0.7rem;line-height:1.4;"
                     ),
                 ):
@@ -3939,13 +3935,13 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         html.Div(
                             "{{ entry.cmd }}",
                             style=(
-                                "color:cyan;white-space:pre-wrap;"
-                                "font-family:monospace;"
+                                "color:#22d3ee;white-space:pre-wrap;"
+                                "font-variant-numeric:tabular-nums;"
                             ),
                         )
                         html.Div(
                             "{{ entry.out }}",
-                            style="color:#9ca3af;white-space:pre-wrap;",
+                            style="color:#94a3b8;white-space:pre-wrap;",
                         )
 
                 # Bottom block — input field and action buttons (command mode only).
@@ -3973,7 +3969,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             v3.VBtn(
                                 "Run",
                                 block=True,
-                                color="cyan",
                                 density="compact",
                                 prepend_icon="mdi-play",
                                 click=ctrl.console_submit,
@@ -3985,7 +3980,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 "Clear",
                                 block=True,
                                 variant="outlined",
-                                color="red",
                                 density="compact",
                                 prepend_icon="mdi-delete-sweep-outline",
                                 click=ctrl.console_clear,
@@ -3995,7 +3989,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "Pop-out",
                         block=True,
                         variant="outlined",
-                        color=("console_popout_show ? 'cyan' : '#6b7280'",),
+                        color=("console_popout_show ? '#22d3ee' : '#64748b'",),
                         density="compact",
                         prepend_icon="mdi-dock-window",
                         click=ctrl.console_toggle_popout,
@@ -4015,10 +4009,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 ),
             ):
                 v3.VLabel(
-                    "MEDIA LIBRARY",
+                    "Media library",
                     style=(
-                        "font-size:0.95rem;font-weight:700;letter-spacing:0.08em;"
-                        "color:#06b6d4;padding:4px 0 4px;display:block;"
+                        "font-size:0.95rem;font-weight:700;"
+                        "color:#22d3ee;padding:4px 0 4px;display:block;"
                         "flex-shrink:0;"
                     ),
                 )
@@ -4026,7 +4020,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     "Screenshots and movies from sage_library/ and "
                     "sage_outputs/ in your working directory.  Double-click a row to open as a floating viewer.",
                     style=(
-                        "font-size:0.6rem;color:#9ca3af;line-height:1.35;"
+                        "font-size:0.6rem;color:#94a3b8;line-height:1.35;"
                         "display:block;padding:0 0 4px;flex-shrink:0;"
                     ),
                 )
@@ -4066,7 +4060,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                     "{{ entry.folder }}",
                                     style=(
                                         "font-size:0.65rem;color:#cbd5e1;"
-                                        "font-weight:700;letter-spacing:0.04em;"
+                                        "font-weight:700;"
                                         "white-space:nowrap;overflow:hidden;"
                                         "text-overflow:ellipsis;"
                                     ),
@@ -4078,7 +4072,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 v_if=("entry.first_in_group",),
                                 style=(
                                     "font-size:0.6rem;color:#22d3ee;"
-                                    "letter-spacing:0.08em;font-weight:600;"
+                                    "font-weight:600;"
                                     "padding:4px 6px 2px 14px;"
                                     "background:#0d1117;"
                                 ),
@@ -4097,7 +4091,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                         "? 'mdi-movie-open-outline' "
                                         ": 'mdi-image-outline'",
                                     ),
-                                    color="cyan",
+                                    color="#22d3ee",
                                     size="small",
                                     style="flex-shrink:0;",
                                 )
@@ -4119,7 +4113,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                     html.Div(
                                         "{{ entry.ext.toUpperCase() }}"
                                         " · {{ entry.size_kb }} KB",
-                                        style="font-size:0.6rem;color:#6b7280;",
+                                        style="font-size:0.6rem;color:#64748b;",
                                     )
                                 v3.VBtn(
                                     icon="mdi-delete-outline",
@@ -4145,7 +4139,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "{{ library_files.length }} file"
                         "{{ library_files.length === 1 ? '' : 's' }}",
                         style=(
-                            "font-size:0.6rem;color:#6b7280;display:block;"
+                            "font-size:0.6rem;color:#64748b;display:block;"
                         ),
                     )
                     with v3.VRow(no_gutters=True, style="gap:6px;"):
@@ -4153,7 +4147,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             v3.VBtn(
                                 "Refresh",
                                 block=True,
-                                color="cyan",
+                                color="#22d3ee",
                                 density="compact",
                                 size="small",
                                 prepend_icon="mdi-refresh",
@@ -4164,7 +4158,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 "Close all",
                                 block=True,
                                 variant="outlined",
-                                color="red",
                                 density="compact",
                                 size="small",
                                 prepend_icon="mdi-close-circle-outline",
@@ -4209,12 +4202,12 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "margin-top:2px;",
                     )
                 _FSEC_HALO = (
-                    "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
+                    "font-size:0.85rem;font-weight:700;"
                     "flex-shrink:0;color:#c084fc;padding:2px 0 2px;display:block;"
                     "text-align:center;"
                 )
                 _FSEC_GAL = (
-                    "font-size:0.85rem;font-weight:700;letter-spacing:0.06em;"
+                    "font-size:0.85rem;font-weight:700;"
                     "flex-shrink:0;color:#FFD700;padding:2px 0 2px;display:block;"
                     "text-align:center;"
                 )
@@ -4285,7 +4278,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             items=(_titems,),
                             hide_details=True,
                             variant="outlined",
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                             disabled=(_toff,) if _toff else False,
                             classes="sage-right sage-sel-gal",
@@ -4309,7 +4302,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     clearable=True,
                     hide_details=True,
                     variant="outlined",
-                    color="cyan",
+                    color="#22d3ee",
                     density="compact",
                     menu_props=("{contentClass: 'sage-menu'}",),
                 )
@@ -4334,7 +4327,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "Go",
                         id="btn-find-id",
                         click=ctrl.find_id_go,
-                        color="cyan",
                         density="compact",
                         style="height:40px;",
                         classes="sage-main",
@@ -4342,7 +4334,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 html.Div(
                     "{{ find_note }}",
                     v_show=("find_note",),
-                    style="font-size:0.72rem;color:#9ca3af;padding:6px 2px;",
+                    style="font-size:0.72rem;color:#94a3b8;padding:6px 2px;",
                 )
                 # (The rest of the panel's height, for as many as fit.)
                 with html.Div(
@@ -4375,10 +4367,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
             ):
                 with html.Div(style="flex:1;min-height:0;overflow-y:auto;"):
                     v3.VLabel(
-                        "SCREENSHOT",
+                        "Screenshot",
                         style=(
-                            "font-size:0.95rem;font-weight:700;letter-spacing:0.08em;"
-                            "color:#06b6d4;padding:6px 0 8px;display:block;"
+                            "font-size:0.95rem;font-weight:700;"
+                            "color:#22d3ee;padding:6px 0 8px;display:block;"
                         ),
                     )
                     with html.Div(
@@ -4403,12 +4395,11 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 label=kind.upper(),
                                 density="compact",
                                 hide_details=True,
-                                color="cyan",
+                                color="#22d3ee",
                             )
                     v3.VBtn(
                         "Take Screenshot",
                         block=True,
-                        color="cyan",
                         density="compact",
                         prepend_icon="mdi-camera",
                         click=ctrl.take_screenshot,
@@ -4417,20 +4408,20 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     )
                     v3.VLabel(
                         "Saved to sage_outputs/session_*/ in your working directory",
-                        style="font-size:0.62rem;color:#6b7280;display:block;padding:6px 0 2px;",
+                        style="font-size:0.62rem;color:#64748b;display:block;padding:6px 0 2px;",
                     )
                     v3.VLabel(
                         "{{ last_screenshot ? 'Last: ' + last_screenshot : '' }}",
-                        style="font-size:0.6rem;color:#6b7280;display:block;word-break:break-all;",
+                        style="font-size:0.6rem;color:#64748b;display:block;word-break:break-all;",
                     )
 
                     v3.VDivider(style="margin:14px 0;")
 
                     v3.VLabel(
-                        "RECORD MOVIE",
+                        "Record movie",
                         style=(
-                            "font-size:0.95rem;font-weight:700;letter-spacing:0.08em;"
-                            "color:#06b6d4;padding:6px 0 8px;display:block;"
+                            "font-size:0.95rem;font-weight:700;"
+                            "color:#22d3ee;padding:6px 0 8px;display:block;"
                         ),
                     )
                     with html.Div(
@@ -4461,14 +4452,14 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             disabled=("recording_active",),
                             hide_details=True,
                             variant="outlined",
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                             menu_props=("{contentClass: 'sage-menu'}",),
                         )
                     v3.VLabel(
                         "FPS (output)  {{ '— ' + movie_fps }}",
                         classes="sage-select-head",
-                        style="font-size:0.6rem;color:#9ca3af;display:block;padding:4px 0 2px;",
+                        style="font-size:0.6rem;color:#94a3b8;display:block;padding:4px 0 2px;",
                     )
                     v3.VSlider(
                         v_model=("movie_fps",),
@@ -4476,7 +4467,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         max=60,
                         step=1,
                         thumb_label=True,
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                         hide_details=True,
                     )
@@ -4497,7 +4488,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         ),
                         hide_details=True,
                         variant="outlined",
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                         menu_props=("{contentClass: 'sage-menu'}",),
                     )
@@ -4529,7 +4520,7 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             menu_icon="mdi-chevron-down",
                             hide_details=True,
                             variant="outlined",
-                            color="cyan",
+                            color="#22d3ee",
                             density="compact",
                             menu_props=("{contentClass: 'sage-menu'}",),
                             **extra,
@@ -4548,13 +4539,13 @@ def build_navigation_panel(server, scene: Scene) -> None:
                                 label=name,
                                 density="compact",
                                 hide_details=True,
-                                color="cyan",
+                                color="#22d3ee",
                             )
                     v3.VCheckbox(
                         v_model=("movie_loop",),
                         label="Loop GIF forever",
                         v_show=("movie_formats.includes('gif')",),
-                        color="cyan",
+                        color="#22d3ee",
                         density="compact",
                         hide_details=True,
                         style="padding-top:4px;",
@@ -4567,7 +4558,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             v3.VBtn(
                                 "Start",
                                 block=True,
-                                color="red",
                                 density="compact",
                                 prepend_icon="mdi-record-circle-outline",
                                 click=ctrl.start_recording,
@@ -4579,7 +4569,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                             v3.VBtn(
                                 "Stop",
                                 block=True,
-                                color="#6b7280",
                                 density="compact",
                                 prepend_icon="mdi-stop",
                                 click=ctrl.stop_recording,
@@ -4592,9 +4581,9 @@ def build_navigation_panel(server, scene: Scene) -> None:
                         "{{ !recording_active ? 'Idle' : movie_capture === 'window' "
                         "? '● Recording the window' "
                         ": '● Recording — ' + recording_frames + ' frames' }}",
-                        style="font-size:0.6rem;color:#9ca3af;display:block;padding:10px 0 2px;",
+                        style="font-size:0.6rem;color:#94a3b8;display:block;padding:10px 0 2px;",
                     )
                     v3.VLabel(
                         "{{ last_movie ? 'Last: ' + last_movie : '' }}",
-                        style="font-size:0.6rem;color:#6b7280;display:block;word-break:break-all;padding:4px 0;",
+                        style="font-size:0.6rem;color:#64748b;display:block;word-break:break-all;padding:4px 0;",
                     )

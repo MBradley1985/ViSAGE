@@ -4,7 +4,6 @@ import numpy as np
 
 from visage.io.galaxy_reader import GalaxySnapshot
 
-
 # What a FOF group is (visage.utils.environment, after Van Kempen et al.
 # 2024): a cluster by its host halo's mass, otherwise by how many members
 # are at least BRIGHT_MSTAR -- a fixed mass, so the label doesn't change

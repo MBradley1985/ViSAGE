@@ -3,7 +3,6 @@
   "title": "Example Tour",
   "author": "ViSAGE",
   "description": "A short, self-contained demonstration story. It uses only whatever model is currently loaded and resolves snapshots / framing at runtime, so it works on any output: 'last' = z=0, 'box' = frame the whole box. Copy this file and edit it to build your own.",
-  "theme": "dos_blue",
   "requirements": {},
   "scenes": [
     {

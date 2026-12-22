@@ -103,7 +103,7 @@ def test_overlays_chrome_models_round_trip():
 
 def test_empty_optional_fields_omitted():
     d = Scene(id="bare").to_dict()
-    for k in ("overlays", "chrome", "models", "target", "theme"):
+    for k in ("overlays", "chrome", "models", "target"):
         assert k not in d
 
 

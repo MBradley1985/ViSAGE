@@ -1,10 +1,34 @@
-/* Loaded via server.enable_module so it lands in the page <head> and
+/* ViSAGE's one look, on every page (Explore, Launch Mode, the HPC page).
+   Loaded via server.enable_module so it lands in the page <head> and
    applies to root-level selectors that Vue template CSS cannot reach. */
 
-/* --v-theme-surface resolves to 0,0,170 (DOS blue) despite theme config.
-   Override the CSS custom property directly so VAppBar background is black. */
+/* One font: Space Grotesk, shipped with ViSAGE (no web font service, so
+   it works offline on HPC nodes too). Every element takes its parent's,
+   so an inline monospace (numbers, code) still reaches its children;
+   icons, the terminal and equations keep their own. */
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 300 700;
+    font-display: swap;
+    src: url('fonts/SpaceGrotesk-wght.woff2') format('woff2');
+}
+html,
+body,
+.v-application {
+    font-family: 'Space Grotesk', 'Segoe UI', system-ui, -apple-system, sans-serif !important;
+}
+.v-application *:not(.v-icon):not(.mdi):not([class*="mdi-"]):not(.xterm *):not(.katex):not(.katex *) {
+    font-family: inherit;
+}
+
+:root {
+    --sage-cyan: #22d3ee;
+}
+
+/* Black behind everything (VAppBar would otherwise take the surface). */
 :root,
-.v-theme--dos_blue {
+.v-theme--sage {
     --v-theme-surface: 0, 0, 0 !important;
     --v-theme-background: 0, 0, 0 !important;
 }
@@ -88,7 +112,7 @@ body,
 .sel-hero {
     background: radial-gradient(
         120% 130% at 12% 0%,
-        rgba(6, 182, 212, 0.34),
+        rgba(34, 211, 238, 0.34),
         rgba(0, 0, 0, 0) 62%
     );
 }
@@ -626,11 +650,11 @@ body,
 }
 
 /* ── Panel controls ────────────────────────────────────────────────
-   One look for the panels and the info card; the toolbar and rail keep
-   their own.  Controls are solid: only a disabled one is dimmed.
+   One look for the panels, the info card and dialogs (.sage-dialog); the
+   toolbar and rail keep their own.  Controls are solid: only a disabled one is dimmed.
    Buttons: helpers by default, .sage-main and .sage-danger as tagged. */
 
-:is(.sage-panel, #sel-card) .v-btn:where(:not(.v-btn--icon):not(.v-btn-toggle .v-btn)) {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn:where(:not(.v-btn--icon):not(.v-btn-toggle .v-btn)) {
     height: 28px !important;
     min-height: 28px !important;
     padding: 0 10px;
@@ -645,37 +669,37 @@ body,
     box-shadow: none !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn .v-btn__overlay,
-:is(.sage-panel, #sel-card) .v-btn .v-btn__underlay {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn .v-btn__overlay,
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn .v-btn__underlay {
     opacity: 0 !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn:where(:not(.v-btn--icon):not(.v-btn-toggle .v-btn)):hover {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn:where(:not(.v-btn--icon):not(.v-btn-toggle .v-btn)):hover {
     border-color: rgba(255, 255, 255, 0.45) !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn.sage-main:not(.v-btn--icon),
-:is(.sage-panel, #sel-card) .v-btn.sage-danger:not(.v-btn--icon) {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn.sage-main:not(.v-btn--icon),
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn.sage-danger:not(.v-btn--icon) {
     height: 34px !important;
     min-height: 34px !important;
     border-radius: 10px !important;
     font-size: 13px !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn.sage-main:not(.v-btn--icon) {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn.sage-main:not(.v-btn--icon) {
     background: #22d3ee !important;
     border-color: transparent !important;
     color: #04121a !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn.sage-danger:not(.v-btn--icon) {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn.sage-danger:not(.v-btn--icon) {
     background: #7f1d1d !important;
     border-color: transparent !important;
     color: #fee2e2 !important;
 }
 
 /* Small buttons: zooms, tabs, modes.  Filled when chosen. */
-:is(.sage-panel, #sel-card) .v-btn.v-btn--size-x-small:not(.v-btn--icon) {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn.v-btn--size-x-small:not(.v-btn--icon) {
     height: 26px !important;
     min-height: 26px !important;
     min-width: 0 !important;
@@ -683,7 +707,7 @@ body,
     font-size: 12px !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn.v-btn--size-x-small.v-btn--variant-flat,
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn.v-btn--size-x-small.v-btn--variant-flat,
 #sel-card .sel-actions .v-btn.v-btn--variant-flat {
     background: #22d3ee !important;
     border-color: transparent !important;
@@ -695,7 +719,7 @@ body,
     min-height: 30px !important;
 }
 
-:is(.sage-panel, #sel-card) .v-btn--disabled {
+:is(.sage-panel, #sel-card, .sage-dialog) .v-btn--disabled {
     opacity: 0.45 !important;
 }
 
@@ -1085,7 +1109,7 @@ body,
 
 .sage-file-head {
     padding: 8px 0 2px;
-    color: #9ca3af;
+    color: #94a3b8;
     font-size: 0.72rem;
     text-align: left;
 }

@@ -187,7 +187,7 @@ def build_info_panel(server, scene: Scene) -> None:
     v3.VLabel(
         ("pick_info",),
         style=(
-            "font-size:0.75rem; font-family:monospace;"
-            " color:#9ca3af; padding:0 12px; line-height:36px;"
+            "font-size:0.75rem; font-variant-numeric:tabular-nums;"
+            " color:#94a3b8; padding:0 12px; line-height:36px;"
         ),
     )

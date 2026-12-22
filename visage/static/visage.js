@@ -22,9 +22,9 @@
     document.addEventListener('click', function (e) {
       var btn = e.target.closest('.sage-step-btn');
       if (!btn) return;
-      btn.style.color = 'cyan';
+      btn.style.color = '#22d3ee';
       var icon = btn.querySelector('.mdi');
-      if (icon) icon.style.color = 'cyan';
+      if (icon) icon.style.color = '#22d3ee';
       clearTimeout(btn._flashTimer);
       btn._flashTimer = setTimeout(function () {
         btn.style.color = 'white';
@@ -452,7 +452,7 @@
   (function hdLabelStyles() {
     var css = document.createElement('style');
     css.textContent =
-      '#hd-labels{font-family:Roboto,sans-serif}' +
+      '#hd-labels{font-family:inherit}' +
       '.hd-mark{position:absolute;width:0;height:0}' +
       '.hd-bubble{position:relative;display:inline-flex;align-items:center;justify-content:center;' +
         'box-sizing:border-box;padding:0 6px;border-radius:999px;font-weight:500;line-height:1;' +
@@ -465,7 +465,7 @@
         'align-items:flex-start;gap:10px 0;text-align:center;' +
         'text-shadow:0 0 6px rgba(0,0,0,0.95),0 0 2px rgba(0,0,0,0.9)}' +
       '.hd-key-block{width:var(--hd-block-w,250px);padding:0 6px;box-sizing:border-box}' +
-      '.hd-key-cat{font-size:11px;font-weight:500;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:6px}' +
+      '.hd-key-cat{font-size:11px;font-weight:500;margin-bottom:6px}' +
       '.hd-key-item{margin-bottom:8px}' +
       '.hd-key-item.hd-off{opacity:0.38}' +
       '.hd-key-name{display:flex;align-items:center;justify-content:center;gap:8px;' +
@@ -568,14 +568,14 @@
       var d = document.createElement('div');
       d.id = 'visage-relaunch';
       d.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#000;' +
-        'overflow:hidden;font-family:Roboto,system-ui,sans-serif;color:#fff;';
+        'overflow:hidden;font-family:inherit;color:#fff;';
       var cv = document.createElement('canvas');
       cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
       var text = document.createElement('div');
       text.style.cssText = 'position:absolute;left:0;right:0;top:50%;' +
         'transform:translateY(-50%);padding:0 24px;text-align:center;';
       var over = document.createElement('div');
-      over.style.cssText = 'font-size:0.8rem;letter-spacing:0.14em;' +
+      over.style.cssText = 'font-size:0.8rem;' +
         'color:#94a3b8;margin-bottom:6px;';
       over.textContent = 'OPENING';
       var t = document.createElement('div');
@@ -1048,7 +1048,7 @@
       var term = new Terminal({
         theme: {
           background: '#000000', foreground: '#ffffff',
-          cursor: '#06b6d4', selectionBackground: 'rgba(6,182,212,0.25)',
+          cursor: '#22d3ee', selectionBackground: 'rgba(34, 211, 238,0.25)',
         },
         fontSize: _wizFontFor(container),
         fontFamily: '"Menlo","Monaco","Consolas","DejaVu Sans Mono",monospace',
@@ -1399,7 +1399,7 @@
       (it.cells || []).forEach(function (c) {
         var cell = document.createElement('div');
         cell.style.cssText =
-          'cursor:pointer;border:1px solid #06b6d4;border-radius:8px;' +
+          'cursor:pointer;border:1px solid #22d3ee;border-radius:8px;' +
           'overflow:hidden;background:rgba(8,12,20,0.72);' +
           'display:flex;flex-direction:column;transition:transform .12s;';
         cell.onmouseenter = function () { cell.style.transform = 'scale(1.04)'; };

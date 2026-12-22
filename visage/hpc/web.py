@@ -293,7 +293,7 @@ def build(server, page: HpcPage) -> None:
                     style=(
                         "border:1px solid rgba(255,255,255,0.16);"
                         "border-radius:16px;padding:14px 16px;"
-                        "font-family:monospace;font-size:0.78rem;"
+                        "font-variant-numeric:tabular-nums;font-size:0.78rem;"
                         "color:#94a3b8;white-space:pre-wrap;"
                     ),
                 ):
@@ -380,7 +380,8 @@ def build(server, page: HpcPage) -> None:
                                 "border:'1px solid ' + (o === hpc_q.default "
                                 "? '#22d3ee' : 'rgba(255,255,255,0.22)'),"
                                 "background: o === hpc_q.default "
-                                "? '#0e7490' : '#0b1220',color:'#fff'}",
+                                "? '#22d3ee' : '#0b1220',"
+                                "color: o === hpc_q.default ? '#04121a' : '#fff'}",
                             ),
                         )
                     with html.Div(
@@ -396,7 +397,7 @@ def build(server, page: HpcPage) -> None:
                                 "flex:1;height:38px;padding:0 12px;"
                                 "border-radius:10px;background:#0b1220;"
                                 "border:1px solid rgba(255,255,255,0.3);"
-                                "color:#fff;font-family:monospace;"
+                                "color:#fff;font-variant-numeric:tabular-nums;"
                                 "font-size:0.9rem;outline:none;"
                             ),
                         )
@@ -405,7 +406,7 @@ def build(server, page: HpcPage) -> None:
                             classes="wiz-big",
                             click=(ctrl.hpc_reply, "[hpc_answer]"),
                             style=btn
-                            + "background:#0e7490;border-color:#22d3ee;",
+                            + "background:#22d3ee;border-color:#22d3ee;color:#04121a;",
                         ):
                             html.Span("OK")
                     with html.Div(style="display:flex;"):

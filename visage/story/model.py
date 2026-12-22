@@ -29,7 +29,6 @@ class Scene:
     caption: str = ""
     # int (absolute) or symbolic "first"/"last"/"40%" — resolved per model.
     snap_num: int | str = 0
-    theme: str | None = None  # None → inherit story theme
 
     # Camera pose: explicit dict {position, focal_point, up} OR the string
     # "box"/"reset" to frame the whole box (box-size aware → portable).
@@ -81,8 +80,6 @@ class Scene:
         }
         if self.hold:
             d["hold"] = True
-        if self.theme is not None:
-            d["theme"] = self.theme
         if self.target is not None:
             d["target"] = deepcopy(self.target)
         if self.overlays:
@@ -100,7 +97,6 @@ class Scene:
             title=d.get("title", ""),
             caption=d.get("caption", ""),
             snap_num=d.get("snap_num", 0),  # int or symbolic str
-            theme=d.get("theme"),
             camera=deepcopy(d.get("camera", {})),
             state=deepcopy(d.get("state", {})),
             focus=deepcopy(d.get("focus", {"kind": "none"})),
@@ -131,7 +127,6 @@ class Story:
     scenes: list[Scene]
     author: str = ""
     description: str = ""
-    theme: str = "dos_blue"
     requirements: dict[str, Any] = field(default_factory=dict)
     # Start playback automatically on enter (e.g. a title scene that flies
     # through the box until the presenter clicks Next).
@@ -186,7 +181,6 @@ class Story:
             "title": self.title,
             "author": self.author,
             "description": self.description,
-            "theme": self.theme,
             "requirements": deepcopy(self.requirements),
             "autoplay": self.autoplay,
             "scenes": [s.to_dict() for s in self.scenes],
@@ -200,7 +194,6 @@ class Story:
             title=d.get("title", "Untitled Story"),
             author=d.get("author", ""),
             description=d.get("description", ""),
-            theme=d.get("theme", "dos_blue"),
             requirements=deepcopy(d.get("requirements", {})),
             autoplay=bool(d.get("autoplay", False)),
             schema_version=int(d.get("schema_version", SCHEMA_VERSION)),

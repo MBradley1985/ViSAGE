@@ -23,7 +23,7 @@ def build_pso_gallery(server) -> None:
         style=(
             "position:fixed;top:0;right:0;bottom:0;z-index:60;"
             "width:min(46vw,720px);background:#05050a;"
-            "border-left:2px solid #06b6d4;"
+            "border-left:2px solid #22d3ee;"
             "display:flex;flex-direction:column;"
         ),
     ):
@@ -31,25 +31,25 @@ def build_pso_gallery(server) -> None:
         with html.Div(
             style=(
                 "display:flex;align-items:center;gap:10px;"
-                "padding:10px 14px;border-bottom:1px solid #06b6d4;"
+                "padding:10px 14px;border-bottom:1px solid #22d3ee;"
                 "flex-shrink:0;"
             ),
         ):
-            v3.VIcon("mdi-chart-scatter-plot", color="#06b6d4")
+            v3.VIcon("mdi-chart-scatter-plot", color="#22d3ee")
             html.Span(
                 "PSO Live Plots",
-                style="color:#06b6d4;font-weight:700;letter-spacing:0.06em;",
+                style="color:#22d3ee;font-weight:700;",
             )
             html.Span(
                 "({{ (pso_plots || []).length }})",
-                style="color:#9ca3af;font-size:0.8rem;",
+                style="color:#94a3b8;font-size:0.8rem;",
             )
             v3.VSpacer()
             v3.VBtn(
                 icon="mdi-close",
                 variant="text",
                 size="small",
-                color="#9ca3af",
+                color="#94a3b8",
                 title="Hide gallery",
                 click="pso_gallery_show = false",
             )
@@ -66,15 +66,15 @@ def build_pso_gallery(server) -> None:
                 "Waiting for plots…",
                 v_show=("!pso_plots || pso_plots.length === 0",),
                 style=(
-                    "grid-column:1/-1;color:#6b7280;"
-                    "padding:24px;text-align:center;font-family:monospace;"
+                    "grid-column:1/-1;color:#64748b;"
+                    "padding:24px;text-align:center;font-variant-numeric:tabular-nums;"
                 ),
             )
             with html.Div(
                 v_for="p in pso_plots",
                 key="p.name",
                 style=(
-                    "border:1px solid #374151;background:#000000;"
+                    "border:1px solid #334155;background:#000000;"
                     "display:flex;flex-direction:column;"
                 ),
             ):
@@ -85,8 +85,8 @@ def build_pso_gallery(server) -> None:
                 html.Span(
                     "{{ p.name }}",
                     style=(
-                        "color:#9ca3af;font-size:0.7rem;"
+                        "color:#94a3b8;font-size:0.7rem;"
                         "padding:4px 6px;text-align:center;"
-                        "font-family:monospace;word-break:break-all;"
+                        "font-variant-numeric:tabular-nums;word-break:break-all;"
                     ),
                 )

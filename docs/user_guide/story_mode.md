@@ -46,7 +46,6 @@ output is loaded.
   "title": "My Talk",
   "author": "Me",
   "description": "Shown as the subtitle in the story menu.",
-  "theme": "dos_blue",
   "requirements": {},
   "autoplay": true,
   "scenes": [ ... ]
@@ -56,7 +55,6 @@ output is loaded.
 | Field | Meaning |
 |---|---|
 | `title` | Story name in the menu; also the identity used when a local story overrides a bundled one. |
-| `theme` | UI theme applied for the whole story (scenes may override with their own `theme`). |
 | `requirements` | Optional sandbox hints: `{"models": [...]}` names the model(s) the story was authored against; `{"snapshots": [..]}` or `{"snapshots": {"from": a, "to": b}}` lists snapshots to preload. Omit for a portable story. |
 | `autoplay` | Start playback on entry, so a title scene's motion runs without pressing Play. |
 

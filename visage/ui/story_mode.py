@@ -19,7 +19,7 @@ from visage.story.engine import StoryPlayer
 
 # Theme-neutral HUD styling so the overlay reads on any palette.
 _HUD_BG = (
-    "background:rgba(8,12,20,0.86);border:1px solid #06b6d4;"
+    "background:rgba(8,12,20,0.86);border:1px solid #22d3ee;"
     "color:#e2e8f0;backdrop-filter:blur(2px);"
 )
 
@@ -145,7 +145,7 @@ def build_story_button(server) -> None:
                 icon="mdi-book-open-page-variant-outline",
                 variant="text",
                 density="compact",
-                color=("story_active ? 'cyan' : 'white'",),
+                color=("story_active ? '#22d3ee' : 'white'",),
                 title="Story Mode",
                 v_bind="props",
                 click=ctrl.story_refresh,
@@ -153,7 +153,7 @@ def build_story_button(server) -> None:
             )
         with v3.VList(density="compact", bg_color="transparent"):
             v3.VListSubheader(
-                "STORY MODE", style="color:#06b6d4;font-size:0.65rem;"
+                "Story Mode", style="color:#22d3ee;font-size:0.65rem;"
             )
             # One item per discovered story.
             with v3.VListItem(
@@ -162,7 +162,7 @@ def build_story_button(server) -> None:
                 title=("s.title",),
                 subtitle=("s.subtitle",),
                 click=(ctrl.story_open, "[s.index]"),
-                color="cyan",
+                color="#22d3ee",
                 density="compact",
             ):
                 with v3.Template(v_slot_prepend=True):
@@ -181,7 +181,7 @@ def build_story_button(server) -> None:
                 subtitle="Screenshot every scene for the menu grid",
                 prepend_icon="mdi-camera-burst",
                 click=ctrl.story_capture_thumbs,
-                color="cyan",
+                color="#22d3ee",
                 density="compact",
                 v_show=("story_active",),
             )
@@ -280,8 +280,8 @@ def build_story_hud(server) -> None:
             v3.VChip(
                 "{{ story_scene_index }} / {{ story_scene_count }}",
                 size="x-small",
-                color="cyan",
-                style="font-family:monospace;",
+                color="#22d3ee",
+                style="font-variant-numeric:tabular-nums;",
             )
             html.Span(
                 "{{ story_scene_title }}",
@@ -322,7 +322,7 @@ def build_story_hud(server) -> None:
                 icon="mdi-pause",
                 variant="text",
                 density="compact",
-                color="cyan",
+                color="#22d3ee",
                 title="Pause (hand back control)",
                 v_show=("story_playing",),
                 click=ctrl.story_pause,

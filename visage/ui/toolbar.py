@@ -1254,7 +1254,7 @@ def build_toolbar(server, scene: Scene) -> None:
         size="small",
         color="#FFD700",
         prepend_icon="mdi-database-clock-outline",
-        style="font-family:monospace;margin-right:10px;",
+        style="font-variant-numeric:tabular-nums;margin-right:10px;",
     )
 
     # Transport controls — leftmost of the right-hand cluster.
@@ -1267,7 +1267,7 @@ def build_toolbar(server, scene: Scene) -> None:
         v3.VBtn(
             icon="mdi-swap-horizontal",
             click=ctrl.toggle_reverse,
-            color=("is_reverse ? 'cyan' : 'white'",),
+            color=("is_reverse ? '#22d3ee' : 'white'",),
             title="Reverse direction",
         )
         v3.VBtn(icon="mdi-play", click=ctrl.play, color="white")
@@ -1281,7 +1281,7 @@ def build_toolbar(server, scene: Scene) -> None:
         v3.VBtn(
             icon="mdi-repeat",
             click=ctrl.toggle_repeat,
-            color=("is_repeat ? 'cyan' : 'white'",),
+            color=("is_repeat ? '#22d3ee' : 'white'",),
             title="Loop",
         )
 
@@ -1302,7 +1302,7 @@ def build_toolbar(server, scene: Scene) -> None:
             step=1,
             thumb_label=False,
             hide_details=True,
-            color="cyan",
+            color="#22d3ee",
             density="compact",
         )
     with html.Button(
@@ -1324,7 +1324,7 @@ def build_toolbar(server, scene: Scene) -> None:
         variant=("hd_active ? 'flat' : 'outlined'",),
         density="compact",
         click=ctrl.toggle_hd_gas,
-        color=("hd_active ? 'cyan' : 'white'",),
+        color=("hd_active ? '#22d3ee' : 'white'",),
         loading=("hd_building",),
         disabled=(
             "hd_building || !hd_available "
@@ -1361,5 +1361,3 @@ def build_toolbar(server, scene: Scene) -> None:
     @ctrl.set("close_app")
     def on_close_app():
         asyncio.ensure_future(server.stop())
-
-    # (theme selector removed — DOS Blue is the only palette)

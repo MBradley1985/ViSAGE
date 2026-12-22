@@ -17,8 +17,7 @@ from visage.scene.shape_drag import ShapeDrag
 from visage.utils import regions
 
 _HEAD = (
-    "font-size:0.72rem;font-weight:700;letter-spacing:0.05em;"
-    "color:#7FDBFF;padding:18px 0 10px;"
+    "font-size:0.72rem;font-weight:700;" "color:#22d3ee;padding:18px 0 10px;"
 )
 _ROW = "display:flex;gap:8px;margin-bottom:12px;"
 _SHAPES = ("sphere", "box", "slice")
@@ -37,7 +36,7 @@ _GEOMETRY = (
     "slice_depth",
     "slice_thickness",
 )
-_COLOUR = "cyan"
+_COLOUR = "#22d3ee"
 
 
 def _active(scene):
@@ -550,7 +549,7 @@ def tab(ctrl) -> None:
         [(s.title(), s) for s in _SHAPES],
     )
     with html.Div(v_show=("region_shape === 'sphere'",)):
-        html.Div("CENTRE", style=_HEAD)
+        html.Div("Centre", style=_HEAD)
         with html.Div(classes="sage-xyz", style=_ROW):
             for a in "xyz":
                 _field(f"nav_{a}", a.upper())
@@ -560,7 +559,7 @@ def tab(ctrl) -> None:
             _field("nav_distance", "Radius (h^-1 Mpc)")
     with html.Div(v_show=("region_shape === 'box'",)):
         with html.Div(v_show=("!box_minmax",)):
-            html.Div("CENTRE", style=_HEAD)
+            html.Div("Centre", style=_HEAD)
             with html.Div(classes="sage-xyz", style=_ROW):
                 for a in "xyz":
                     _box_axis_field(a, True)
@@ -582,7 +581,7 @@ def tab(ctrl) -> None:
             "slice_axis",
             [("X", "x"), ("Y", "y"), ("Z", "z"), ("Camera", "camera")],
         )
-        html.Div("POSITION", style=_HEAD)
+        html.Div("Position", style=_HEAD)
         v3.VSlider(
             v_model=("slice_depth",),
             min=("slice_lo",),
@@ -652,7 +651,7 @@ def tab(ctrl) -> None:
         html.Span(
             "{{ s.name }}",
             click=(ctrl.region_load, "[s.name]"),
-            style="flex:1;cursor:pointer;color:#7FDBFF;",
+            style="flex:1;cursor:pointer;color:#22d3ee;",
             title="Show this region",
         )
         html.Span("{{ s.count.toLocaleString() }}", style="color:#8b95a5;")

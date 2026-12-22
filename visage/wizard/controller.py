@@ -119,9 +119,9 @@ _ANSI_FG = {
     "33": "#f59e0b",
     "34": "#60a5fa",
     "35": "#a855f7",
-    "36": "#06b6d4",
+    "36": "#22d3ee",
     "37": "#e2e8f0",
-    "90": "#6b7280",
+    "90": "#64748b",
     "91": "#f87171",
     "92": "#4ade80",
     "93": "#fbbf24",
@@ -932,13 +932,13 @@ def _apply_params(text: str, params: list[dict], kind: str) -> str:
 
 
 _KIND_COLORS = {
-    "title": "#06b6d4",
+    "title": "#22d3ee",
     "ok": "#22c55e",
     "warn": "#f59e0b",
     "err": "#ef4444",
-    "cmd": "#06b6d4",
-    "out": "#9ca3af",
-    "sep": "#374151",
+    "cmd": "#22d3ee",
+    "out": "#94a3b8",
+    "sep": "#334155",
     "info": "#e2e8f0",
 }
 

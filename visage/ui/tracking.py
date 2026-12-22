@@ -464,7 +464,7 @@ def tab(ctrl) -> None:
                 v_model=("track_kind",),
                 mandatory=True,
                 density="compact",
-                color="cyan",
+                color="#22d3ee",
                 variant="outlined",
                 divided=True,
                 disabled=("track_busy",),
@@ -492,7 +492,7 @@ def tab(ctrl) -> None:
                 items=("track_framings",),
                 label="Framing",
                 classes="sage-right sage-sel-cyan",
-                color="cyan",
+                color="#22d3ee",
                 density="compact",
                 hide_details=True,
                 variant="outlined",
@@ -504,7 +504,7 @@ def tab(ctrl) -> None:
                 v_show=("track_framing !== 'box'",),
                 style=(
                     "display:flex;align-items:center;gap:4px;padding:4px 0;"
-                    "font-size:0.72rem;color:#9ca3af;"
+                    "font-size:0.72rem;color:#94a3b8;"
                 ),
             ):
                 html.Span(
@@ -520,7 +520,9 @@ def tab(ctrl) -> None:
                         variant=(
                             "track_zoom === z.value ? 'flat' : 'outlined'",
                         ),
-                        color=("track_zoom === z.value ? 'cyan' : '#cbd5e1'",),
+                        color=(
+                            "track_zoom === z.value ? '#22d3ee' : '#cbd5e1'",
+                        ),
                         disabled=("track_busy",),
                         click="track_zoom = z.value",
                         style="min-width:0;flex:none;",
@@ -538,14 +540,14 @@ def tab(ctrl) -> None:
                         classes=kind,
                         density="compact",
                         hide_details=True,
-                        color="cyan",
+                        color="#22d3ee",
                         disabled=("track_busy",),
                     )
             html.Div(
                 "{{ track_status }}",
                 v_show=("track_status",),
                 style=(
-                    "font-size:0.72rem;color:#9ca3af;padding-top:8px;"
+                    "font-size:0.72rem;color:#94a3b8;padding-top:8px;"
                     "text-align:left;"
                 ),
             )
@@ -564,7 +566,6 @@ def tab(ctrl) -> None:
                 v_show=("!track_busy",),
                 block=True,
                 variant="outlined",
-                color="cyan",
                 density="compact",
                 prepend_icon="mdi-map-marker-path",
                 disabled=("!sel_active",),
@@ -573,13 +574,12 @@ def tab(ctrl) -> None:
             )
             with html.Div(v_show=("track_busy",)):
                 v3.VProgressLinear(
-                    model_value=("track_percent",), color="cyan", height=4
+                    model_value=("track_percent",), color="#22d3ee", height=4
                 )
                 v3.VBtn(
                     "Stop",
                     block=True,
                     variant="text",
-                    color="#ef4444",
                     density="compact",
                     click=ctrl.track_stop,
                     classes="sage-danger",
@@ -597,13 +597,12 @@ def tab(ctrl) -> None:
                             label=name,
                             density="compact",
                             hide_details=True,
-                            color="cyan",
+                            color="#22d3ee",
                         )
                 v3.VBtn(
                     "Save movie",
                     block=True,
                     variant="outlined",
-                    color="cyan",
                     density="compact",
                     disabled=("track_saving || !movie_formats.length",),
                     click=ctrl.track_save,
@@ -613,7 +612,6 @@ def tab(ctrl) -> None:
                     "Leave track",
                     block=True,
                     variant="text",
-                    color="#ef4444",
                     density="compact",
                     click=ctrl.track_leave,
                     classes="sage-danger",
@@ -622,7 +620,7 @@ def tab(ctrl) -> None:
                     "{{ track_saved }}",
                     v_show=("track_saved",),
                     style=(
-                        "font-size:0.7rem;color:#9ca3af;padding-top:6px;"
+                        "font-size:0.7rem;color:#94a3b8;padding-top:6px;"
                         "text-align:left;word-break:break-all;"
                     ),
                 )

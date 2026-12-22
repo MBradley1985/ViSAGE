@@ -11,10 +11,7 @@ _COL = (
     "background:#070b14;border:1px solid #1e293b;border-radius:14px;"
     "padding:12px;min-height:0;overflow-y:auto;"
 )
-_LAB = (
-    "font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;"
-    "color:#94a3b8;"
-)
+_LAB = "font-size:0.7rem;" "color:#94a3b8;"
 _CHIP = (
     "{padding:'7px 12px',borderRadius:'10px',fontSize:'0.85rem',"
     "border: it.on ? '1px solid " + ACCENT + "' : '1px solid #2a3546',"
@@ -177,7 +174,6 @@ def _pipeline(choose):
                         "{{ st.title }}",
                         style=(
                             f"color:{ACCENT};font-size:0.72rem;font-weight:700;"
-                            "letter-spacing:0.08em;text-transform:uppercase;"
                         ),
                     )
                     html.Span(
@@ -264,7 +260,7 @@ def _inspector(choose):
             html.Div(
                 "{{ wiz_mb.sel.code }}",
                 style=(
-                    "font-family:Menlo,monospace;font-size:0.75rem;"
+                    "font-variant-numeric:tabular-nums;font-size:0.75rem;"
                     "color:#a5f3f0;word-break:break-all;"
                 ),
             )
@@ -330,7 +326,7 @@ def _inspector(choose):
                             "width:96px;text-align:right;border-radius:7px;"
                             "border:1px solid #2a3546;background:#000;"
                             "color:#e2e8f0;padding:4px 8px;"
-                            "font-family:Menlo,monospace;font-size:0.8rem;"
+                            "font-variant-numeric:tabular-nums;font-size:0.8rem;"
                         ),
                     )
                 html.Span(

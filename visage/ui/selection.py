@@ -113,7 +113,7 @@ def selection_card(server) -> None:
                 )
                 html.Div(
                     "{{ sel_sub }}",
-                    style="font-size:0.78rem;color:#9ca3af;margin-top:2px;",
+                    style="font-size:0.78rem;color:#94a3b8;margin-top:2px;",
                 )
                 html.Span(
                     "{{ sel_badge }}",
@@ -142,7 +142,7 @@ def selection_card(server) -> None:
                 density="compact",
                 divided=True,
                 variant="outlined",
-                color="cyan",
+                color="#22d3ee",
                 style="height:26px;",
             ):
                 v3.VBtn(
@@ -170,7 +170,6 @@ def selection_card(server) -> None:
                 "Go",
                 size="small",
                 variant="tonal",
-                color="cyan",
                 click=ctrl.sel_go,
                 title="Fly to it (10 h^-1 Mpc; in HD, to it in close-up)",
                 classes="sage-main",
@@ -179,14 +178,14 @@ def selection_card(server) -> None:
                 "Isolate",
                 size="small",
                 variant=("isolate_active ? 'flat' : 'outlined'",),
-                color=("isolate_active ? 'cyan' : '#cbd5e1'",),
+                color=("isolate_active ? '#22d3ee' : '#cbd5e1'",),
                 click=ctrl.toggle_isolate,
             )
             v3.VBtn(
                 "HD",
                 size="small",
                 variant=("hd_active ? 'flat' : 'outlined'",),
-                color=("hd_active ? 'cyan' : '#cbd5e1'",),
+                color=("hd_active ? '#22d3ee' : '#cbd5e1'",),
                 loading=("hd_building",),
                 disabled=("!hd_available",),
                 click=ctrl.toggle_hd,
@@ -252,7 +251,7 @@ def selection_card(server) -> None:
                     icon=icon,
                     size="x-small",
                     variant="text",
-                    color="cyan",
+                    color="#22d3ee",
                     click=fn,
                     title=tip,
                     disabled=(dis,),
@@ -263,7 +262,7 @@ def selection_card(server) -> None:
                 v_show=("hd_active && sel_kind !== 'halo'",),
                 size="x-small",
                 variant="text",
-                color="cyan",
+                color="#22d3ee",
                 click="hd_labels_on = !hd_labels_on",
                 title="Components: label the parts of this galaxy",
             )
@@ -271,7 +270,7 @@ def selection_card(server) -> None:
         with html.Div(
             style=(
                 "display:flex;align-items:center;gap:4px;padding:0 12px 6px;"
-                "font-size:0.72rem;color:#9ca3af;flex-shrink:0;"
+                "font-size:0.72rem;color:#94a3b8;flex-shrink:0;"
             ),
         ):
             html.Span("Zoom (h^-1 Mpc)", style="margin-right:4px;")
@@ -284,7 +283,7 @@ def selection_card(server) -> None:
                     label,
                     size="x-small",
                     variant=(f"sel_zoom === {label} ? 'flat' : 'outlined'",),
-                    color=(f"sel_zoom === {label} ? 'cyan' : '#cbd5e1'",),
+                    color=(f"sel_zoom === {label} ? '#22d3ee' : '#cbd5e1'",),
                     click=fn,
                     style="min-width:0;",
                 )
@@ -293,7 +292,7 @@ def selection_card(server) -> None:
                 "{{ sel_rings ? 'Hide indicators' : 'Show indicators' }}",
                 size="x-small",
                 variant="text",
-                color="#9ca3af",
+                color="#94a3b8",
                 click=ctrl.sel_clear_marker,
                 title=(
                     "Indicators off or on (the galaxy stays selected; stays as "
@@ -327,14 +326,14 @@ def selection_card(server) -> None:
                     "border-bottom:1px solid rgba(55,65,81,0.5);"
                 ),
             ):
-                html.Span("{{ p.label }}", style="color:#9ca3af;")
+                html.Span("{{ p.label }}", style="color:#94a3b8;")
                 html.Span("{{ p.value }}")
             # Every property, on demand.
             v3.VBtn(
                 "{{ sel_info_open ? 'Fewer properties' : 'All properties' }}",
                 size="x-small",
                 variant="text",
-                color="cyan",
+                color="#22d3ee",
                 click=ctrl.sel_toggle_info,
                 style="margin:4px 0;",
             )
@@ -343,7 +342,7 @@ def selection_card(server) -> None:
                 v_show=("radial_ok",),
                 size="x-small",
                 variant="text",
-                color="cyan",
+                color="#22d3ee",
                 click=ctrl.radial_profile,
                 style="margin:4px 0;",
             )
@@ -352,7 +351,7 @@ def selection_card(server) -> None:
                 v_show=("rotation_ok",),
                 size="x-small",
                 variant="text",
-                color="cyan",
+                color="#22d3ee",
                 click=ctrl.rotation_view,
                 title="Stars and gas as line-of-sight velocity maps",
                 style="margin:4px 0;",
@@ -366,17 +365,17 @@ def selection_card(server) -> None:
                         "font-size:0.72rem;padding:1px 0;gap:8px;"
                     ),
                 ):
-                    html.Span("{{ p.label }}", style="color:#9ca3af;")
+                    html.Span("{{ p.label }}", style="color:#94a3b8;")
                     html.Span(
                         "{{ p.value }}",
-                        style="font-family:monospace;text-align:right;",
+                        style="font-variant-numeric:tabular-nums;text-align:right;",
                     )
             # The group.
             html.Div(
                 "GROUP · {{ sel_group }}",
                 v_show=("sel_members.length > 1",),
                 style=(
-                    "font-size:0.7rem;letter-spacing:0.08em;color:#c084fc;"
+                    "font-size:0.7rem;color:#c084fc;"
                     "margin:10px 0 4px;font-weight:700;"
                 ),
             )
@@ -392,14 +391,14 @@ def selection_card(server) -> None:
                 html.Span("{{ p.label }}", style="color:#c4b5fd;")
                 html.Span(
                     "{{ p.value }}",
-                    style="font-family:monospace;text-align:right;",
+                    style="font-variant-numeric:tabular-nums;text-align:right;",
                 )
             # The halo's past.
             html.Div(
-                "HISTORY",
+                "History",
                 v_show=("sel_kind === 'halo' && sel_history.length",),
                 style=(
-                    "font-size:0.7rem;letter-spacing:0.08em;color:#c084fc;"
+                    "font-size:0.7rem;color:#c084fc;"
                     "margin:10px 0 4px;font-weight:700;"
                 ),
             )
@@ -415,7 +414,7 @@ def selection_card(server) -> None:
                 html.Span("{{ p.label }}", style="color:#c4b5fd;")
                 html.Span(
                     "{{ p.value }}",
-                    style="font-family:monospace;text-align:right;",
+                    style="font-variant-numeric:tabular-nums;text-align:right;",
                 )
             # Every member (the card scrolls).
             with html.Div(
