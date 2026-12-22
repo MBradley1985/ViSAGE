@@ -171,18 +171,16 @@ def _progress_card(anim: str, title: str, detail: str, percent: str):
 
 
 def _jpeg_quality() -> int:
-    """Frame JPEG quality: 95 on Windows, 100 elsewhere, or
-    VISAGE_JPEG_QUALITY (50-100).
+    """Frame JPEG quality: 95, or VISAGE_JPEG_QUALITY (50-100).
 
     95 is visually the same as 100 (mean error under 1/255) at a third of
-    the bytes: at 100 a browser on Windows couldn't show large frames as
-    fast as they came, and the view lagged seconds behind the mouse."""
+    the bytes, so frames keep up with the mouse on any browser and over
+    an SSH tunnel from a cluster."""
 
-    default = 95 if system.IS_WINDOWS else 100
     try:
-        value = int(os.environ.get("VISAGE_JPEG_QUALITY", default))
+        value = int(os.environ.get("VISAGE_JPEG_QUALITY", 95))
     except ValueError:
-        return default
+        return 95
     return min(max(value, 50), 100)
 
 
@@ -1486,7 +1484,7 @@ def create_app(
                         # dropping quality or subsampling. Any thinning of the
                         # cloud must stay a deliberate, user-driven choice.
                         interactive_ratio=1.0,
-                        # (95 on Windows, 100 elsewhere; VISAGE_JPEG_QUALITY sets it.)
+                        # (95; VISAGE_JPEG_QUALITY sets it.)
                         interactive_quality=_JPEG_QUALITY,
                         still_quality=_JPEG_QUALITY,
                     )

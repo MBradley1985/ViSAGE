@@ -10,6 +10,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Smoother snapshot and colour changes: each point cloud is rebuilt once per change instead of once for the data and again for each mask (and a mask that keeps everything is no change), a hidden layer is rebuilt only when it is shown, and Colour by sets its colormap in the same rebuild. On micro-Uchuu in Chromium a snapshot change takes 0.40 s (0.51 s), with haloes hidden 0.48 s (0.60 s), Colour by sSFR 0.37 s (0.46 s); every frame is identical to before.
+- Keyboard flying (WASD / arrows) runs at the mouse's 60 frames a second and moves by the time that passed, so it flies at the same speed on any machine (it was under 30 and slower on a slower machine).
+- Frames are JPEG quality 95 everywhere (100 had come back outside Windows): a third of the bytes, visually the same, and quicker over an SSH tunnel.
+
 - The HPC menu prepares a run as two jobs, the second after the first, each sized to its own work (the OzSTAR guide): the halo index and galaxy cache on 4 cores, then the crowding on 8 (94% busy), its memory from the run's biggest snapshot instead of the cache workers'. On a cluster the galaxy cache runs two workers to a core: each mostly waits on Lustre (miniUchuu: 3.3 of 8 cores busy, 55% for the old single job; 594 s with 8 workers, 799 s with 4).
 
 ## [2.27.3] — 2026-12-20

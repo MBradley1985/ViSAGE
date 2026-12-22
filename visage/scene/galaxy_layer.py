@@ -7,6 +7,7 @@ import pyvista as pv
 
 from visage.io.galaxy_reader import GalaxySnapshot
 from visage.scene import disc_sprites
+from visage.scene.redraw import Redraw, same_mask
 from visage.utils.colormap import normalize_log, scalars_to_rgba
 from visage.utils.sizing import galaxy_world_radii_rvir, glow_crowding
 
@@ -221,7 +222,7 @@ _CGM_RANGE = (7.0, 11.5)
 _COLD_RANGE = (7.0, 11.5)
 
 
-class GalaxyLayer:
+class GalaxyLayer(Redraw):
     """Manages the galaxy point-cloud actor(s) inside a PyVista Plotter."""
 
     def __init__(
@@ -306,17 +307,6 @@ class GalaxyLayer:
     # ------------------------------------------------------------------
 
     @property
-    def visible(self) -> bool:
-        return self._visible
-
-    @visible.setter
-    def visible(self, value: bool) -> None:
-        self._visible = value
-        for actor in self._actors:
-            actor.SetVisibility(value)
-        self._pl.render()
-
-    @property
     def glow_strength(self) -> float:
         return self._glow_strength
 
@@ -366,6 +356,8 @@ class GalaxyLayer:
 
     @color_mode.setter
     def color_mode(self, value: ColorMode) -> None:
+        if value == self._color_mode:
+            return
         self._color_mode = value
         if self._snapshot is not None:
             self._redraw()
@@ -376,6 +368,8 @@ class GalaxyLayer:
 
     @colormap.setter
     def colormap(self, value: str) -> None:
+        if value == self._colormap:
+            return
         self._colormap = value
         if self._snapshot is not None:
             self._redraw()
@@ -435,7 +429,10 @@ class GalaxyLayer:
 
     def set_focus_mask(self, mask: np.ndarray | None) -> None:
         """Spatial focus mask (from sphere/box zoom). None = no focus."""
+        same = same_mask(mask, self._focus_mask)
         self._focus_mask = mask
+        if same:
+            return
         if self._snapshot is not None:
             self._redraw()
 
@@ -445,7 +442,10 @@ class GalaxyLayer:
 
     def set_filter_mask(self, mask: np.ndarray | None) -> None:
         """Property filter mask (from Filters tab). None = no filtering."""
+        same = same_mask(mask, self._filter_mask)
         self._filter_mask = mask
+        if same:
+            return
         if self._snapshot is not None:
             self._redraw()
 
@@ -597,7 +597,7 @@ class GalaxyLayer:
         """Remember how this actor's opacity follows the slider."""
         self._opacity_terms.append((actor, float(floor), float(mul)))
 
-    def _redraw(self) -> None:
+    def _rebuild(self) -> None:
         snap = self._snapshot
         if snap is None or snap.count == 0:
             self._clear_actors()

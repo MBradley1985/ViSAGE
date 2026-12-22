@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from collections.abc import Callable
 
@@ -395,7 +396,6 @@ class Scene:
         ):
             self._remove_label(name)
             self._add_label(name)
-            self._plotter.render()
 
     # ------------------------------------------------------------------
     # Overlay model management (unchanged from before)
@@ -533,7 +533,31 @@ class Scene:
     # Snapshot control
     # ------------------------------------------------------------------
 
+    # True while a snapshot change runs its callbacks: their own frame
+    # pushes are skipped, as every caller of set_snapshot pushes one after.
+    changing_snapshot = False
+
+    @contextmanager
+    def _layers_held(self):
+        """Every layer rebuilds once, at the end of a snapshot change, not
+        once for its data and again for each mask the callbacks set."""
+        with ExitStack() as stack:
+            for m in self._models.values():
+                for name in ("halo_layer", "galaxy_layer", "sed_layer"):
+                    layer = getattr(m, name, None)
+                    if hasattr(layer, "hold"):
+                        stack.enter_context(layer.hold())
+            self.changing_snapshot = True
+            try:
+                yield
+            finally:
+                self.changing_snapshot = False
+
     def set_snapshot(self, snap_num: int) -> None:
+        with self._layers_held():
+            self._set_snapshot(snap_num)
+
+    def _set_snapshot(self, snap_num: int) -> None:
         """Update snapshot.
 
         When the active box is an adjacent model, only that model's snapshot

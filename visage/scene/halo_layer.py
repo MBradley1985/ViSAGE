@@ -6,6 +6,7 @@ import numpy as np
 import pyvista as pv
 
 from visage.io.halo_reader import HaloSnapshot
+from visage.scene.redraw import Redraw, same_mask
 from visage.utils.colormap import normalize_log, scalars_to_rgba
 from visage.utils.sizing import halo_world_radii
 
@@ -19,7 +20,7 @@ _RANGES = {
 }
 
 
-class HaloLayer:
+class HaloLayer(Redraw):
     """Manages the halo point-cloud actor(s) inside a PyVista Plotter."""
 
     def __init__(
@@ -51,17 +52,6 @@ class HaloLayer:
     # ------------------------------------------------------------------
 
     @property
-    def visible(self) -> bool:
-        return self._visible
-
-    @visible.setter
-    def visible(self, value: bool) -> None:
-        self._visible = value
-        for actor in self._actors:
-            actor.SetVisibility(value)
-        self._pl.render()
-
-    @property
     def opacity(self) -> float:
         return self._opacity
 
@@ -82,6 +72,8 @@ class HaloLayer:
 
     @color_mode.setter
     def color_mode(self, value: ColorMode) -> None:
+        if value == self._color_mode:
+            return
         self._color_mode = value
         if self._snapshot is not None:
             self._redraw()
@@ -92,6 +84,8 @@ class HaloLayer:
 
     @colormap.setter
     def colormap(self, value: str) -> None:
+        if value == self._colormap:
+            return
         self._colormap = value
         if self._snapshot is not None:
             self._redraw()
@@ -109,12 +103,18 @@ class HaloLayer:
         self.set_focus_mask(mask)
 
     def set_focus_mask(self, mask: np.ndarray | None) -> None:
+        same = same_mask(mask, self._focus_mask)
         self._focus_mask = mask
+        if same:
+            return
         if self._snapshot is not None:
             self._redraw()
 
     def set_filter_mask(self, mask: np.ndarray | None) -> None:
+        same = same_mask(mask, self._filter_mask)
         self._filter_mask = mask
+        if same:
+            return
         if self._snapshot is not None:
             self._redraw()
 
@@ -189,7 +189,7 @@ class HaloLayer:
         self._actors.clear()
         self._opacity_terms.clear()
 
-    def _redraw(self) -> None:
+    def _rebuild(self) -> None:
         snap = self._snapshot
         if snap is None or snap.count == 0:
             self._clear_actors()

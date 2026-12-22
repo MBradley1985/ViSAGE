@@ -848,17 +848,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
         v_lo, v_hi = state.filter_halo_vvir
         vmax_lo, vmax_hi = state.filter_halo_vmax
 
-        h_mvir_log = np.log10(np.maximum(halos.masses, 1.0))
-        h_mask = (
-            (h_mvir_log >= float(m_lo))
-            & (h_mvir_log <= float(m_hi))
-            & (halos.rvir >= float(r_lo))
-            & (halos.rvir <= float(r_hi))
-            & (halos.vvir >= float(v_lo))
-            & (halos.vvir <= float(v_hi))
-            & (halos.vmax >= float(vmax_lo))
-            & (halos.vmax <= float(vmax_hi))
-        )
         full = (
             float(m_lo) <= 10.0 + 1e-6
             and float(m_hi) >= 15.0 - 1e-6
@@ -869,8 +858,19 @@ def build_navigation_panel(server, scene: Scene) -> None:
             and float(vmax_lo) <= 0.0 + 1e-6
             and float(vmax_hi) >= 1000.0 - 1e-6
         )
-        if full:
-            h_mask = None
+        h_mask = None
+        if not full:
+            h_mvir_log = np.log10(np.maximum(halos.masses, 1.0))
+            h_mask = (
+                (h_mvir_log >= float(m_lo))
+                & (h_mvir_log <= float(m_hi))
+                & (halos.rvir >= float(r_lo))
+                & (halos.rvir <= float(r_hi))
+                & (halos.vvir >= float(v_lo))
+                & (halos.vvir <= float(v_hi))
+                & (halos.vmax >= float(vmax_lo))
+                & (halos.vmax <= float(vmax_hi))
+            )
 
         # Galaxy: stellar mass, sSFR, B/T, type
         g_mask = None
@@ -899,10 +899,13 @@ def build_navigation_panel(server, scene: Scene) -> None:
                 kept = np.zeros(halos.count, dtype=bool)
                 kept[host[g_mask & (host >= 0)]] = True
                 h_mask = kept if h_mask is None else h_mask & kept
+        if g_mask is not None and g_mask.all():
+            g_mask = None  # nothing filtered out
         scene.halo_layer.set_filter_mask(h_mask)
         scene.galaxy_layer.set_filter_mask(g_mask if galaxies.count else None)
 
-        _push()
+        if not scene.changing_snapshot:  # its caller pushes the frame
+            _push()
 
     # Re-apply on every snapshot change (new data, masks must be rebuilt)
     scene.register_snap_change_callback(lambda _n: _apply_filters())
@@ -991,7 +994,6 @@ def build_navigation_panel(server, scene: Scene) -> None:
                     break
                 _filter_pending[0] = False
                 _apply_filters()
-                _push()
         except asyncio.CancelledError:
             pass
         finally:
@@ -1393,13 +1395,16 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
     @state.change("halo_color_mode")
     def on_halo_mode(halo_color_mode, **_):
-        scene.halo_layer.color_mode = halo_color_mode
         # Snap to the property's default colormap — unless the same update
         # also set the colormap explicitly (story scenes, console commands).
+        # Mode and colormap go to the layer together: one rebuild.
+        cmap = None
         if "halo_colormap" not in state.modified_keys:
             state.halo_colormap = _HALO_CMAP_DEFAULTS.get(
                 halo_color_mode, "viridis"
             )
+            cmap = _cmap_name(state.halo_colormap, state.halo_cmap_reverse)
+        scene.halo_layer.set_colouring(halo_color_mode, cmap)
         _, lo, hi = _HALO_CB[halo_color_mode]
         state.halo_cbar_min = lo
         state.halo_cbar_max = hi
@@ -1448,20 +1453,23 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
     @state.change("galaxy_color_mode")
     def on_galaxy_mode(galaxy_color_mode, **_):
-        scene.galaxy_layer.color_mode = galaxy_color_mode
         # Snap to the property's default colormap — unless the same update
         # also set the colormap explicitly (story scenes, console commands).
         # Structure mode has no colormap (dropdown disabled), so leave it.
         # Type is fixed at coolwarm (dropdown disabled), so always force it.
+        # Mode and colormap go to the layer together: one rebuild.
+        cmap = None
         if galaxy_color_mode == "type":
-            state.galaxy_colormap = _GAL_CMAP_DEFAULTS["type"]
+            cmap = _GAL_CMAP_DEFAULTS["type"]
         elif (
             galaxy_color_mode != "structure"
             and "galaxy_colormap" not in state.modified_keys
         ):
-            state.galaxy_colormap = _GAL_CMAP_DEFAULTS.get(
-                galaxy_color_mode, "viridis"
-            )
+            cmap = _GAL_CMAP_DEFAULTS.get(galaxy_color_mode, "viridis")
+        if cmap is not None:
+            state.galaxy_colormap = cmap
+            cmap = _cmap_name(cmap, state.galaxy_cmap_reverse)
+        scene.galaxy_layer.set_colouring(galaxy_color_mode, cmap)
         if galaxy_color_mode in _GAL_CB:
             _, lo, hi = _GAL_CB[galaxy_color_mode]
         else:
@@ -1585,41 +1593,29 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
     # Keyboard fly movement (WASD / arrow keys). A held key is pressed/
     # released via the hidden cam-press-*/cam-release-* buttons; a single
-    # server loop flies every currently-held direction each tick.
-    #
-    # Ghost-frame prevention (two layers):
-    # 1. on_cam_release cancels the asyncio task immediately so the loop
-    #    exits during either sleep rather than after a ghost fly() call.
-    # 2. A 3 ms grace sleep before each fly() gives any in-flight keyup
-    #    WebSocket message time to arrive and trigger the cancel before we
-    #    commit to another movement step (localhost RTT ~1-2 ms).
+    # server loop flies every currently-held direction each frame, paced
+    # like the mouse (MOTION_FPS) and moving by the time that passed, so
+    # the speed is the same on any machine.  on_cam_release cancels the
+    # task, which stops at the pacer's wait: no step after the key is up.
     _held_dirs: set[str] = set()
     _fly_task: list = [None]
+    _FLY_SPEED = 0.24  # of the view distance per second (as before)
 
     async def _fly_loop():
+        from visage.scene.camera_motion import MOTION_FPS, FramePacer
+
+        pacer = FramePacer(MOTION_FPS)
+        last = time.perf_counter() - 1.0 / MOTION_FPS
         try:
-            first_tick = True
-            while True:
-                if not first_tick:
-                    # (A) Main sleep — cancel from on_cam_release fires here.
-                    await asyncio.sleep(0.023)
-                    # (B) Expensive sync ops run AFTER the cancel window, so a
-                    # keyup that arrives during clip/push is queued and caught
-                    # at the grace sleep (C) below — not after fly().
-                    scene.plotter.renderer.ResetCameraClippingRange()
-
-                # (C) Grace sleep — catches any keyup that arrived during (B)
-                # or that was in-flight when (A) woke up (localhost RTT ~1-2 ms).
-                await asyncio.sleep(0.010)
-                if not _held_dirs:
-                    break
-
-                first_tick = False
+            while _held_dirs:
+                now = time.perf_counter()
+                step = _FLY_SPEED * min(now - last, 0.1)
+                last = now
                 for d in list(_held_dirs):
-                    if d in _held_dirs:
-                        scene.camera.fly(d, step_frac=0.008)
-                # Synchronous window is now only fly() + _push() (~1 ms total).
+                    scene.camera.fly(d, step_frac=step)
+                scene.plotter.renderer.ResetCameraClippingRange()
                 _push()
+                await pacer.wait()
         except asyncio.CancelledError:
             pass
         finally:
