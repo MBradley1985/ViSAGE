@@ -60,10 +60,10 @@ def test_inside_a_job_visage_sizes_itself_to_it(tmp_path):
         "from visage.utils import budget; from visage.hpc import cluster;"
         "c = cluster.detect();"
         "print(budget.in_slurm_job(), round(budget.cap_gb(), 2),"
-        " c.slurm, c.compute_node, c.accounts)",
+        " c.slurm, c.compute_node)",
         env,
     )
-    assert out == "True 6.8 True True ['oz004']", out
+    assert out == "True 6.8 True True", out
 
 
 def test_outside_a_job_the_cap_is_the_default(tmp_path):

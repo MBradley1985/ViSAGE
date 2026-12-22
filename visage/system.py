@@ -352,18 +352,36 @@ def software_render_threads() -> None:
     os.environ.setdefault("LP_NUM_THREADS", str(cpu_count()))
 
 
+def _nvidia_egl() -> bool:
+    """Whether NVIDIA's OpenGL driver (its EGL) is installed: a GPU node
+    with the compute-only driver (as OzSTAR's) has the device but no EGL,
+    and VTK pointed at EGL there fails instead of drawing on the CPU."""
+    for folder in ("/usr/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d"):
+        try:
+            if any("nvidia" in f.lower() for f in os.listdir(folder)):
+                return True
+        except OSError:
+            pass
+    import ctypes.util
+
+    return ctypes.util.find_library("EGL_nvidia") is not None
+
+
 def use_gpu_when_headless() -> str | None:
-    """On a Linux machine with no display but an NVIDIA GPU (an HPC GPU
-    node), have VTK draw on the GPU through EGL: left alone it falls back to
-    OSMesa, software rendering on the CPU, and the GPU sits idle.  Call
-    before the first render window is made.  Returns the window class set,
-    or None (a choice already made in VTK_DEFAULT_OPENGL_WINDOW is kept)."""
+    """On a Linux machine with no display but an NVIDIA GPU that can draw
+    (an HPC GPU node with NVIDIA's OpenGL driver), have VTK draw on the GPU
+    through EGL: left alone it falls back to OSMesa, software rendering on
+    the CPU, and the GPU sits idle.  Call before the first render window is
+    made.  Returns the window class set, or None (a choice already made in
+    VTK_DEFAULT_OPENGL_WINDOW is kept)."""
     if not IS_LINUX or os.environ.get("VTK_DEFAULT_OPENGL_WINDOW"):
         return None
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         return None
     if not (Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()):
         return None
+    if not _nvidia_egl():
+        return None  # compute-only driver: draw on the CPU
     os.environ["VTK_DEFAULT_OPENGL_WINDOW"] = "vtkEGLRenderWindow"
     return "vtkEGLRenderWindow"
 

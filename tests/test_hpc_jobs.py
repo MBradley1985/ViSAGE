@@ -15,12 +15,10 @@ gpu|2-00:00:00|16|1030000|gpu:a100:4
 """
 
 
-def test_partitions_and_accounts(monkeypatch):
+def test_partitions(monkeypatch):
     def fake(cmd):
         if cmd[0] == "sinfo":
             return SINFO
-        if cmd[0] == "sacctmgr":
-            return "oz004\noz004\noz100\n"
         return ""
 
     monkeypatch.setattr(cluster, "_run", fake)
@@ -30,7 +28,6 @@ def test_partitions_and_accounts(monkeypatch):
     assert sky.default and sky.cpus == 32 and sky.memory_mb == 190000
     gpu = next(p for p in parts if p.name == "gpu")
     assert gpu.gpus == "gpu:a100:4" and not gpu.default
-    assert cluster._accounts("me") == ["oz004", "oz100"]
 
 
 # OzSTAR's own sinfo (part): its default partition lists GPUs on some nodes.
@@ -52,7 +49,7 @@ def test_jobs_size_for_the_default_partition_only(monkeypatch):
 
 def test_ozstar_is_recognised():
     site = cluster._site("tooarrana2")
-    assert site.name == "ozstar" and site.gpu_opengl is False
+    assert site.name == "ozstar"
     assert cluster._site("mylaptop").name == "generic"
 
 
@@ -60,12 +57,12 @@ def test_describe_says_login_or_compute():
     c = cluster.Cluster(
         slurm=True,
         host="tooarrana2",
-        accounts=["oz004"],
         partitions=[cluster.Partition("skylake", "7-00:00:00", 36, 380000)],
         site=cluster._site("tooarrana2"),
     )
     text = "\n".join(cluster.describe(c))
-    assert "login node" in text and "oz004" in text and "skylake" in text
+    assert "login node" in text and "skylake" in text
+    assert "SBATCH_ACCOUNT" in text  # how to choose an account
     c.compute_node = True
     assert "compute node" in cluster.describe(c)[0]
     assert "no Slurm" in cluster.describe(cluster.Cluster(host="x"))[0]
@@ -165,7 +162,7 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     # The cone: one rank (more only wait while rank 0 joins their files);
     # photometry: the 16 asked (each has ~300k galaxies); the split and
     # report: one core, as they use.
-    assert kd.cpus == 1 and cone.cpus == 1 and cone.mpi
+    assert kd.cpus == 1 and cone.cpus == 1 and not cone.mpi
     assert phot.cpus == 16 and split.cpus == 1 and rep.cpus == 1
     # The cone: 125% of its measured 0.6 GB, written in MB.
     assert cone.memory_gb == 0.75 and phot.memory_gb == 49.5
@@ -207,7 +204,7 @@ def test_lightcone_chain(tmp_path, monkeypatch):
     assert "--validate-cone" in rep.commands[0]
     assert any("module load python/3.13.1" in line for line in phot.setup)
 
-    plan.mpi = plan.compress = plan.kd_compress = False
+    plan.compress = plan.kd_compress = False
     plan.photometry = plan.report = False
     plan.split_gb = 0
     chain = lightcone_chain(plan, _settings(tmp_path))
@@ -270,7 +267,6 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             slurm=True,
             host="tooarrana2",
             user="me",
-            accounts=["oz004"],
             partitions=[
                 cluster.Partition(
                     "skylake", "7-00:00:00", 32, 190000, "", True
@@ -309,8 +305,7 @@ def test_terminal_lightcone_flow(tmp_path, monkeypatch, mini_par_path):
             "",
             "",
             "",
-            "",
-            "",  # MPI, compress the cone, KD-tree, no disc, photometry, report
+            "",  # compress the cone, KD-tree, no disc, photometry, report
             "s",  # submit
             "q",
         ]
@@ -436,7 +431,7 @@ def test_how_to_open_on_a_cluster(monkeypatch):
     assert "connect it to node42" in lines
 
 
-def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path, monkeypatch):
+def test_cone_runs_as_one_process(tmp_path, monkeypatch):
     from visage.hpc import tasks
     from visage.hpc.jobs import render
     from visage.hpc.tasks import ConePlan, lightcone_chain
@@ -454,10 +449,9 @@ def test_mpi_cone_stage_asks_for_a_task_per_rank(tmp_path, monkeypatch):
     )
     cone = next(j for j in lightcone_chain(plan, s).jobs if j.name == "cone")
     text = render(cone, tmp_path, "c")
-    # One rank: more only wait while rank 0 joins their files.
+    # One process: more ranks were slower (rank 0 joins their files).
     assert "#SBATCH --ntasks=1" in text and "#SBATCH --cpus-per-task=1" in text
-    assert 'LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"' in text
-    assert "oversubscribe" not in text
+    assert "unset LIGHTCONE_MPIRUN" in text
 
 
 def test_each_job_loads_its_tools_modules_alone(tmp_path):
@@ -596,8 +590,7 @@ def test_terminal_gama_three_fields(tmp_path, monkeypatch, mini_par_path):
             "16",  # cores
             "",  # where
             "",  # file size
-            *[""]
-            * 6,  # MPI, compress cone, KD-tree, no disc, photometry, report
+            *[""] * 5,  # compress cone, KD-tree, no disc, photometry, report
             "b",  # back: nothing submitted
         ]
     )
@@ -856,7 +849,28 @@ def test_prepare_job_is_sized_from_the_run(tmp_path, monkeypatch):
     assert index.memory_gb == 53 and index.tmp_gb == 44
     assert "--prepare" in crowding.commands[0] and crowding.cpus == 8
     assert crowding.memory_gb == 26 and crowding.tmp_gb == 0
+    assert (index.hours, crowding.hours) == (0.3, 0.2)  # miniUchuu's
+    # A run four times miniUchuu's size: four times the time.
+    monkeypatch.setattr(tasks, "_prepare_scale", lambda par: 4.0)
+    index, crowding = tasks.index_chain("/runs/big.par", s).jobs
+    assert (index.hours, crowding.hours) == (1.2, 0.8)
     # A run that can't be read here: the measured defaults.
     monkeypatch.undo()
     index, crowding = tasks.index_chain(str(tmp_path / "none.par"), s).jobs
     assert (index.memory_gb, index.tmp_gb, crowding.memory_gb) == (31, 4, 26)
+
+
+def test_shell_and_python_agree_on_site_modules():
+    """visage-hpc.sh loads ViSAGE's modules before Python exists; they must
+    be the ones cluster.SITES gives jobs."""
+    import re
+    from pathlib import Path
+
+    sh = (Path(__file__).resolve().parents[1] / "visage-hpc.sh").read_text()
+    for prefixes, site in cluster.SITES:
+        line = next(
+            ln for ln in sh.splitlines() if ln.strip().startswith(prefixes[0])
+        )
+        assert all(p in line for p in prefixes)
+        mods = re.search(r'echo "([^"]+)"', line).group(1).split()
+        assert mods == site.modules["visage"]

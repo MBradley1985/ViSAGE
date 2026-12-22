@@ -26,7 +26,6 @@ class Job:
     cpus: int = 1
     memory_gb: float = 4
     hours: float = 1.0
-    gpus: int = 0
     tmp_gb: int = 0  # node-local disk (sbatch --tmp), e.g. $JOBFS
     setup: list = field(default_factory=list)  # module loads, venv, env
     note: str = ""  # one line for the review screen
@@ -70,11 +69,9 @@ def render(job: Job, folder: Path, chain_name: str) -> str:
         f"#SBATCH --cpus-per-task={1 if job.mpi else job.cpus}",
         f"#SBATCH --mem={job.mem()}",
         f"#SBATCH --time={job.time_limit()}",
-        f"#SBATCH --output={folder / (job.name + '_%j.log')}",
+        f'#SBATCH --output="{folder / (job.name + "_%j.log")}"',
     ]
     # No --partition or --account: Slurm's defaults (the user's own).
-    if job.gpus:
-        head.append(f"#SBATCH --gres=gpu:{job.gpus}")
     if job.tmp_gb:
         head.append(f"#SBATCH --tmp={job.tmp_gb}G")
     body = [

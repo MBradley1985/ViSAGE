@@ -25,7 +25,8 @@ setting() {  # a value kept in the settings file ("" if none)
   sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$CONF" | head -1
 }
 
-site_modules() {  # ViSAGE's modules on a site we know ("" elsewhere)
+site_modules() {  # ViSAGE's modules on a site we know ("" elsewhere);
+  # the same as visage/hpc/cluster.py's SITES (a test checks they agree)
   case "$(hostname)" in
     tooarrana*|farnarkle*|dave*|gina*) echo "gcc/14.2.0 python/3.13.1" ;;  # OzSTAR
   esac
@@ -46,11 +47,7 @@ load_python() {  # ViSAGE's own modules, alone, where we know the site
       exit 1
     }
     echo "Modules: $mods (others unloaded)"
-    return 0
   fi
-  local mod
-  mod="$(setting python_module)"
-  [ -n "$mod" ] && { module load "$mod" >/dev/null 2>&1 || true; }
 }
 
 install_env() {  # make (or reuse) the venv at $1 and install ViSAGE into it
@@ -96,6 +93,10 @@ VENV="$(setting venv)"
 if [ "${1:-}" = "install" ]; then
   VENV="${2:-${VENV:-$(dirname "$HERE")/visage-env}}"
   install_env "$VENV"
+  # Remembered, so ./visage-hpc.sh uses it instead of asking again.
+  "$VENV/bin/python" -c 'import sys
+from visage.hpc.tasks import Settings
+s = Settings.load(); s.venv = sys.argv[1]; s.save()' "$VENV"
   echo "Done.  Run ./visage-hpc.sh to choose what to do."
   exit 0
 fi

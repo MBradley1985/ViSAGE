@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -232,8 +233,7 @@ def review(
             f"Jobs ({'chained, each after the one before' if len(chain.jobs) > 1 else 'one'}):"
         )
         for i, j in enumerate(chain.jobs, 1):
-            gpu = f", {j.gpus} GPU" if j.gpus else ""
-            gpu += f", {j.tmp_gb} GB local disk" if j.tmp_gb else ""
+            gpu = f", {j.tmp_gb} GB local disk" if j.tmp_gb else ""
             ui.say(
                 f"  {i}  {j.name:<11} {j.cpus:>3} cores {j.memory_gb:>4g} GB "
                 f"{j.time_limit():>11}{gpu}   {j.note}"
@@ -374,7 +374,6 @@ def do_lightcone(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
         split_gb=ui.number(
             "Files of about how many GB, by redshift (0: one file)", 3.5
         ),
-        mpi=ui.yes("Use MPI for the cone?", True),
         compress=ui.yes("Compress the cone files?", True),
         kd_compress=ui.yes(
             "Compress the temporary KD-tree? (~4x smaller on disk; no: ~4.5x"
@@ -465,7 +464,7 @@ def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     ui.say("cores or hours, or run it as a batch job):")
     ui.say(
         f"  {cmd} --cpus-per-task={cores} --mem={mem}G"
-        f" --time={int(hours)}:00:00"
+        f" --time={jb.Job('session', [], hours=hours).time_limit()}"
     )
     ui.say("then, on the node it gives you:")
     for line in tk.setup_lines(s):
@@ -474,7 +473,9 @@ def do_viewer(ui: UI, s: tk.Settings, c: cl.Cluster, sbatch=None):
     ui.say("and on your own computer:")
     ui.say(
         "  "
-        + tk.tunnel_command(c.user or "$USER", c.host or "LOGIN", "NODE", port)
+        + tk.tunnel_command(
+            c.user or "$USER", c.address or c.host or "LOGIN", "NODE", port
+        )
     )
     return None
 
@@ -508,14 +509,14 @@ def watch(ui: UI, s: tk.Settings, c: cl.Cluster) -> None:
         for j, i in zip(ch["jobs"], ch.get("ids", []), strict=False):
             if j["name"] == "viewer" and st.get(i) == "RUNNING":
                 node = _node_of(i)
-                port = 8765
-                for word in " ".join(j["commands"]).split():
-                    if word.isdigit():
-                        port = int(word)
+                got = re.search(r"--port (\d+)", " ".join(j["commands"]))
+                port = int(got.group(1)) if got else 8765
                 ui.say("   open it from your computer:")
                 ui.say(
                     "   "
-                    + tk.tunnel_command(c.user, c.host, node or "NODE", port)
+                    + tk.tunnel_command(
+                        c.user, c.address or c.host, node or "NODE", port
+                    )
                 )
         ui.say(f"   logs: {ch['folder']}")
 
@@ -544,8 +545,9 @@ def do_update(ui: UI, s: tk.Settings, c: cl.Cluster) -> None:
                 "pip",
                 "install",
                 "--quiet",
+                "--no-cache-dir",
                 "-e",
-                s.visage_dir,
+                f"{s.visage_dir}[sed]",
             ],
             check=False,
         )

@@ -25,6 +25,10 @@ from visage.hpc import terminal as term
 _CANCEL = object()
 _MAX_LINES = 600
 # A prompt offering letters, e.g. "[s]ubmit  [v]iew a script  [b]ack".
+# The terminal's menu, less updating the tools: that pulls and reinstalls
+# the code this page is running, and its output goes to the server's
+# terminal, not here (./visage-hpc.sh install does it).
+_MENU = tuple(m for m in term.MENU if not m[0].startswith("Install"))
 _LETTERS = re.compile(r"\[(\w)\]([^\[]*)")
 
 
@@ -76,7 +80,7 @@ class HpcPage:
         st.hpc_available = False
         st.hpc_title = ""
         st.hpc_status = []
-        st.hpc_tasks = [label for label, _ in term.MENU]
+        st.hpc_tasks = [label for label, _ in _MENU]
         st.hpc_lines = []
         st.hpc_q = None  # {"text", "options", "default"}
         st.hpc_answer = ""
@@ -112,14 +116,12 @@ class HpcPage:
     def task(self, i) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
-        label, fn = term.MENU[int(i)]
+        label, fn = _MENU[int(i)]
         s, c = self._s, self._c
         if s is None:
             return
         if label.startswith("Watch"):
             self._run(label, lambda ui: term.watch(ui, s, c))
-        elif label.startswith("Install"):
-            self._run(label, lambda ui: term.do_update(ui, s, c))
         else:
             self._run(label, lambda ui: fn(ui, s, c))
 

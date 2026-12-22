@@ -1,7 +1,7 @@
 """What the cluster offers: is it Slurm, are we on a login or a compute
-node, which accounts and partitions can we use, and their limits.
+node, which partitions can we use, and their limits.
 
-Read from Slurm's own commands (sinfo, sacctmgr), so any Slurm cluster
+Read from Slurm's own commands (sinfo), so any Slurm cluster
 works; a small site profile adds what the commands can't say (OzSTAR's
 module names, that its GPU nodes have no OpenGL).  Every probe is
 best-effort: a missing command or a slow answer gives "unknown", never an
@@ -40,7 +40,6 @@ class Site:
     # never depends on what the user's shell had loaded: one compiler per
     # tool (keys: visage, sage26, lightsage).  Empty: leave the shell's.
     modules: dict = field(default_factory=dict)
-    gpu_opengl: bool = True  # GPU nodes can draw with OpenGL (EGL)
     # Node-local disk for a job's scratch files: the variable naming it
     # (requested with sbatch --tmp), or "" for none.
     jobfs: str = ""
@@ -53,7 +52,9 @@ class Cluster:
     host: str = ""
     compute_node: bool = False  # inside a Slurm job
     user: str = ""
-    accounts: list = field(default_factory=list)
+    # The login node's full name, for the SSH tunnel from a laptop (a
+    # short name like tooarrana1 rarely resolves from outside).
+    address: str = ""
     partitions: list = field(default_factory=list)
     site: Site = field(default_factory=Site)
 
@@ -131,26 +132,6 @@ def _int(text: str) -> int:
     return int(digits) if digits else 0
 
 
-def _accounts(user: str) -> list:
-    out = _run(
-        [
-            "sacctmgr",
-            "-n",
-            "-P",
-            "show",
-            "assoc",
-            f"user={user}",
-            "format=account",
-        ]
-    )
-    found = []
-    for line in out.splitlines():
-        a = line.strip()
-        if a and a not in found:
-            found.append(a)
-    return found
-
-
 # Sites: matched on the host name.  OzSTAR (Swinburne): its GPU nodes carry
 # the compute-only NVIDIA driver (no OpenGL/EGL), so ViSAGE draws in
 # software there (found 2026-12).
@@ -180,7 +161,6 @@ SITES = (
                     "gsl/2.7",
                 ],
             },
-            gpu_opengl=False,
             jobfs="JOBFS",
             notes=[
                 "GPU nodes have no OpenGL: ViSAGE draws on the CPU there.",
@@ -207,11 +187,11 @@ def detect() -> Cluster:
         host=host,
         compute_node=bool(os.environ.get("SLURM_JOB_ID")),
         user=user,
+        address=socket.getfqdn(),
         site=_site(host),
     )
     if slurm:
         c.partitions = _partitions()
-        c.accounts = _accounts(user)
     return c
 
 
@@ -221,8 +201,22 @@ def describe(c: Cluster) -> list[str]:
         return [f"{c.host}: no Slurm here (sbatch not found)"]
     node = "compute node (inside a job)" if c.compute_node else "login node"
     lines = [f"{c.site.name}, {node} {c.host}"]
-    if c.accounts:
-        lines.append("account(s): " + ", ".join(c.accounts))
+    # Jobs carry no --account/--partition: Slurm's defaults, or what
+    # SBATCH_ACCOUNT / SBATCH_PARTITION say (sbatch reads them itself).
+    chosen = [
+        f"{k[7:].lower()} {os.environ[k]}"
+        for k in ("SBATCH_ACCOUNT", "SBATCH_PARTITION")
+        if os.environ.get(k)
+    ]
+    lines.append(
+        "jobs use "
+        + (
+            ", ".join(chosen)
+            if chosen
+            else "your default account and partition"
+        )
+        + " (set SBATCH_ACCOUNT / SBATCH_PARTITION to choose)"
+    )
     if c.partitions:
         bits = []
         for p in c.partitions:

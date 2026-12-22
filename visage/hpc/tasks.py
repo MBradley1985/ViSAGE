@@ -177,7 +177,7 @@ NODE_MEM_SHARE = 0.9  # of a node's memory a job may plan to use
 # generous margin (HPC cores and shared filesystems are slower), in quarter
 # hours.  To refine from seff once real jobs have run.
 TIME_MARGIN = 10.0
-# Cone (cli_lightcone, compressed): one rank.  Since LightSAGE stopped
+# Cone (cli_lightcone, compressed): one process.  Since LightSAGE stopped
 # flushing its output every batch, more ranks are slower (micro-Uchuu: 3.6 s
 # on one, 4.2 on two, 4.6 on four): rank 0 then copies every rank's file
 # into one alone while the others' cores sit idle, and the ranks' files stay
@@ -185,11 +185,9 @@ TIME_MARGIN = 10.0
 # 0.6 GB measured (micro-Uchuu; 0.44 GB a rank on OzSTAR): asks 125% of
 # that, as OzSTAR's guide says.
 CONE_S_PER_GALAXY = 1.23e-4
-CONE_SERIAL = 0.31
-CONE_MAX_RANKS = 1
-CONE_GALAXIES_PER_RANK = 100_000
-CONE_GB_PER_RANK = 1.5
-CONE_GB_PER_RANK_COMPRESSED_KD = 0.75
+CONE_GALAXIES_GUESS = 100_000  # when the run can't be measured
+CONE_GB = 1.5
+CONE_GB_COMPRESSED_KD = 0.75
 # Split (one process): 16.5 s and 0.91 GB for 826,748 galaxies.
 SPLIT_S_PER_GALAXY = 2.0e-5
 SPLIT_BYTES_PER_GALAXY = 800
@@ -287,20 +285,6 @@ def cone_galaxies(output_dir, alist, z, ra, dec) -> int:
     return int(total)
 
 
-def cone_ranks(
-    galaxies: int,
-    cpus: int,
-    mem_gb: float,
-    asked: int,
-    per_rank=CONE_GB_PER_RANK,
-) -> int:
-    """MPI ranks for a cone: no more than are over half busy, than have
-    ~100k galaxies each, than fit the node, or than asked for."""
-    fit = int(NODE_MEM_SHARE * mem_gb // per_rank)
-    work = max(1, galaxies // CONE_GALAXIES_PER_RANK)
-    return max(1, min(CONE_MAX_RANKS, work, cpus, fit, asked))
-
-
 def phot_workers(galaxies: int, cpus: int, mem_gb: float, asked: int) -> int:
     """Photometry workers: no more than have ~30k galaxies each, than fit
     the node, or than asked for."""
@@ -361,7 +345,6 @@ class ConePlan:
     bands: str = (
         "kids_u,kids_g,kids_r,kids_i,sdss_u,sdss_g,sdss_r,sdss_i,sdss_z,galex_fuv,galex_nuv"
     )
-    mpi: bool = True
     compress: bool = True  # the cone files (kept)
     # The temporary KD-tree (gone after the last cone), compressed: ~4x
     # smaller on disk and scratch (miniUchuu: ~0.3 TB, not ~1.2 TB), but
@@ -512,11 +495,6 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             ),
         ),
     ]
-    mpirun = (
-        'export LIGHTCONE_MPIRUN="mpirun -np $SLURM_NTASKS"'
-        if plan.mpi
-        else "unset LIGHTCONE_MPIRUN"
-    )
     # The node the other jobs plan for: the smallest CPU node type.
     node_cpus, node_mem = kdtree_node(plan)
     fields = plan.fields or [(plan.name, plan.ra, plan.dec)]
@@ -527,25 +505,12 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
         tag = f"-{fname}" if many else ""
         n_gal = (
             cone_galaxies(plan.output_dir, plan.alist, plan.z, ra, dec)
-            or CONE_GALAXIES_PER_RANK
+            or CONE_GALAXIES_GUESS
         )
-        per_rank = (
-            CONE_GB_PER_RANK_COMPRESSED_KD
-            if plan.kd_compress
-            else CONE_GB_PER_RANK
-        )
-        ranks = (
-            cone_ranks(n_gal, node_cpus, node_mem, plan.cores, per_rank)
-            if plan.mpi
-            else 1
-        )
-        cone_s = (
-            n_gal
-            * CONE_S_PER_GALAXY
-            * (CONE_SERIAL + (1 - CONE_SERIAL) / ranks)
-        )
+        cone_gb = CONE_GB_COMPRESSED_KD if plan.kd_compress else CONE_GB
+        cone_s = n_gal * CONE_S_PER_GALAXY
         cmds = [
-            mpirun,
+            "unset LIGHTCONE_MPIRUN",  # one process: more were slower
             f"{_q(ls / 'scripts' / 'lightcone.sh')} -d {_q(kd)}"
             f" --ramin {ra[0]:g} --ramax {ra[1]:g}"
             f" --decmin {dec[0]:g} --decmax {dec[1]:g}"
@@ -564,15 +529,10 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
             Job(
                 "cone" + tag,
                 cmds,
-                cpus=ranks,
-                mpi=plan.mpi,
                 setup=module_lines(s, "lightsage"),
-                memory_gb=_gb_for(ranks * per_rank),
+                memory_gb=_gb_for(cone_gb),
                 hours=_hours(cone_s),
-                note=(
-                    f"{fname}: ~{n_gal:,} galaxies, the cone over {ranks}"
-                    f" MPI rank{'s' if ranks > 1 else ''}"
-                ),
+                note=(f"{fname}: ~{n_gal:,} galaxies, the cone"),
             )
         )
         split = plan.split_gb > 0
@@ -636,8 +596,8 @@ def lightcone_chain(plan: ConePlan, s: Settings) -> Chain:
                 cmds = [
                     # Every redshift file in one process, sharing its workers
                     # (not the _histories files, which have no light).
-                    f"files=$(ls {pieces} | grep -v '_histories.h5$')",
-                    f"python -m visage.sed.photometry --input $files{phot}",
+                    f"mapfile -t files < <(ls {pieces} | grep -v '_histories.h5$')",
+                    f'python -m visage.sed.photometry --input "${{files[@]}}"{phot}',
                     # Finished for release and indexed again, with the
                     # magnitudes.
                     finish,
@@ -740,7 +700,7 @@ def report_chain(par: str, cone: str, out: str, s: Settings) -> Chain:
     job = Job(
         "report",
         [cmd],
-        cpus=4,
+        cpus=1,  # one process
         memory_gb=32,
         hours=1,
         setup=setup_lines(s),
@@ -795,6 +755,24 @@ def _prepare_sizes(par: str) -> tuple[float, int, float]:
 # (0.4-0.6 of a core busy), so its job has 4 cores and runs two workers
 # to a core (galaxy_cache.HPC_READERS_PER_CORE).
 INDEX_CORES = 4
+# Time limits measured on miniUchuu (1.9 TB of galaxy files, NT): the
+# index job 0.3 h, the crowding 0.2 h; a bigger run gets more in step.
+PREPARE_REF_BYTES = 1.9e12
+
+
+def _prepare_scale(par: str) -> float:
+    """How many miniUchuus the run's galaxy files are (at least 1)."""
+    try:
+        from visage.io.par_reader import parse_par
+        from visage.io.sage_files import galaxy_files
+
+        size = sum(
+            Path(f).stat().st_size
+            for f in galaxy_files(parse_par(par).hdf5_path)
+        )
+    except Exception:
+        return 1.0
+    return max(1.0, size / PREPARE_REF_BYTES)
 
 
 def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
@@ -808,6 +786,7 @@ def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
     from visage.io import galaxy_cache
 
     worker, tmp, crowd = _prepare_sizes(par)
+    scale = _prepare_scale(par)
     setup = setup_lines(s)
     index = Job(
         "index",
@@ -821,7 +800,7 @@ def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
                 // 0.85
             )
         ),
-        hours=0.3,
+        hours=0.3 * scale,
         tmp_gb=tmp if s.jobfs else 0,
         setup=setup,
         note="halo index and galaxy cache (reading the run's files)",
@@ -831,7 +810,7 @@ def index_chain(par: str, s: Settings, cores: int = 8) -> Chain:
         [f"python -m visage --prepare --par {_q(par)}"],
         cpus=cores,
         memory_gb=int(-(-crowd * cores // 0.85)),
-        hours=0.2,
+        hours=0.2 * scale,
         tmp_gb=0,
         setup=setup,
         note="every snapshot's crowding, one snapshot to a core",

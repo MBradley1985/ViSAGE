@@ -118,8 +118,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--hpc",
         action="store_true",
         help=(
-            "HPC mode: a 20 GB memory budget (within the job's allocation). "
-            "On automatically inside a Slurm job."
+            "HPC mode: inside a Slurm job (where it is on by itself) the "
+            "memory cap is 85%% of the job's memory; elsewhere 20 GB, "
+            "within 85%% of the RAM."
         ),
     )
     p.add_argument(
@@ -238,7 +239,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-browser",
         action="store_true",
-        help="With --diagnose: skip the test in your browser.",
+        help=(
+            "Open no browser (ViSAGE on a remote machine or in a job); "
+            "with --diagnose, skip the test in your browser."
+        ),
     )
     p.add_argument(
         "--version",

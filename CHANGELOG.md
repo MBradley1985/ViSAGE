@@ -10,6 +10,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- On a headless GPU node ViSAGE draws on the GPU (EGL) only when NVIDIA's OpenGL driver is installed; with the compute-only driver (OzSTAR's GPU nodes) it draws on the CPU instead of failing.
+- HPC: jobs carry no account or partition (Slurm's defaults); `SBATCH_ACCOUNT` / `SBATCH_PARTITION` choose others, as the docs now say (they said the script asked). The slow account lookup at every start is gone. Prepare jobs' time limits grow with the run (miniUchuu's for miniUchuu, more for bigger). The SSH tunnel command names the login node in full. `sinteractive` gets a proper time for part hours. Log paths and photometry file lists with spaces work. "Install / update tools" no longer fills the home quota with pip's cache and installs `[sed]`; it is terminal-only (not on the HPC page, which runs the code it would update). `./visage-hpc.sh install` remembers its environment. The cone's "Use MPI?" question is gone (it runs as one process: more were slower). The standalone report asks for one core.
+- Docs: the memory cap, `--memory-gb`, `--hpc`, `--prepare`, `--index`, `--bench`, `--validate`, `--diagnose`, `--no-browser` and `--side-by-side` described; "half of RAM" and "every snapshot preloaded" corrected.
+
 - Smoother snapshot and colour changes: each point cloud is rebuilt once per change instead of once for the data and again for each mask (and a mask that keeps everything is no change), a hidden layer is rebuilt only when it is shown, and Colour by sets its colormap in the same rebuild. On micro-Uchuu in Chromium a snapshot change takes 0.40 s (0.51 s), with haloes hidden 0.48 s (0.60 s), Colour by sSFR 0.37 s (0.46 s); every frame is identical to before.
 - Keyboard flying (WASD / arrows) runs at the mouse's 60 frames a second and moves by the time that passed, so it flies at the same speed on any machine (it was under 30 and slower on a slower machine).
 - Frames are JPEG quality 95 everywhere (100 had come back outside Windows): a third of the bytes, visually the same, and quicker over an SSH tunnel.

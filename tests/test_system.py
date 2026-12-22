@@ -356,6 +356,10 @@ def test_headless_gpu_node_draws_with_egl(monkeypatch, tmp_path):
         "exists",
         lambda self: str(self) == "/dev/nvidia0" or real_exists(self),
     )
+    # A compute-only driver (no NVIDIA EGL, as OzSTAR's): the CPU draws.
+    monkeypatch.setattr(system, "_nvidia_egl", lambda: False)
+    assert system.use_gpu_when_headless() is None
+    monkeypatch.setattr(system, "_nvidia_egl", lambda: True)
     assert system.use_gpu_when_headless() == "vtkEGLRenderWindow"
     assert system.os.environ["VTK_DEFAULT_OPENGL_WINDOW"] == (
         "vtkEGLRenderWindow"

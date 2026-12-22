@@ -47,16 +47,35 @@ ssh -L 8080:localhost:8080 user@cluster
 --port N                Trame server port (default: 8080)
 --n-jobs N              Worker threads for parallel halo file reads
                         (default: the CPUs this process may use, minus one)
---cache-gb GB           Snapshot cache budget (default: half of RAM, or of
-                        an HPC job's memory allocation; env VISAGE_CACHE_GB)
+--side-by-side NAME     Open this model beside the first (repeat for more)
+--memory-gb GB          The most memory ViSAGE may use in all (default 4;
+                        env VISAGE_MEMORY_GB). A box that needs more is
+                        refused with what it needs
+--hpc                   HPC mode: in a Slurm job (on by itself there) the cap
+                        is 85% of the job's memory; elsewhere 20 GB
+--cache-gb GB           Memory for cached snapshots, within --memory-gb
+                        (env VISAGE_CACHE_GB)
 --gpu MODE              auto | high | low | system — which GPU renders
                         (default auto; env VISAGE_GPU). See below.
 --perf                  Print frame timing (fps, render/encode ms, KB/frame)
                         every few seconds while the view moves
---max-halos N           Downsample ceiling per snapshot
+--max-halos N           Optional downsample ceiling for haloes per snapshot
 --min-particles N       Resolved haloes have N particles (default 20): sets the mass cuts
 --min-halo-mass MSUN    A fixed minimum halo mass instead
 --min-stellar-mass MSUN A fixed minimum stellar mass instead
+--no-browser            Open no browser (a remote machine or a job)
+
+--prepare               With --par: the heavy work once, as a batch job
+                        (halo index, galaxy cache, crowding); viewing after
+                        only reads
+--index                 With --par: only the halo index and galaxy cache
+--bench                 With --par: time loading and drawing, stage by stage
+                        (--bench-out FILE, --bench-parts LIST)
+--validate              Compare the run and/or a cone (--validate-cone FILE)
+                        with survey data; report to --validate-out FILE
+--diagnose              Check the GPU, frame times and the browser; writes
+                        visage_diagnostics.txt
+--version               Print the version
 ```
 
 ViSAGE sizes itself to the machine. At startup it prints what it found,
@@ -68,7 +87,7 @@ graphics, `--gpu auto` sets the Windows "High performance" graphics
 preference for Python so the discrete GPU renders. `high`/`low` force the
 choice, and `system` leaves the OS default alone.
 
-Galaxies have no display cap — every galaxy above the mass floor loads, since all snapshots are preloaded up front.
+Galaxies have no display cap: every galaxy above the mass floor loads. Snapshots fill the cache in the background, nearest the one on screen first, as far as the memory cap allows. A box of more than 4 million galaxies and haloes opens drawing a sample that follows the camera (the Dilution setting); screenshots, plots and exports always use every galaxy.
 
 ## Multi-model workflow
 
@@ -156,7 +175,14 @@ One script does everything on a Slurm cluster, with no display needed:
 The first time, it finds Python 3.11+ (loading your site's Python module
 where it knows it, or `PYTHON=/path/to/python3`), makes a venv and installs
 ViSAGE into it (editable, so `git pull` updates it), and asks where SAGE26
-and LightSAGE live and which Slurm account and partition to use. Then it
+and LightSAGE live. Jobs use your default Slurm account and partition; to
+choose others, set them before running it (sbatch reads these itself):
+
+```bash
+export SBATCH_ACCOUNT=myproject SBATCH_PARTITION=mypartition
+```
+
+Then it
 asks what you want to do: run a SAGE26 box, make a lightcone (cone,
 photometry and validation report), make a validation report, open ViSAGE on
 a compute node, or prepare a run for viewing. It writes the Slurm scripts,

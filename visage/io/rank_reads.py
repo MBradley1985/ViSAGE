@@ -49,7 +49,6 @@ def readers() -> int:
     if _IN_READER:  # a rank reader itself: no pools within pools
         return 0
     from visage import system
-    from visage.utils import budget
 
     return system.workers()
 

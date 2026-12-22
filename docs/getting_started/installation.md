@@ -114,8 +114,10 @@ GPU      : NVIDIA GeForce RTX 4060 Laptop GPU/PCIe/SSE2 (OpenGL 4.6.0)
 
 - **CPUs:** halo loading uses every CPU this process may run on, minus one.
   On a cluster that means the job's allocation, not the whole node.
-- **Memory:** the snapshot cache defaults to half of physical RAM, or half of
-  an HPC job's / container's memory limit when that is smaller.
+- **Memory:** ViSAGE stays within 4 GB in all (`--memory-gb` to change it).
+  Inside a Slurm job the cap is 85% of the job's memory. A box that needs
+  more than the cap is refused with how much it needs; run
+  `visage --prepare --par run.par` once as a batch job for big boxes.
 - **GPU:** the line above names the GPU that actually renders. If OpenGL has
   fallen back to the CPU (Remote Desktop, a virtual machine, a missing
   driver), the viewer shows a warning. On a Windows laptop with integrated
@@ -134,7 +136,14 @@ One script does everything on a Slurm cluster, with no display needed:
 The first time, it finds Python 3.11+ (loading your site's Python module
 where it knows it, or `PYTHON=/path/to/python3`), makes a venv and installs
 ViSAGE into it (editable, so `git pull` updates it), and asks where SAGE26
-and LightSAGE live and which Slurm account and partition to use. Then it
+and LightSAGE live. Jobs use your default Slurm account and partition; to
+choose others, set them before running it (sbatch reads these itself):
+
+```bash
+export SBATCH_ACCOUNT=myproject SBATCH_PARTITION=mypartition
+```
+
+Then it
 asks what you want to do: run a SAGE26 box, make a lightcone (cone,
 photometry and validation report), make a validation report, open ViSAGE on
 a compute node, or prepare a run for viewing. It writes the Slurm scripts,
