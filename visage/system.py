@@ -327,21 +327,15 @@ def tune_for_interactivity() -> list[str]:
 
 
 def prefer_offscreen_rendering() -> bool:
-    """Whether VTK should render into an off-screen buffer.
+    """Whether VTK renders into an off-screen buffer: always, unless
+    VISAGE_OFFSCREEN=0.
 
     The browser shows a stream of server-rendered frames, so the native
-    render window is never needed.  On Windows an on-screen one pops up as
-    a stray empty window (and stops updating if minimised); on a Linux box
-    with no display there is nowhere to open it.  macOS and Linux desktops
-    keep the on-screen window they have always used.
-    """
-    if IS_WINDOWS:
-        return True
-    if IS_LINUX and not (
-        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-    ):
-        return True
-    return False
+    render window is never needed: on screen it is a stray window (and a
+    Dock icon on macOS) that draws every frame a second time for nobody.
+    Off-screen frames are the same pixels at the same speed (checked on
+    macOS: identical frames, screenshots and recordings)."""
+    return os.environ.get("VISAGE_OFFSCREEN") != "0"
 
 
 def software_render_threads() -> None:

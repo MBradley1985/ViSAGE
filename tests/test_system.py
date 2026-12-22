@@ -230,20 +230,10 @@ def test_gpu_preference_auto_is_a_noop_off_windows(monkeypatch):
 
 
 def test_offscreen_choice(monkeypatch):
-    monkeypatch.setattr(system, "IS_WINDOWS", True)
-    monkeypatch.setattr(system, "IS_LINUX", False)
+    monkeypatch.delenv("VISAGE_OFFSCREEN", raising=False)
     assert system.prefer_offscreen_rendering()
-
-    monkeypatch.setattr(system, "IS_WINDOWS", False)
-    monkeypatch.setattr(system, "IS_LINUX", True)
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    assert system.prefer_offscreen_rendering()  # headless HPC node
-    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("VISAGE_OFFSCREEN", "0")
     assert not system.prefer_offscreen_rendering()
-
-    monkeypatch.setattr(system, "IS_LINUX", False)
-    assert not system.prefer_offscreen_rendering()  # macOS
 
 
 # ── responsiveness / --perf ───────────────────────────────────────────────

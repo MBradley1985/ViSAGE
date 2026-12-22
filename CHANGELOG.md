@@ -10,6 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- No stray render window: VTK draws off-screen on every system (it did only on Windows and headless Linux), the same pixels at the same speed; on macOS that was a second window and Dock icon drawing every frame for nobody. `VISAGE_OFFSCREEN=0` brings the window back.
 - No more leftover terminal look: headings in sentence case instead of spaced capitals, and the Console history, par editor, card numbers and HPC page in the same font as the rest (digits even-width so columns line up); only real terminal output stays monospace.
 - One look everywhere: Space Grotesk on every page (shipped with ViSAGE; it was Roboto in Explore and Space Grotesk in parts of Launch Mode), one cyan (#22d3ee) and one grey palette, and dialogs' buttons in the panels' roles (Export no longer shouts in capitals). The theme is `visage/ui/theme.py`, shared by Explore, Launch Mode and the HPC page; the old DOS Blue CSS (never reached the page) and its Google Fonts request are gone, and stories no longer carry a `theme` (old story files still load).
 - The terminal (xterm.js) is served from the package instead of a CDN, so the Console and Launch Mode's terminal work on compute nodes without internet.
