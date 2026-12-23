@@ -2328,19 +2328,20 @@ def build_navigation_panel(server, scene: Scene) -> None:
     state.survey_note = ""
 
     # The radial discs of the selected galaxy, as plots.
-    def _rotation_in_file() -> bool:
-        """The run's rotation curves, which only 2D fields hold."""
+    def _in_file(name: str) -> bool:
+        """Whether the run holds 2D field `name` (the annuli, the rotation
+        curves): a cone can be built without them."""
         from visage.io.sage_files import open_snapshot
 
         model = scene.active_model
         path = getattr(scene._cfg, "hdf5_path", None)
         lc = getattr(model, "_lc", None)
         if lc is not None:
-            return any(f.lower() == "discvcirc" for f in lc.present_fields)
+            return any(f.lower() == name.lower() for f in lc.present_fields)
         if not path:
             return False
         with open_snapshot(path, model.current_snap) as group:
-            return group is not None and "DiscVcirc" in group
+            return group is not None and name in group
 
     def _refresh_disc_tools() -> None:
         """Offer these only for a run with the toggles that make them."""
@@ -2349,10 +2350,12 @@ def build_navigation_panel(server, scene: Scene) -> None:
         fields = set(lc.present_fields if lc is not None else ()) | {
             f["key"] for f in getattr(model, "extra_fields", []) or []
         }
-        state.radial_ok = "StellarDiscScaleRadius" in fields
+        state.radial_ok = "StellarDiscScaleRadius" in fields and _in_file(
+            "DiscRadii"
+        )
         state.dust_glow_ok = "ColdDust" in fields
         state.disc_shapes_ok = state.radial_ok
-        state.rotation_ok = state.radial_ok and _rotation_in_file()
+        state.rotation_ok = state.radial_ok and _in_file("DiscVcirc")
         state.dust_glow = state.dust_glow and state.dust_glow_ok
         state.disc_shapes = state.disc_shapes and state.disc_shapes_ok
 

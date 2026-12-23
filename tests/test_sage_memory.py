@@ -67,3 +67,36 @@ def test_setup_screen_shows_it_and_never_blocks(mini_par_path, monkeypatch):
     note = w._st.wiz_setup["note"]
     assert "this machine has" in note and "still" in note
     assert w._st.wiz_setup["run_label"] == "Run SAGE26"  # still runnable
+
+
+def test_default_processes_fast_cores_that_fit(mini_par_path, monkeypatch):
+    """Unless chosen, SAGE26 runs on the most processes offered that the
+    full-speed cores take and the memory estimate fits; 1 without MPI."""
+    from pathlib import Path
+
+    from test_wizard_screens import _Server
+
+    from visage import system
+    from visage.wizard.controller import WizardController
+
+    w = WizardController(_Server(), 8799, auto_start=False)
+    w._par_path = Path(mini_par_path)
+    w._st.wiz_par_text = w._read_text(w._par_path)
+    vals = w._cfg_values("sage26")
+    monkeypatch.setattr(system, "fast_cores", lambda: 4)
+    w._mpi = {"ok": True, "max": 10, "openmpi": True, "why": ""}
+    assert w._np_counts() == [1, 2, 4, 8, 10]
+    assert w._default_np(vals) == 4
+    monkeypatch.setattr(system, "fast_cores", lambda: 6)
+    assert w._default_np(vals) == 4  # of the counts offered
+    # Too little memory for any: one process.
+    monkeypatch.setattr(system, "total_memory_bytes", lambda: 64 * 1024**2)
+    assert w._default_np(vals) == 1
+    w._mpi = {"ok": False, "max": 1, "why": "mpirun not found"}
+    assert w._default_np(vals) == 1
+
+
+def test_fast_cores_never_more_than_the_cpus():
+    from visage import system
+
+    assert 1 <= system.fast_cores() <= system.cpu_count()

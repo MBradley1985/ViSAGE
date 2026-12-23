@@ -577,6 +577,27 @@ class SetupRunMixin:
 
         return mem
 
+    def _np_counts(self) -> list[int]:
+        """The process counts offered: 1, powers of two, every core."""
+        top = (getattr(self, "_mpi", None) or {}).get("max", 1)
+        return sorted({1, top} | {2**k for k in range(1, 8) if 2**k < top})
+
+    def _default_np(self, vals: dict) -> int:
+        """SAGE26's processes unless chosen: the most offered that the
+        full-speed cores take and the memory estimate says fit (1 without
+        MPI)."""
+        from visage import system
+
+        if not (getattr(self, "_mpi", None) or {}).get("ok"):
+            return 1
+        mem = self._sage26_memory(vals)
+        fit = [
+            n
+            for n in self._np_counts()
+            if n <= system.fast_cores() and not (mem and mem(n)[1])
+        ]
+        return max(fit or [1])
+
     def _sage26_command(self, sage_bin, par) -> list:
         """The command that runs SAGE26: under mpirun with the chosen
         number of processes, or on its own."""
@@ -609,7 +630,7 @@ class SetupRunMixin:
             loop = asyncio.get_running_loop()
             self._mpi = await loop.run_in_executor(None, self._mpi_info)
             if not hasattr(self, "_mpi_np"):
-                self._mpi_np = 1
+                self._mpi_np = self._default_np(self._cfg_values("sage26"))
         elif mode == "mimic":
             await self._mimic_setup()
             self._mb_show()
@@ -699,10 +720,7 @@ class SetupRunMixin:
             mpi = getattr(self, "_mpi", None) or {}
             mem = self._sage26_memory(vals)
             if mpi.get("ok"):
-                top = mpi["max"]
-                counts = sorted(
-                    {1, top} | {2**k for k in range(1, 8) if 2**k < top}
-                )
+                counts = self._np_counts()
                 procs = [
                     {
                         "label": (

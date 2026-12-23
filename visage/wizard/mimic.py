@@ -381,7 +381,7 @@ class MimicMixin:
             None, self._mimic_mpi_info
         )
         if not hasattr(self, "_mimic_np"):
-            self._mimic_np = 1
+            self._mimic_np = 1  # until the counts are known (_mb_render)
 
     def _mimic_mpi_info(self) -> dict:
         info = {"ok": False, "max": 1, "openmpi": False}
@@ -530,9 +530,18 @@ class MimicMixin:
             # Vertical runs share out tree files, horizontal ones forests.
             files = trees["last_file"] - trees["first_file"] + 1
             top = min(mpi["max"], 8 if horizontal else files)
-            for n in sorted(
+            counts = sorted(
                 {1, top} | {2**k for k in range(1, 8) if 2**k < top}
-            ):
+            )
+            if not getattr(self, "_mimic_np_chosen", False):
+                # Unless chosen: as SAGE26, the most the full-speed
+                # cores take.
+                from visage import system
+
+                self._mimic_np = max(
+                    n for n in counts if n <= system.fast_cores()
+                )
+            for n in counts:
                 nps.append(
                     {
                         "label": "1 process" if n == 1 else f"{n} processes",
@@ -678,6 +687,7 @@ class MimicMixin:
             self._mb_use_order(arg)
         elif verb == "np":
             self._mimic_np = int(arg)
+            self._mimic_np_chosen = True
         elif verb == "sel":
             line = int(arg)
             name = mp.MODULE.match(text.splitlines()[line]).group(3)

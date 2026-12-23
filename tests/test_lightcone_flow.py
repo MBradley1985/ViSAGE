@@ -818,3 +818,105 @@ def test_lightcone_script_runs_this_visage():
 
     root = Path(_this_visage_env()["PYTHONPATH"].split(os.pathsep)[0])
     assert (root / "visage" / "wizard" / "controller.py").is_file()
+
+
+def _run_script_with_stubs(tmp_path, plan: str):
+    """The real run script, run by bash with LightSAGE and Python stubbed:
+    each stub logs its arguments (one call a line)."""
+    import stat
+    import subprocess
+
+    from visage.wizard import controller as c
+
+    lc = tmp_path / "LightSAGE"
+    (lc / "scripts").mkdir(parents=True)
+    (lc / "src" / "apps").mkdir(parents=True)
+    (lc / "src" / "apps" / "sage2kdtree.cc").write_text(
+        '"zmax" "snaps" "exclude"'
+    )
+    log = tmp_path / "calls.log"
+    out = tmp_path / "out"
+
+    def stub(path, body):
+        path.write_text("#!/bin/bash\n" + body)
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+    # sage2kdtree writes its -o file and an intermediate beside it.
+    stub(
+        lc / "scripts" / "sage2kdtree.sh",
+        f'echo "kd $*" >> {log}\n'
+        'while [ $# -gt 0 ]; do [ "$1" = -o ] && o="$2"; shift; done\n'
+        'touch "$o" "${o%.h5}-bysnap.h5"\nsleep 0.3\n',
+    )
+    stub(lc / "scripts" / "lightcone.sh", f'echo "cone $*" >> {log}\n')
+    py = tmp_path / "python"
+    stub(
+        py,
+        f'echo "py $*" >> {log}\n'
+        f'if [ "$5" = --plan ]; then printf "{plan}"; fi\n',
+    )
+    script = c._LC_RUN_SCRIPT_TEMPLATE.format(
+        lightcone_dir=lc,
+        sage_output_dir=tmp_path / "run",
+        param_file=tmp_path / "run.par",
+        alist_file=tmp_path / "a_list",
+        outdir=out,
+        python_exe=py,
+    ).replace("SED_ENABLED=1", "SED_ENABLED=0")
+    r = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert r.returncode == 0, r.stderr
+    return log.read_text().splitlines(), out
+
+
+def test_kdtree_parts_run_side_by_side_then_join(tmp_path):
+    calls, out = _run_script_with_stubs(tmp_path, "45-46\\n47-48\\n49-49\\n")
+    kd = [c for c in calls if c.startswith("kd ")]
+    assert len(kd) == 3
+    for k, snaps in enumerate(("45-46", "47-48", "49-49")):
+        line = (
+            kd[k]
+            if f"--snaps {snaps}" in kd[k]
+            else next(c for c in kd if f"--snaps {snaps}" in c)
+        )
+        assert "--exclude" not in line  # every field, as before
+        assert line.endswith(f"lightcone-kdtree.part{k}.h5")
+    join = next(c for c in calls if "kdtree_join" in c and "--plan" not in c)
+    assert join.split()[-3:] == [
+        str(out / f"lightcone-kdtree.part{k}.h5") for k in range(3)
+    ]
+    assert any(c.startswith("cone ") for c in calls)
+    # The parts and their intermediates go when the script ends.
+    assert not list(out.glob("*part*"))
+
+
+def test_one_part_runs_as_before(tmp_path):
+    calls, out = _run_script_with_stubs(tmp_path, "45-49\\n")
+    kd = [c for c in calls if c.startswith("kd ")]
+    assert len(kd) == 1 and "--snaps" not in kd[0]
+    assert kd[0].endswith("lightcone-kdtree.h5")
+    assert not any("kdtree_join" in c and "--plan" not in c for c in calls)
+
+
+def test_kdtree_parts_fit_cores_snapshots_and_memory(monkeypatch):
+    from visage.hpc import tasks
+    from visage.io.kdtree_join import plan_parts
+
+    gb = 1024**3
+    sizes = {45: gb // 4, 46: gb // 4, 47: gb // 4, 48: gb // 4, 49: gb // 4}
+    monkeypatch.setattr(tasks, "cone_snapshot_bytes", lambda *a, **k: sizes)
+    # 0.25 GB snapshots: 0.76 GB a process, so 4 GB holds 5; 4 cores, and
+    # 3 parts finish as soon as 4 would (the biggest holds two snapshots).
+    assert plan_parts("o", "a", 0.1, workers=4, cap_gb=4) == [
+        "45-46",
+        "47-48",
+        "49-49",
+    ]
+    assert len(plan_parts("o", "a", 0.1, workers=8, cap_gb=8)) == 5
+    # Big snapshots (3 GB each: 3.65 GB a process): one fits, one process.
+    sizes.update(dict.fromkeys(sizes, 3 * gb))
+    assert plan_parts("o", "a", 0.1, workers=4, cap_gb=4) == ["45-49"]
+    assert plan_parts("o", "a", 0.1, workers=4, cap_gb=8) == ["45-47", "48-49"]
+    sizes.clear()
+    assert plan_parts("o", "a", 0.1, workers=4, cap_gb=4) == []

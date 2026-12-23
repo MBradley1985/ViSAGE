@@ -182,7 +182,49 @@ def join(kdtree: str | Path, parts: list[Path]) -> Path:
     return kdtree
 
 
+def plan_parts(
+    output_dir, alist, zmax: float, exclude=(), workers=None, cap_gb=None
+) -> list[str]:
+    """How to build a cone's KD-tree here, side by side: sage2kdtree --snaps
+    ranges ("A-B"), one process each, of about equal size.  As many as
+    there are workers and snapshots, and as fit in the memory cap: a
+    process holds one snapshot at a time (KDTREE_MEM_PER_BYTE x its stored
+    size + KDTREE_MEM_BASE_GB, measured).  [] when the sizes can't be read
+    (the caller then builds it in one process)."""
+    from visage import system
+    from visage.hpc.tasks import (
+        KDTREE_MEM_BASE_GB,
+        KDTREE_MEM_PER_BYTE,
+        cone_snapshot_bytes,
+    )
+    from visage.utils import budget
+
+    sizes = cone_snapshot_bytes(output_dir, alist, zmax, exclude)
+    sizes = {k: v for k, v in sizes.items() if v > 0}
+    if not sizes:
+        return []
+    per_gb = KDTREE_MEM_PER_BYTE * max(sizes.values()) / 1024**3
+    per_gb += KDTREE_MEM_BASE_GB
+    cap = budget.cap_gb() if cap_gb is None else cap_gb
+    n = min(
+        system.workers() if workers is None else workers,
+        len(sizes),
+        max(1, int(cap // per_gb)),
+    )
+    return [f"{a}-{b}" for a, b in blocks(sizes, n)]
+
+
 def main(argv: list[str] | None = None) -> None:
+    import sys
+
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--plan"]:
+        # python -m visage.io.kdtree_join --plan OUTPUT_DIR ALIST ZMAX
+        #   [PATTERN ...]: the parts' --snaps ranges, one a line.
+        out, alist, zmax, *exclude = argv[1:]
+        for r in plan_parts(out, alist, float(zmax), exclude):
+            print(r)
+        return
     p = argparse.ArgumentParser(
         prog="python -m visage.io.kdtree_join",
         description="Join a KD-tree built in parts (sage2kdtree --snaps).",

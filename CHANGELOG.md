@@ -10,6 +10,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Launch Mode runs SAGE26 (and MIMIC) on several processes by default: the most of the offered counts that the full-speed cores take and that the memory estimate fits (4 on an M-series Mac with 4 performance cores; it was 1 unless you chose). Efficiency cores are left out because a run split evenly waits for its slowest process.
+- Launch Mode builds a cone's KD-tree in parts side by side (sage2kdtree --snaps, one process per block of snapshots, as many as the cores, the snapshots and the memory cap allow) and joins them, as the HPC jobs do; it was one process over every snapshot. `python -m visage.io.kdtree_join --plan` gives the parts.
+
 - Launch Mode's new par starts from SAGE26's own `input/millennium_all.par` (every option that SAGE26 has, with its paths set) instead of a copy built into ViSAGE, which lacked SAGE26 1.3's spectra toggles (`MentariSpectra*`), `SaveFullICS`, `MentariICSOn` and `CompressOutputOn`; the copy is kept for a checkout without one. The settings editor shows SAGE26's history, compression and Mentari options together under Outputs & light.
 
 - No stray render window: VTK draws off-screen on every system (it did only on Windows and headless Linux), the same pixels at the same speed; on macOS that was a second window and Dock icon drawing every frame for nobody. `VISAGE_OFFSCREEN=0` brings the window back.
@@ -21,6 +24,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- HD on a cone built without the disc annuli (the HPC jobs' `--exclude 'Disc*'`) draws each galaxy as a run without annuli instead of failing on the first; the radial-profile and rotation buttons appear only where the file has the annuli.
 - Par files are read with parameter names in any case, as SAGE26 reads them: `LastSnapshotNr` (SAGE26's own spelling now) was missed and read as 63.
 - SAGE26's `<name>_histories_<task>.hdf5` (the history bins Mentari needs but `SaveFull*` leaves out, there while Mentari runs or after it failed) is not taken for a second run.
 - A halo-index lock left by a process that ended (killed or crashed) on this machine is taken over at once instead of after 30 minutes.

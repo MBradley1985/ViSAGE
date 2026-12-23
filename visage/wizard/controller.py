@@ -589,7 +589,7 @@ kdtree_out="$OUTDIR/${{OUTFILE%.h5}}-kdtree.h5"
 # sage2kdtree also leaves its intermediate files (about as big as the
 # KD-tree): removed with it.
 kd_base="$OUTDIR/${{OUTFILE%.h5}}"
-trap 'rm -f "$kdtree_out" "$kd_base-bysnap.h5" "$kd_base-depthfirstordered.h5" "$OUTDIR/out_${{OUTFILE%.h5}}-depthfirstordered.h5"' EXIT
+trap 'rm -f "$kdtree_out" "$kd_base-bysnap.h5" "$kd_base-depthfirstordered.h5" "$OUTDIR/out_${{OUTFILE%.h5}}-depthfirstordered.h5" "$kd_base"-kdtree.part* "$OUTDIR/out_${{OUTFILE%.h5}}"-kdtree.part*' EXIT
 
 # Compress: the KD-tree (and its intermediate file) and the cone.
 lc_compress=""
@@ -602,11 +602,35 @@ lc_zmax=""
 if grep -q "zmax" "$LIGHTCONE_DIR/src/apps/sage2kdtree.cc" 2>/dev/null; then
   lc_zmax="--zmax $ZMAX"
 fi
-"$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress $lc_zmax \\
-  -s "$SAGE_OUTPUT_DIR" \\
-  -p "$PARAM_FILE" \\
-  -a "$ALIST_FILE" \\
-  -o "$kdtree_out"
+# In parts side by side (sage2kdtree --snaps), as many as there are cores
+# and snapshots and as fit in ViSAGE's memory cap, then joined; one process
+# when only one fits or this LightSAGE can't.
+lc_parts=()
+if [ -n "$lc_zmax" ] && grep -q '"snaps"' "$LIGHTCONE_DIR/src/apps/sage2kdtree.cc" 2>/dev/null; then
+  while IFS= read -r r; do lc_parts+=("$r"); done < <(
+    "{python_exe}" -W ignore -m visage.io.kdtree_join --plan \\
+      "$SAGE_OUTPUT_DIR" "$ALIST_FILE" "$ZMAX")
+fi
+if [ "${{#lc_parts[@]}}" -gt 1 ]; then
+  echo "    in ${{#lc_parts[@]}} parts side by side (snapshots ${{lc_parts[*]}})"
+  lc_pids=(); lc_files=()
+  for k in "${{!lc_parts[@]}}"; do
+    f="$kd_base-kdtree.part$k.h5"
+    lc_files+=("$f")
+    "$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress $lc_zmax \\
+      --snaps "${{lc_parts[$k]}}" \\
+      -s "$SAGE_OUTPUT_DIR" -p "$PARAM_FILE" -a "$ALIST_FILE" -o "$f" &
+    lc_pids+=($!)
+  done
+  for p in "${{lc_pids[@]}}"; do wait "$p"; done
+  "{python_exe}" -W ignore -m visage.io.kdtree_join "$kdtree_out" "${{lc_files[@]}}"
+else
+  "$LIGHTCONE_DIR/scripts/sage2kdtree.sh" $lc_compress $lc_zmax \\
+    -s "$SAGE_OUTPUT_DIR" \\
+    -p "$PARAM_FILE" \\
+    -a "$ALIST_FILE" \\
+    -o "$kdtree_out"
+fi
 
 echo "==> Stage 2/2: cli_lightcone"
 # With MPI chosen (LIGHTCONE_MPI_ENABLED) and LightSAGE built with it

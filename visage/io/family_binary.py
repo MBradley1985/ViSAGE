@@ -197,14 +197,17 @@ def _disc_group(path, snap: int):
     return h5py.File(path, "r") if flat else open_snapshot(path, snap)
 
 
-def radial_profiles(path, snap: int, rows, hubble_h: float) -> dict:
+def radial_profiles(path, snap: int, rows, hubble_h: float) -> dict | None:
     """The discs of galaxy rows of a run with annuli: "r" (kpc, annulus
     middles), surface densities (Msun/pc^2) of stars, gas, HI and H2, and of
     star formation (Msun/yr/kpc^2). As the run has them: "dust" (likewise),
     "z_gas" and "z_stars" (metal mass fractions), "vcirc" (km/s, at "edges",
-    kpc) and "sigma" (km/s)."""
+    kpc) and "sigma" (km/s).  None where the file has no annuli (a cone
+    built without Disc*, as the HPC jobs build them)."""
     rows = np.atleast_1d(rows)
     with _disc_group(path, snap) as g:
+        if "DiscRadii" not in g or "DiscStars" not in g:
+            return None
 
         def read(name):
             return np.asarray(g[name][rows]).astype(float)

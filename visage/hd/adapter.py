@@ -504,6 +504,8 @@ def _radial(snap, i: int, hubble_h: float, redshift: float) -> tuple:
 
     row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
     p = radial_profiles(path, int(snap.snap_num), row, hubble_h)
+    if p is None:  # no annuli in this file
+        return (), 0.0, 0.0, 0.0
     # The model's disc radius sets the size, the annuli the shape.
     scale = _extra(snap, "StellarDiscScaleRadius", i)
     radius = _field(snap, "disk_radius", i)
@@ -551,6 +553,8 @@ def _disc_screen(snap, i: int, hubble_h: float) -> float:
 
     row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
     p = radial_profiles(path, int(snap.snap_num), row, hubble_h)
+    if p is None:  # no annuli in this file
+        return -1.0
     gal = type("G", (), {})()
     gal.cold_gas = _field(snap, "cold_gas", i)
     gal.metals_cold_gas = _field(snap, "metals_cold_gas", i)
@@ -615,7 +619,7 @@ def _gas_tilt(snap, i: int) -> float:
     from visage.io.family_binary import radial_profiles
 
     row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-    p = radial_profiles(snap.source_path, int(snap.snap_num), row, 1.0)
+    p = radial_profiles(snap.source_path, int(snap.snap_num), row, 1.0) or {}
     if "spin_dot" not in p:
         return -1.0
     return float(np.degrees(np.arccos(np.clip(p["spin_dot"][0], -1.0, 1.0))))
@@ -635,7 +639,10 @@ def _bulge_rotation(snap, i: int, hubble_h: float) -> float:
     from visage.io.family_binary import radial_profiles
 
     row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-    p = radial_profiles(snap.source_path, int(snap.snap_num), row, hubble_h)
+    p = (
+        radial_profiles(snap.source_path, int(snap.snap_num), row, hubble_h)
+        or {}
+    )
     if "bulge_j" not in p:
         return 0.0
     return float(
@@ -738,7 +745,10 @@ def spin_vector(snap, i: int) -> np.ndarray | None:
         from visage.io.family_binary import radial_profiles
 
         row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-        p = radial_profiles(snap.source_path, int(snap.snap_num), row, 1.0)
+        p = (
+            radial_profiles(snap.source_path, int(snap.snap_num), row, 1.0)
+            or {}
+        )
         v = p["spin_stars"][0] if "spin_stars" in p else np.zeros(3)
         if np.linalg.norm(v) > 0:
             return v / np.linalg.norm(v)

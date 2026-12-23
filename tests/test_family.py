@@ -253,6 +253,28 @@ def test_profiles_read_a_flat_lightcone(tmp_path):
     assert np.allclose(out["r"][0], [0.5, 1.5])
 
 
+def test_a_cone_without_annuli_has_no_profiles(tmp_path):
+    """Built with --exclude 'Disc*' (the HPC default): the scalar disc
+    radius is there, the annuli not.  HD then draws it as a run without
+    annuli instead of failing on its first galaxy."""
+    from types import SimpleNamespace
+
+    from visage.hd import adapter
+
+    p = tmp_path / "cone.h5"
+    with h5py.File(p, "w") as f:
+        f["StellarMass"] = np.array([1.0, 1.0])
+        f["StellarDiscScaleRadius"] = np.array([1e-3, 1e-3])
+    assert fb.radial_profiles(p, 0, 1, 1.0) is None
+    snap = SimpleNamespace(
+        source_path=str(p),
+        extra={"StellarDiscScaleRadius": np.array([1e-3, 1e-3])},
+        sage_indices=None,
+        snap_num=0,
+    )
+    assert adapter._radial(snap, 1, 1.0, 0.05) == ((), 0.0, 0.0, 0.0)
+
+
 def test_rotation_map_flips_counter_rotating_gas(tmp_path):
     prof = {
         "r": np.array([[1.0, 3.0, 6.0]]),

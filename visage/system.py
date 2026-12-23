@@ -216,6 +216,36 @@ def cpu_count() -> int:
     return max(1, n or os.cpu_count() or 1)
 
 
+@lru_cache(maxsize=1)
+def fast_cores() -> int:
+    """Full-speed physical cores: on Apple silicon its performance cores
+    (efficiency cores run at about a third the speed, and a run split
+    evenly over processes waits for its slowest), else the physical cores;
+    never more than cpu_count()."""
+    import subprocess
+
+    n = None
+    if IS_MAC:
+        try:
+            out = subprocess.run(
+                ["sysctl", "-n", "hw.perflevel0.physicalcpu"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).stdout
+            n = int(out.split()[0])
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            n = None
+    if n is None:
+        try:
+            import psutil
+
+            n = psutil.cpu_count(logical=False)
+        except Exception:
+            n = None
+    return max(1, min(n or cpu_count(), cpu_count()))
+
+
 # On a desktop or laptop, parallel work uses at most this many cores, so the
 # machine stays cool and usable (VISAGE_CPUS overrides it); on HPC, every
 # core the job was given.
