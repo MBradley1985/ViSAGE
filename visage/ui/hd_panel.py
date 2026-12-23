@@ -517,7 +517,7 @@ def build(
 
         Like Isolate, but every catalogue object is hidden and the galaxy
         is drawn from its SAGE properties: disk or elliptical, arms, bar,
-        clusters, HII regions, view-dependent dust, merger debris, ICL and
+        clusters, view-dependent dust, merger debris, ICL and
         (with the Gas box) its halo gas.  If the galaxy is in a pair, group
         or cluster, the whole halo is drawn: every member at its own place
         and spin, and close pairs raise tidal features.  Turning it off backs the camera out to the standard
