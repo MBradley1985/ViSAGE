@@ -68,8 +68,6 @@ def observer_rotation(los, spin, seed) -> np.ndarray:
 
 # HD's point layers that are line emission or the AGN, not starlight.
 EMISSION_LAYERS = (
-    "hii",
-    "ring_hii",
     "halpha",
     "jelly",
     "jellyknots",

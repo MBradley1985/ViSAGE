@@ -65,7 +65,7 @@ def test_arm_and_star_forming_points_sit_on_their_parts():
     arms = maps.young * maps.arm
     arm = next(v for k, v in got.items() if "arms" in k.lower())
     assert value(arms, arm) > 0.2 * arms.max()
-    hii = next(p for p in prep["pts"] if p.name == "hii")
+    hii = next(p for p in prep["pts"] if p.name == "clusters")
     d = np.linalg.norm(
         hii.pos[:, :2] - np.array(got["Star-forming regions"][:2]), axis=1
     )

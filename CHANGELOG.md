@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- HD's star-forming gas is no longer drawn as pink-to-orange HII knots, which tinted whole discs pink: with Gas off a disc shows its young light and clusters only, and with Gas on its ionised gas glows rose (metal-poor) to pink (metal-rich), as HII regions look in true-colour images, at 0.6 of the young light (was 1.5). A nuclear ring keeps its clusters without HII knots.
+- HD's radio jets and lobes (Gas on) run orange to pale gold, as radio is drawn in composites such as Centaurus A's, against the blue-purple hot gas; they were patches of blue, purple, red and orange.
 - The validation report cuts a box's snapshots side by side (one process each, sized by cores and memory) from 8 written snapshots up, and skips snapshots the run didn't write; below that one process is faster (starting workers costs about a second).
 - HD builds a disc's spiral arm field over row slabs in threads: 0.6-1.0 s off each 3-4 s disc map build (the same maps bit for bit).
 - Playback recordings encode each snapshot's hold once and link its other frames to it (byte-identical files): a 64-snapshot playback at 1080p spends 1 s on holds instead of 20 s.

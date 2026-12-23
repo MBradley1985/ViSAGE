@@ -29,7 +29,6 @@ from scipy.ndimage import gaussian_filter
 from visage.hd.model import (
     BULGE_RGB,
     BULGE_SOFT,
-    HII_LOOK,
     OLD_CORE,
     OLD_SMOOTH,
     YOUNG_SMOOTH,
@@ -104,14 +103,7 @@ def _splat_plane(pts, half, n, px_proto):
         fx = (p.pos[:, 0] + half) / cell - 0.5
         fy = (p.pos[:, 1] + half) / cell - 0.5
         ok = (fx >= 0) & (fx < n - 1) & (fy >= 0) & (fy < n - 1)
-        # (HII regions can be splatted at the size the shader draws them
-        # exactly, HII_LOOK["sharp"], so near and far ones match.)
-        k = (
-            _POINT_SIZE.get(p.name, 1.0)
-            if p.name in ("hii", "ring_hii") and HII_LOOK.get("sharp")
-            else 1.0
-        )
-        sig = np.maximum(k * p.sigma * px_proto / cell, 0.6)
+        sig = np.maximum(p.sigma * px_proto / cell, 0.6)
         cls = 2.0 ** np.round(np.log2(sig))
         where.append((fx, fy, ok, cls))
         for c in np.unique(cls[ok]):
@@ -195,8 +187,6 @@ _POINT_SIZE = {
     "midclusters": 0.2,
     "ring": 0.2,
     "field": 0.0,  # stars are points: always one pixel across
-    "hii": 0.35,
-    "ring_hii": 0.35,
 }
 # Beyond this pixel footprint (model units) the stars are sub-pixel and the
 # splatted textures take over (0.005, chosen from options 2026-11-07: whole
@@ -405,14 +395,6 @@ SPECIES = (
         ("pareto", 1.3, 25.0),
         (0.45, 0.9),
         (2, 10, 0.015, 0.06),
-    ),
-    (
-        "hii",
-        ("hii", "ring_hii"),
-        0.5,
-        ("pareto", 1.5, 12.0),
-        (0.175, 0.35),
-        (2, 10, 0.02, 0.05),
     ),
 )
 # Rank ranges of a bank's four layers: a galaxy's local star density fades

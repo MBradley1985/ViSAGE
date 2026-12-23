@@ -65,7 +65,8 @@ def test_disk_recipe_has_every_starlight_component():
     maps = build_disk_maps(rc, n=256)
     names = {p.name for p in build_points(rc, maps)}
     assert rc.kind == "disk"
-    assert {"clusters", "hii", "field"} <= names
+    assert {"clusters", "field"} <= names
+    assert "hii" not in names  # (the ionised gas is drawn with Gas)
     assert maps.dust.max() > 0  # SAGE26's dust
 
 
@@ -412,9 +413,7 @@ def test_point_grid_lists_each_star_in_its_own_cell():
     maps = build_disk_maps(rc, n=256)
     pts = build_points(rc, maps)
     exact, rest = split_exact(pts, per_cell=4)
-    n_in = sum(
-        len(p.lum) for p in pts if p.name in ("clusters", "hii", "field")
-    )
+    n_in = sum(len(p.lum) for p in pts if p.name in ("clusters", "field"))
     assert sum(len(p.lum) for p in exact + rest) == n_in
     g = point_grid(exact, 0.01)
     n = g["n"]

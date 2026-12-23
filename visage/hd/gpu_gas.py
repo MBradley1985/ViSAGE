@@ -99,8 +99,9 @@ COOL_CORE = 0.0
 
 # Radio jets: their strength just above RADIO_LOUD (floor), full at
 # `full` (log10 erg/s), brightness (gain), and colours: patches running
-# blue (cool), purple (mid), red and fiery (hot), the hot share growing
-# with jet power across `fire`.  Their shape runs from FR I plumes to FR II lobes
+# orange (cool) to pale gold (hot), as radio is drawn in composites such as
+# Centaurus A's and Hercules A's (radio gold against blue X-ray gas), the
+# hot share growing with jet power across `fire`.  Their shape runs from FR I plumes to FR II lobes
 # with hotspots across the FR break, near 10^44 erg/s of jet power
 # (Fanaroff & Riley 1974, MNRAS 167, 31P; Rawlings & Saunders 1991,
 # Nature 349, 138).
@@ -108,10 +109,10 @@ JET = dict(
     floor=0.3,
     full=44.5,
     gain=4.0,
-    cool=(0.40, 0.62, 1.00),
-    mid=(0.58, 0.42, 1.00),
-    red=(1.00, 0.30, 0.20),
-    hot=(1.00, 0.62, 0.18),
+    cool=(0.95, 0.55, 0.25),
+    mid=(1.00, 0.62, 0.28),
+    red=(1.00, 0.72, 0.36),
+    hot=(1.00, 0.88, 0.60),
     fire=(42.0, 44.3),
     fr=(43.5, 44.5),
     # Jet speeds (v/c) for the beaming that makes jets one-sided: FR I
@@ -324,7 +325,7 @@ GLSL_IMPL = """
       // (edge-brightened, Fanaroff & Riley 1974).
       lobe *= mix(1.0, 0.25 + 0.75 * smoothstep(0.35, 0.95, t), uJetFR);
       float hs = uJetFR * exp(-(pow(a - 0.97 * len, 2.0) + q * q) / pow(0.035 * len, 2.0));
-      // Blue, purple, red and fiery patches, more of them fiery the
+      // Orange to pale gold patches, more of them pale gold the
       // stronger the jet.
       float m = clamp(uJetFire + 0.5 * fbm(cpk / (0.2 * len) + uJetSeed + vec3(29.0)) / uFbmStd, 0.0, 1.0);
       vec3 col = mix(uJetCool, uJetMid, smoothstep(0.0, 0.33, m));

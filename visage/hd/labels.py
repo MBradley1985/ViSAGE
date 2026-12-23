@@ -228,18 +228,18 @@ def parts(layer, gas: bool) -> list[dict]:
                 else:
                     text = "no spiral: patchy star formation, lopsided"
                 add(name, p, text)
-        hii = _points(pts, "hii")
-        if hii is not None:
-            r = np.linalg.norm(hii.pos[:, :2], axis=1)
+        sf = _points(pts, "clusters")
+        if sf is not None:
+            r = np.linalg.norm(sf.pos[:, :2], axis=1)
             ok = np.flatnonzero((r > 0.3 * E) & (r < 0.8 * E))
             if len(ok):
-                q = np.floor(hii.pos[ok] / 0.12).astype(int)
+                q = np.floor(sf.pos[ok] / 0.12).astype(int)
                 _, inv = np.unique(q, axis=0, return_inverse=True)
                 inv = inv.ravel()
-                w = np.bincount(inv, weights=hii.lum[ok])
+                w = np.bincount(inv, weights=sf.lum[ok])
                 cands = [
                     (
-                        tuple(hii.pos[ok][inv == k].mean(axis=0)),
+                        tuple(sf.pos[ok][inv == k].mean(axis=0)),
                         float(w[k] / w.max()),
                     )
                     for k in np.argsort(w)[::-1][:40]
@@ -250,8 +250,8 @@ def parts(layer, gas: bool) -> list[dict]:
                     add(
                         "Star-forming regions",
                         p,
-                        f"{rc.n_hii:,} complexes from {_mass(g.h2_gas)} of H₂; "
-                        f"SFR {g.sfr_disk + g.sfr_bulge:.1f} M☉/yr",
+                        f"SFR {g.sfr_disk + g.sfr_bulge:.1f} M☉/yr from "
+                        f"{_mass(g.h2_gas)} of H₂",
                     )
         lanes = getattr(maps, "lanes", None)
         if lanes is not None and rc.lane > 0:

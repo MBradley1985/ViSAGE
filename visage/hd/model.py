@@ -9,7 +9,7 @@ filaments) is invented; only the global numbers come from the model:
     MergerBulgeMass               -> classical bulge
     DiskRadius, BulgeRadius       -> scale lengths
     SfrDisk                       -> young blue clusters and diffuse blue light
-    H2gas (+ MetalsColdGas)       -> dust lanes on the arms, HII knots
+    H2gas (+ MetalsColdGas)       -> dust lanes on the arms
     H1gas                         -> extended outer disk (faint clusters, dust)
     BlackHoleMass                 -> brightness / compactness of the nucleus
     Regime                        -> tie-breaker for disk vs elliptical
@@ -31,45 +31,13 @@ OLD_RGB = np.array([1.00, 0.78, 0.52])
 BULGE_RGB = np.array([1.00, 0.70, 0.42])
 YOUNG_RGB = np.array([0.50, 0.68, 1.00])
 CLUSTER_RGB = np.array([0.62, 0.78, 1.00])
-# Teal-green, as in the Hubble (SHO) palette where H-alpha maps to green
-# and [OIII] to blue.
-HII_RGB = np.array([0.40, 1.00, 0.78])
-# HII colour by metallicity: metal-poor gas is hotter, brighter in [OIII]
-# (cyan); metal-rich, greener.  HII_RGB sits at about half solar.
-HII_POOR_RGB = np.array([0.30, 0.92, 1.00])
-HII_RICH_RGB = np.array([0.45, 1.00, 0.62])
-# HII regions' look: colours for metal-poor / metal-rich star-forming gas
-# (None: the teal palette above), and their size.
-# Chosen from options on SAGE26 disks ("B"): Halpha pink in metal-poor gas
-# to orange in metal-rich, gathered into complexes along the arms.  How
-# rich and how spread out each complex is comes from the galaxy (recipe
-# hii_group, hii_spread).
-# Chosen from options on SAGE26 disks (2026-10-25, "H, but less"): small
-# crisp knots, every one equally sharp, dimmer than before (was size 1.3,
-# gain 0.8, one knot group, blurred splats); their nebula is now gas.
-# (gain 0.41: the knots' share when a quarter went to the nebula.)
-HII_LOOK = dict(
-    poor=(1.00, 0.40, 0.80),
-    rich=(1.00, 0.55, 0.32),
-    size=0.5,
-    gain=0.41,
-    conc=0.7,
-    # How a complex is built: sub-regions per complex (x the recipe's
-    # hii_group) and how tightly they cluster (x hii_spread).  (The gas
-    # round them is the disc's ionised gas, GAS: drawn with Gas on.)
-    knots=2.5,
-    spread=0.6,
-    # Splatted (not drawn exactly) HII regions at the exact ones' size.
-    sharp=True,
-    # Each complex's colour between poor and rich: the galaxy's own (its
-    # star-forming gas's metallicity), an abundance gradient (orange
-    # inside, pink outside; ~-0.1 dex per effective radius, Sanchez et al.
-    # 2014, A&A 563, A49: -0.067 of the colour range per disk scale
-    # length), and a scatter for each region's own abundance and
-    # reddening.  gradient = 0 and mix = 0: one colour per galaxy.
-    gradient=-0.067,
-    mix=0.18,
-)
+# The ionised gas round the star formation (drawn with Gas on: GAS's ion):
+# rose in metal-poor gas to pink in metal-rich, as HII regions look in
+# true-colour images (H-alpha with H-beta and [OIII]).  Chosen from
+# options on SAGE26 discs (2026-12-23, "R3"), with the HII knots drawn
+# as points removed: they tinted whole discs pink.
+HII_POOR_RGB = np.array([1.00, 0.68, 0.82])
+HII_RICH_RGB = np.array([1.00, 0.56, 0.60])
 # Dust lanes along the arms: width of the lane profile (arm-phase units),
 # extra sharpness, contrast power, and streaks (0-1: lanes broken into
 # thin filaments running along the arms).
@@ -102,7 +70,7 @@ OLD_LIGHT = 0.4
 # colour at solar metallicity (the 10+ Gyr one is the old-star colour used
 # without an SFH) and light per unit mass relative to a 10 Gyr population
 # (~ age^-0.8, optical).  The <0.1 Gyr bin is the current star formation,
-# drawn as young light, clusters and HII regions; it isn't counted here.
+# drawn as young light and clusters; it isn't counted here.
 SFH_AGES = (0.05, 0.25, 0.7, 1.8, 4.3, 7.8, 12.0)  # Gyr
 SFH_RGB = np.array(
     [
@@ -473,10 +441,7 @@ class GalaxyRecipe:
     radial: tuple = ()
     lane: float = 1.0  # darkness of the arm dust lanes
     h2_share: float = 0.5  # of the dust: in the H2 (the rest with the HI)
-    hii_group: int = 4  # HII regions per star-forming complex (up to)
-    hii_spread: float = 0.06  # a complex's size, Rd
     n_clusters: int = 1500
-    n_hii: int = 300
     n_field: int = 25000
     # Elliptical
     axes: tuple = (1.0, 0.8, 0.65)
@@ -507,8 +472,7 @@ class GalaxyRecipe:
     peanut: float = 0.0
     clumps: int = 0  # giant star-forming clumps (high-z / FFB disks)
     trunc_r: float = 0.0  # gas/young-star disk cut-off radius (0 = none)
-    hii_rgb: tuple = tuple(HII_RGB)
-    hii_f: float = 0.5  # its HII colour between poor (0) and rich (1)
+    hii_rgb: tuple = tuple(0.5 * (HII_POOR_RGB + HII_RICH_RGB))
     icl_rgb: tuple = tuple(ICL_RGB)
     icl_streams: float = 0.0  # streams feeding the ICL (0-1)
     icl_n_streams: int = 3  # how many disrupted satellites they come from
@@ -691,19 +655,10 @@ def _extras(
         )
         out["lm_bulge"] = lm
         notes.append(f"bulge SFH -> light/mass x{lm:.2f}")
-    # HII colour from the star-forming gas's metallicity.
+    # Ionised gas colour from the star-forming gas's metallicity.
     if g.sfr_disk_z > 0:
         f = float(np.clip((np.log10(g.sfr_disk_z / 0.02) + 1.0) / 1.5, 0, 1))
-        poor = HII_LOOK["poor"] or HII_POOR_RGB
-        rich = HII_LOOK["rich"] or HII_RICH_RGB
-        out["hii_rgb"] = tuple(
-            np.asarray(poor) * (1 - f) + np.asarray(rich) * f
-        )
-        out["hii_f"] = f
-    elif HII_LOOK["poor"] is not None:
-        out["hii_rgb"] = tuple(
-            0.5 * (np.asarray(HII_LOOK["poor"]) + np.asarray(HII_LOOK["rich"]))
-        )
+        out["hii_rgb"] = tuple(HII_POOR_RGB * (1 - f) + HII_RICH_RGB * f)
     # ICL colour from its metallicity, and streams where satellites were
     # recently torn apart into it (in-situ ICS).
     if g.ics > 0 and g.metals_ics > 0:
@@ -950,7 +905,6 @@ def _recipe(g: SageGalaxy, arm_class: str | None = None) -> GalaxyRecipe:
             ),
             nucleus_sigma=0.01,
             n_clusters=0,
-            n_hii=0,
             n_field=40000,
             notes=notes,
             unit_kpc=unit,
@@ -1114,9 +1068,6 @@ def _recipe(g: SageGalaxy, arm_class: str | None = None) -> GalaxyRecipe:
     # (Against a younger, brighter-per-mass disk the current young light
     # stands out less.)
     l_young /= lm_d
-    # HII regions: number follows the molecular gas reservoir.
-    n_hii = int(np.clip(350 * (max(g.h2_gas, 0.0) / 1e9) ** 0.8, 0, 3000))
-    notes.append(f"H2={g.h2_gas:.2e} -> {n_hii} HII complexes")
 
     # Dust follows the hydrogen (SAGE26's H2gas and H1gas), at the Milky
     # Way's dust per hydrogen, A_V / N_H = 5.3e-22 mag cm^2 (Bohlin et al.
@@ -1163,16 +1114,6 @@ def _recipe(g: SageGalaxy, arm_class: str | None = None) -> GalaxyRecipe:
     lane = float(np.clip(tau0 / 2.0, 0.0, 2.5)) * fast
     if g.tau_v_ism == 0:
         lane = 0.0  # its photometry's dust: none
-    # Star-forming complexes: richer where star formation is denser
-    # (SFR surface density), bigger in gas-richer disks (larger Jeans
-    # mass: cold-gas fraction).
-    sig_sfr = g.sfr_disk / (np.pi * max(rd, 0.3) ** 2)  # Msun/yr/kpc^2
-    hii_group = int(
-        # (8 at a typical disk's ~3e-3 Msun/yr/kpc^2: Kennicutt 1998.)
-        np.clip(8 + 10 * np.log10(max(sig_sfr, 1e-6) / 3e-3), 2, 24)
-    )
-    hii_spread = float(0.06 * np.clip(0.4 + 1.5 * gas_frac, 0.4, 1.8))
-
     # Black hole sets how concentrated / bright the nucleus is.
     l_nuc = float(0.012 * np.clip(g.bh_mass / 1e7, 0.01, 300) ** 0.5)
     nuc_sig = float(
@@ -1247,7 +1188,6 @@ def _recipe(g: SageGalaxy, arm_class: str | None = None) -> GalaxyRecipe:
         clumps = int(
             np.clip(lo + (hi - lo) * np.log10(1 + 10 * g.sfr_disk), lo, hi)
         )
-        n_hii = int(n_hii * par["hii"])
         if "elong" in par:
             morph.update(
                 elong=par["elong"], elong_pa=float(rng.uniform(0, np.pi))
@@ -1377,10 +1317,7 @@ def _recipe(g: SageGalaxy, arm_class: str | None = None) -> GalaxyRecipe:
         h2_share=float(g.h2_gas / gas_h) if gas_h > 0 else 0.5,
         dust_k=dust_k,
         lane=lane,
-        hii_group=hii_group,
-        hii_spread=hii_spread,
         n_clusters=n_clusters,
-        n_hii=n_hii,
         n_field=60000,
         notes=notes,
         radial=(
@@ -1462,8 +1399,8 @@ class PlaneMaps:
 # Clumpy (high-z / FFB) disks: how their young light and giant clumps are
 # drawn.  young / clusters scale the young light and the number of young
 # clusters; amp, base, width and wing shape the giant clumps against the
-# young disk; conc, spread and hii how the clusters and HII regions follow
-# them (higher conc: more on the clumps).
+# young disk; conc and spread how the clusters follow them (higher conc:
+# more on the clumps).
 # Chosen by the user from options on SAGE26 galaxies ("E5", a little more
 # diffuse): a calm disk, young light only faintly gathered into clumps.
 CLUMPY = dict(
@@ -1475,32 +1412,24 @@ CLUMPY = dict(
     wing=0.5,
     conc=1.0,
     spread=1.5,
-    hii=1.2,
 )
 # Types of irregulars, lenticulars and flocculent spirals, from their SAGE26
 # properties (morph_subtype).  False: one look for each class, as before.
 MORPHOLOGY = True
 # Irregulars by type: their giant star clouds (how many, how far out as a
-# share of the disc, their size in Rd, brightness against the young disc)
-# and HII regions (x).  disturbed: in-plane axis ratio; barred: the bar's
+# share of the disc, their size in Rd, brightness against the young
+# disc).  disturbed: in-plane axis ratio; barred: the bar's
 # offset from the centre (x its half-length), as in Magellanic irregulars
 # (de Vaucouleurs & Freeman 1972).
 IRREGULAR = {
-    "clouds": dict(
-        clumps=(6, 12), spread=0.8, width=(0.2, 0.45), amp=2.0, hii=1.0
-    ),
-    "fading": dict(
-        clumps=(1, 3), spread=0.6, width=(0.3, 0.5), amp=0.5, hii=0.3
-    ),
-    "starburst": dict(
-        clumps=(3, 6), spread=0.35, width=(0.15, 0.3), amp=3.0, hii=1.8
-    ),
+    "clouds": dict(clumps=(6, 12), spread=0.8, width=(0.2, 0.45), amp=2.0),
+    "fading": dict(clumps=(1, 3), spread=0.6, width=(0.3, 0.5), amp=0.5),
+    "starburst": dict(clumps=(3, 6), spread=0.35, width=(0.15, 0.3), amp=3.0),
     "disturbed": dict(
         clumps=(4, 8),
         spread=0.8,
         width=(0.2, 0.4),
         amp=2.0,
-        hii=1.0,
         elong=0.45,
     ),
     "barred": dict(
@@ -1508,7 +1437,6 @@ IRREGULAR = {
         spread=0.7,
         width=(0.2, 0.4),
         amp=2.0,
-        hii=1.0,
         bar_off=0.35,
     ),
 }
@@ -1517,9 +1445,10 @@ IRREGULAR = {
 # formation (its light x the young light, how blue against the HII colour,
 # its thickness in Rd), and the molecular clouds' dust: in optical light
 # H2 is seen by its dust, not its own glow (optical depth x the disc's
-# 99th percentile).  (The HI disc is gpu_gas's.)
+# 99th percentile).  (The HI disc is gpu_gas's.)  ion 0.6: chosen from
+# options on SAGE26 discs (2026-12-23; was 1.5 beside HII knots).
 GAS = dict(
-    ion=1.5,
+    ion=0.6,
     ion_blue=0.05,
     ion_h=0.08,
     # (Its filaments: the random field's slope, ridge width, and the diffuse
@@ -2222,7 +2151,7 @@ def build_disk_maps(rc: GalaxyRecipe, n=2048) -> PlaneMaps:
 
 
 # ----------------------------------------------------------------------
-# Point populations (clusters, HII regions, globular clusters, field stars)
+# Point populations (clusters, globular clusters, field stars)
 # ----------------------------------------------------------------------
 
 
@@ -2233,25 +2162,6 @@ class Points:
     rgb: np.ndarray  # (N, 3)
     sigma: np.ndarray  # (N,) PSF width in pixels
     name: str = ""
-
-
-def _hii_colours(rc, x, y, rng) -> np.ndarray:
-    """(n, 3) colours of HII complexes at (x, y) (model units = disk scale
-    lengths): between HII_LOOK's poor and rich colours by the galaxy's own
-    position (rc.hii_f), its abundance gradient and a per-region scatter
-    (HII_LOOK gradient, mix)."""
-    n = len(x)
-    poor, rich = HII_LOOK["poor"], HII_LOOK["rich"]
-    if poor is None or rich is None or n == 0:
-        return np.tile(np.asarray(rc.hii_rgb), (n, 1))
-    r = np.hypot(x, y)
-    f = (
-        rc.hii_f
-        + HII_LOOK["gradient"] * (r - 2.0)
-        + rng.normal(0.0, HII_LOOK["mix"], n)
-    )
-    f = np.clip(f, 0.0, 1.0)[:, None]
-    return np.asarray(poor) * (1 - f) + np.asarray(rich) * f
 
 
 def _sample_map(arr, half, n, rng):
@@ -2306,39 +2216,10 @@ def build_points(rc: GalaxyRecipe, maps: PlaneMaps | None) -> list[Points]:
             )
         )
 
-        # HII regions: follow H2 where young stars are, soft and fuzzy.
-        hx, hy = _sample_map(
-            (maps.h2 * maps.young)
-            ** (CLUMPY["hii"] if rc.clumps else HII_LOOK["conc"]),
-            maps.half,
-            rc.n_hii,
-            rng,
-        )
-        cx, cy = hx, hy  # the complexes' centres
-        # (Its own random stream: the rest of the galaxy is unchanged.)
-        crgb = _hii_colours(rc, cx, cy, np.random.default_rng(rc.seed + 77))
-        hi = max(int(round(rc.hii_group * HII_LOOK["knots"])), 1)
-        k = rng.integers(max(hi // 3, 1), hi + 1, len(hx))
-        sp = rc.hii_spread * HII_LOOK["spread"]
-        hx = np.repeat(hx, k) + rng.normal(0, sp, k.sum())
-        hy = np.repeat(hy, k) + rng.normal(0, sp, k.sum())
-        m = len(hx)
-        lum = rng.pareto(1.5, m) + 1
-        lum = np.minimum(lum, 12)
-        lum *= rc.l_young * HII_LOOK["gain"] / max(lum.sum(), 1e-30)
-        out.append(
-            Points(
-                np.c_[hx, hy, rng.normal(0, 0.75 * thick, m)],
-                lum,
-                np.repeat(crgb, k, axis=0),
-                HII_LOOK["size"] * rng.uniform(1.0, 2.0, m),
-                "hii",
-            )
-        )
         # Intermediate-age (0.1-1 Gyr) clusters, from the star-formation
         # history: white to yellow-white, spread through the disk (they
         # have drifted from where they formed) -- a recently quenched or
-        # fading disk keeps these after its HII regions are gone.
+        # fading disk keeps these after its young clusters are gone.
         if rc.inter_frac > 0.05:
             m = int(np.clip(4000 * rc.inter_frac, 200, 3000))
             ix, iy = _sample_map(
@@ -2917,11 +2798,11 @@ def strip_points(
 RING_DUST = dict(ring=0.25, width=0.35, lanes=0.15, lane_w=0.08, taper=0.25)
 
 # Nuclear ring look: width (fraction of its radius), brightness of its
-# clusters and HII regions, how many clusters, and how far they scatter
+# clusters, how many clusters, and how far they scatter
 # out of the plane (fraction of its radius).  Chosen by the user from
 # options on SAGE26 galaxies ("D"): a faint, diffuse hint of a ring (the
 # original thin, bright one was too harsh).
-RING = dict(width=0.25, gain=0.2, hii=0.3, n=4000, thick=0.1)
+RING = dict(width=0.25, gain=0.2, n=4000, thick=0.1)
 
 
 def _nuclear_ring(rc, rng, n=None):
@@ -2945,7 +2826,6 @@ def _nuclear_ring(rc, rng, n=None):
         rng.normal(0, RING["thick"] * rc.ring_r, n),
     ]
     lum_c = np.full(n, RING["gain"] * rc.l_young * 0.35 * rc.ring / n)
-    k = n // 3
     out = [
         Points(
             pos,
@@ -2954,17 +2834,10 @@ def _nuclear_ring(rc, rng, n=None):
             np.full(n, 0.8),
             "ring",
         ),
-        Points(
-            pos[:k] * 1.01,
-            np.full(k, RING["hii"] * rc.l_young * 0.2 * rc.ring / k),
-            np.tile(np.asarray(rc.hii_rgb), (k, 1)),
-            np.full(k, 1.4),
-            "ring_hii",
-        ),
     ]
     if rc.ring_style.startswith("starburst"):
         # A bright, continuous starburst ring (NGC 1097 / 1512 style):
-        # thousands of faint young stars plus big HII complexes.
+        # thousands of faint young stars.
         m = 25000
         t = rng.uniform(0, 2 * np.pi, m)
         rr = rc.ring_r * (1 + rng.normal(0, 0.09, m))
@@ -2976,18 +2849,6 @@ def _nuclear_ring(rc, rng, n=None):
                 np.tile(rc.cluster_rgb, (m, 1)),
                 np.full(m, 1.2),
                 "ring_glow",
-            )
-        )
-        kk = 60
-        t = rng.uniform(0, 2 * np.pi, kk)
-        p3 = np.c_[rc.ring_r * np.cos(t), rc.ring_r * np.sin(t), np.zeros(kk)]
-        out.append(
-            Points(
-                p3,
-                np.full(kk, rc.l_young * 0.5 * rc.ring / kk),
-                np.tile(np.asarray(rc.hii_rgb), (kk, 1)),
-                rng.uniform(1.5, 3.0, kk),
-                "ring_hii2",
             )
         )
     return out
@@ -3031,7 +2892,7 @@ def describe(g: SageGalaxy, rc: GalaxyRecipe | None = None) -> list[str]:
         if rc.ring > 0:
             out.append("nuclear ring")
         if rc.l_young > 0.05:
-            out.append("young star clusters, HII regions")
+            out.append("young star clusters")
         if rc.tau0 > 0.3:
             out.append("dusty")
         if rc.trunc_r > 0:
