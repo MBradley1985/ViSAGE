@@ -33,6 +33,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A cone's galaxies with no spectrum from SAGE26 (below its `MentariSpectraMinLogMass`) have no photometry (NaN), not a magnitude of about 701 from zero flux; cones photometered before are read the same way. Those 701s set the median that the false-colour view balances its bands by, so with most galaxies below the limit the view overflowed and lost its colours.
 - HD on a cone built without the disc annuli (the HPC jobs' `--exclude 'Disc*'`) draws each galaxy as a run without annuli instead of failing on the first; the radial-profile and rotation buttons appear only where the file has the annuli.
 - Par files are read with parameter names in any case, as SAGE26 reads them: `LastSnapshotNr` (SAGE26's own spelling now) was missed and read as 63.
 - SAGE26's `<name>_histories_<task>.hdf5` (the history bins Mentari needs but `SaveFull*` leaves out, there while Mentari runs or after it failed) is not taken for a second run.

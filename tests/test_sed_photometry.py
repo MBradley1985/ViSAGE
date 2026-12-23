@@ -82,6 +82,20 @@ def test_flat_spectrum_gives_its_own_magnitude(tmp_path):
     assert out["_settings"]["MentariCommit"] == "abc123"
 
 
+def test_galaxies_without_a_spectrum_have_no_magnitude(tmp_path):
+    """Below MentariSpectraMinLogMass SAGE26 writes NaN: no light, not
+    zero flux (which made a magnitude of ~701)."""
+    path, _, _ = make_cone(tmp_path)
+    with h5py.File(path, "a") as f:
+        spec = f["Spectrum"][:]
+        spec[1] = np.nan
+        f["Spectrum"][...] = spec
+    out = ph.compute_photometry(path, bands=("sdss_r",))
+    m = out["mag_obs_sdss_r"]
+    assert np.isnan(m[1])
+    assert np.isfinite(np.delete(m, 1)).all()
+
+
 def test_the_grid_is_kept_with_the_cone_and_stale_columns_go(tmp_path):
     path, _, wave = make_cone(tmp_path)
     with h5py.File(path, "a") as f:  # what an FSPS-era cone had

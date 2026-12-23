@@ -276,6 +276,12 @@ def load_lightcone_snapshot(
             n for n in present if n.startswith(("mag_rest_", "mag_obs_"))
         )
         sed_cols = {name: raw(name, np.float32) for name in sed_names}
+        # (Cones photometered before ViSAGE knew SAGE26 writes no spectrum
+        # below MentariSpectraMinLogMass hold ~701 there, zero flux: no
+        # light.)
+        for v in sed_cols.values():
+            if v is not None:
+                v[v > 90] = np.nan
         # SAGE26's own rest-frame magnitudes (MentariSEDOn: Mag_<band>,
         # carried in by LightSAGE), where ViSAGE's photometry hasn't
         # written that band: colours with no further work.

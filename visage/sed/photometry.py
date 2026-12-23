@@ -561,6 +561,9 @@ def compute_photometry(
                 ci = idx[start : start + GROUP_CHUNK]
                 # SAGE26's spectra (h5py wants increasing rows).
                 spec = np.asarray(spec_ds[file_rows[ci]], dtype=np.float64)
+                # (SAGE26 writes no spectrum, NaN, below its
+                # MentariSpectraMinLogMass: no light, not zero light.)
+                has_light[ci[np.isnan(spec).all(axis=1)]] = False
                 spec = np.nan_to_num(spec, nan=0.0)
                 lnu = spec * to_nu
                 if young_ds is not None:
