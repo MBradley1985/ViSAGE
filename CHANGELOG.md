@@ -10,6 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The validation report cuts a box's snapshots side by side (one process each, sized by cores and memory) from 8 written snapshots up, and skips snapshots the run didn't write; below that one process is faster (starting workers costs about a second).
 - HD builds a disc's spiral arm field over row slabs in threads: 0.6-1.0 s off each 3-4 s disc map build (the same maps bit for bit).
 - Playback recordings encode each snapshot's hold once and link its other frames to it (byte-identical files): a 64-snapshot playback at 1080p spends 1 s on holds instead of 20 s.
 - Launch Mode runs SAGE26 (and MIMIC) on several processes by default: the most of the offered counts that the full-speed cores take and that the memory estimate fits (4 on an M-series Mac with 4 performance cores; it was 1 unless you chose). Efficiency cores are left out because a run split evenly waits for its slowest process.

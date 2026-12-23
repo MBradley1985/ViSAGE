@@ -103,3 +103,16 @@ def test_box_note_counts_the_massive_end(tmp_path):
     note = checks.box_note(run)[0]
     assert "62.5 Mpc/h" in note and "3 galaxies above 10^11" in note
     assert "2 above 10^11.5" in note
+
+
+def test_box_run_in_processes_matches_one(mini_par_path):
+    """The snapshots cut side by side give the same samples as in one."""
+    import numpy as np
+
+    from visage.validate.report import box_run
+
+    one = box_run(mini_par_path, workers=1).snapshots
+    two = box_run(mini_par_path, workers=2).snapshots
+    assert one.keys() == two.keys() and one
+    for z in one:
+        np.testing.assert_array_equal(one[z].rows, two[z].rows)
