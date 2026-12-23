@@ -371,6 +371,27 @@ def _lock_path(path: Path) -> Path:
     return path.with_suffix(".lock")
 
 
+def _owner_gone(lock: Path) -> bool:
+    """True if the lock was taken on this machine by a process that has
+    since ended (killed, crashed): no need to wait out LOCK_STALE_S."""
+    import socket
+
+    try:
+        host, pid = lock.read_text().strip().rsplit(":", 1)
+        pid = int(pid)
+    except (OSError, ValueError):
+        return False
+    if host != socket.gethostname():
+        return False  # another node's: only its age tells
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False  # alive, someone else's
+    return False
+
+
 def build_once(
     path: Path,
     tree_files: list[Path],
@@ -397,7 +418,7 @@ def build_once(
                 age = time.time() - lock.stat().st_mtime
             except OSError:
                 continue  # just released: look again
-            if age > LOCK_STALE_S:
+            if age > LOCK_STALE_S or _owner_gone(lock):
                 try:
                     os.remove(lock)  # its builder is gone
                 except OSError:

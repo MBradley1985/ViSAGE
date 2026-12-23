@@ -780,6 +780,34 @@ UnitMass_in_g             1.989e+43   %WATCH OUT: 10^10Msun
 UnitVelocity_in_cm_per_s  100000      %WATCH OUT: km/s
 """
 
+
+def millennium_par(sage26: Path, output_dir, sim_dir, snaplist) -> str:
+    """A new Millennium par: SAGE26's own every-option par
+    (input/millennium_all.par), so it has every option of that SAGE26, with
+    its three paths set; the copy above when the checkout has none."""
+    import re
+
+    try:
+        text = (sage26 / "input" / "millennium_all.par").read_text()
+    except OSError:
+        return _MILLENNIUM_PAR_TEMPLATE.format(
+            output_dir=output_dir, sim_dir=sim_dir, snaplist=snaplist
+        )
+    for key, value in (
+        ("OutputDir", output_dir),
+        ("SimulationDir", sim_dir),
+        ("FileWithSnapList", snaplist),
+    ):
+        text = re.sub(
+            rf"^({key}\s+)\S+",
+            lambda m, v=value: m.group(1) + str(v),
+            text,
+            count=1,
+            flags=re.M,
+        )
+    return text
+
+
 # ── Config → parameter-form parsing ──────────────────────────────────────
 # The wizard shows editable configs (SAGE26 .par, run_pso.sh, run_lightcone.sh)
 # as a list of labelled boxes rather than raw text.  We parse the file into an
@@ -2698,13 +2726,14 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._emit(f"Creating config file: {dest}", "info")
         sage26 = self._sage26_dir or Path.cwd()
         # Paths as SAGE will see them (/mnt/c/... when it runs in WSL).
-        content = _MILLENNIUM_PAR_TEMPLATE.format(
+        paths = dict(
             output_dir=self._tc_path(sage26 / "output" / "millennium"),
             sim_dir=self._tc_path(sage26 / "input" / "millennium" / "trees"),
             snaplist=self._tc_path(
                 sage26 / "input" / "millennium" / "trees" / "millennium.a_list"
             ),
         )
+        content = millennium_par(sage26, **paths)
         self._write_unix_text(dest, content)
         self._par_path = dest
         self._emit(

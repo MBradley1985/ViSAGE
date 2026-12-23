@@ -36,18 +36,25 @@ def parse_par(par_path: str | Path) -> SimConfig:
             if len(parts) == 2:
                 raw[parts[0]] = parts[1].strip()
 
+    # SAGE26 matches parameter names in any case (LastSnapshotNr and
+    # LastSnapShotNr are one), so ViSAGE does too.
+    by_lower = {k.lower(): v for k, v in raw.items()}
+
+    def _raw(key: str, default):
+        return raw.get(key, by_lower.get(key.lower(), default))
+
     def _path(key: str, default: str) -> Path:
-        p = native_path(raw.get(key, default))
+        p = native_path(_raw(key, default))
         return p if p.is_absolute() else root / p
 
     def _int(key: str, default: int) -> int:
-        return int(raw.get(key, default))
+        return int(_raw(key, default))
 
     def _float(key: str, default: float) -> float:
-        return float(raw.get(key, default))
+        return float(_raw(key, default))
 
     def _str(key: str, default: str) -> str:
-        return raw.get(key, default)
+        return _raw(key, default)
 
     known_keys = {
         "OutputDir",
@@ -68,7 +75,8 @@ def parse_par(par_path: str | Path) -> SimConfig:
         "PartMass",
         "NumOutputs",
     }
-    extra = {k: v for k, v in raw.items() if k not in known_keys}
+    known = {k.lower() for k in known_keys}
+    extra = {k: v for k, v in raw.items() if k.lower() not in known}
 
     snap_list_default = "input/millennium/trees/millennium.a_list"
 

@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Launch Mode's new par starts from SAGE26's own `input/millennium_all.par` (every option that SAGE26 has, with its paths set) instead of a copy built into ViSAGE, which lacked SAGE26 1.3's spectra toggles (`MentariSpectra*`), `SaveFullICS`, `MentariICSOn` and `CompressOutputOn`; the copy is kept for a checkout without one. The settings editor shows SAGE26's history, compression and Mentari options together under Outputs & light.
+
 - No stray render window: VTK draws off-screen on every system (it did only on Windows and headless Linux), the same pixels at the same speed; on macOS that was a second window and Dock icon drawing every frame for nobody. `VISAGE_OFFSCREEN=0` brings the window back.
 - No more leftover terminal look: headings in sentence case instead of spaced capitals, and the Console history, par editor, card numbers and HPC page in the same font as the rest (digits even-width so columns line up); only real terminal output stays monospace.
 - One look everywhere: Space Grotesk on every page (shipped with ViSAGE; it was Roboto in Explore and Space Grotesk in parts of Launch Mode), one cyan (#22d3ee) and one grey palette, and dialogs' buttons in the panels' roles (Export no longer shouts in capitals). The theme is `visage/ui/theme.py`, shared by Explore, Launch Mode and the HPC page; the old DOS Blue CSS (never reached the page) and its Google Fonts request are gone, and stories no longer carry a `theme` (old story files still load).
@@ -19,6 +21,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Par files are read with parameter names in any case, as SAGE26 reads them: `LastSnapshotNr` (SAGE26's own spelling now) was missed and read as 63.
+- SAGE26's `<name>_histories_<task>.hdf5` (the history bins Mentari needs but `SaveFull*` leaves out, there while Mentari runs or after it failed) is not taken for a second run.
+- A halo-index lock left by a process that ended (killed or crashed) on this machine is taken over at once instead of after 30 minutes.
 - The Console's command mode shows the commands you typed again (each history line kept them under the wrong name, so only the answers showed).
 - Sizing a KD-tree or planning a cone skips a run in the folder that is missing rank files (crashed or still being written) instead of stopping with an error.
 - A lightcone galaxy's card works out its mean stellar age in the run's cosmology (it used Planck 2018's whatever the run).

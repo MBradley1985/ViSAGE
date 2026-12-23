@@ -137,14 +137,18 @@ _SW_EFFORT = [
 _PAR_SECTIONS = [
     (
         "Simulation & trees",
-        lambda k: k
+        lambda k: k.lower()
         in (
-            "FileNameGalaxies OutputDir FirstFile LastFile NumOutputs "
-            "OutputFormat TreeName TreeType NumSimulationTreeFiles "
-            "SimulationDir FileWithSnapList LastSnapShotNr PartMass BoxSize "
-            "SaveFullSFH ForestDistributionScheme "
-            "ExponentForestDistributionScheme"
+            "filenamegalaxies outputdir firstfile lastfile numoutputs "
+            "outputformat treename treetype numsimulationtreefiles "
+            "simulationdir filewithsnaplist lastsnapshotnr partmass boxsize "
+            "forestdistributionscheme exponentforestdistributionscheme"
         ).split(),
+    ),
+    (
+        "Outputs & light",
+        lambda k: k.startswith(("SaveFull", "Mentari", "Compress"))
+        or k == "MinResolvedParticles",
     ),
     (
         "Cosmology",
@@ -161,7 +165,7 @@ _PAR_SECTIONS = [
     ),
     (
         "Discs & dust",
-        lambda k: k.startswith(("DarkSAGE", "Dust")) or k == "SaveFullMH",
+        lambda k: k.startswith(("DarkSAGE", "Dust")),
     ),
     (
         "Black holes & AGN",
@@ -470,7 +474,7 @@ class SetupRunMixin:
             sec = _section(key, sections)
             self._st[f"wiz_pg_{i}"] = sec
             counts[sec] = counts.get(sec, 0) + 1
-            if key.endswith("On") or key in ("SaveFullSFH", "SaveFullMH"):
+            if key.endswith("On") or key.startswith("SaveFull"):
                 v = str(vals.get(key, {}).get("value", "")).strip()
                 self._st[f"wiz_pcb_{i}"] = v in ("0", "1")
         order = [s for s, _ in sections] + ["Other"]
@@ -645,21 +649,22 @@ class SetupRunMixin:
                 from visage.wizard.controller import _parse_params
 
                 try:
+                    # (names in any case, as SAGE26 reads them)
                     pv = {
-                        q["key"]: q["value"].split(";")[0].strip()
+                        q["key"].lower(): q["value"].split(";")[0].strip()
                         for q in _parse_params(self._read_text(p), "par")
                     }
                 except OSError:
                     continue
                 bits = []
-                if "BoxSize" in pv:
-                    bits.append(f"{pv['BoxSize']} Mpc/h box")
-                if "LastSnapShotNr" in pv:
+                if "boxsize" in pv:
+                    bits.append(f"{pv['boxsize']} Mpc/h box")
+                if "lastsnapshotnr" in pv:
                     bits.append(
-                        f"{int(_num(pv['LastSnapShotNr']) or 0) + 1} snapshots"
+                        f"{int(_num(pv['lastsnapshotnr']) or 0) + 1} snapshots"
                     )
-                if "TreeType" in pv:
-                    bits.append(pv["TreeType"])
+                if "treetype" in pv:
+                    bits.append(pv["treetype"])
                 sims.append(
                     {
                         "label": p.stem,

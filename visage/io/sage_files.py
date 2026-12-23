@@ -29,11 +29,13 @@ import numpy as np
 LIGHTCONE_UNSUPPORTED = ("DarkSAGE", "DustySAGE")
 
 
-def is_sed_file(path: str | Path) -> bool:
-    """SAGE26's SED post-processing output (MentariSEDOn):
-    <FileNameGalaxies>_sed_<task>.hdf5 beside each rank file -- the same
-    Snap_N groups and rows, the galaxies' light. Not a rank file."""
-    return re.search(r"_sed_\d+$", Path(path).stem) is not None
+def is_side_file(path: str | Path) -> bool:
+    """A file SAGE26 writes beside each rank file, not a rank file:
+    <FileNameGalaxies>_sed_<task>.hdf5 (MentariSEDOn: the same Snap_N groups
+    and rows, the galaxies' light) and <FileNameGalaxies>_histories_<task>.hdf5
+    (the history bins Mentari needs but the SaveFull* toggles leave out,
+    there only while Mentari runs or after it failed)."""
+    return re.search(r"_(sed|histories)_\d+$", Path(path).stem) is not None
 
 
 def sed_file(rank_file: str | Path) -> Path | None:
@@ -48,9 +50,9 @@ def sed_file(rank_file: str | Path) -> Path | None:
 
 def first_files(folder: str | Path) -> list[Path]:
     """The first rank file (<name>_0.hdf5) of each run in ``folder``, not
-    SAGE26's SED files."""
+    SAGE26's SED or histories files."""
     return sorted(
-        f for f in Path(folder).glob("*_0.hdf5") if not is_sed_file(f)
+        f for f in Path(folder).glob("*_0.hdf5") if not is_side_file(f)
     )
 
 

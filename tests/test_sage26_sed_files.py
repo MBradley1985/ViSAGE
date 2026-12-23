@@ -24,10 +24,14 @@ def _run(tmp_path, ranks=2, sed=True):
     return tmp_path / "model_0.hdf5"
 
 
-def test_sed_files_are_not_rank_files(tmp_path):
+def test_sed_and_histories_files_are_not_rank_files(tmp_path):
     first = _run(tmp_path)
-    assert sf.is_sed_file(tmp_path / "model_sed_0.hdf5")
-    assert not sf.is_sed_file(first)
+    # Mentari's histories file, left while it runs or after it failed.
+    with h5py.File(tmp_path / "model_histories_0.hdf5", "w") as f:
+        f.create_dataset("Snap_63/MHMetalsDisk", data=np.zeros((3, 64)))
+    assert sf.is_side_file(tmp_path / "model_sed_0.hdf5")
+    assert sf.is_side_file(tmp_path / "model_histories_0.hdf5")
+    assert not sf.is_side_file(first)
     assert sf.first_files(tmp_path) == [first]
     assert sf.sed_file(first) == tmp_path / "model_sed_0.hdf5"
     assert sf.galaxy_files(first) == [first, tmp_path / "model_1.hdf5"]

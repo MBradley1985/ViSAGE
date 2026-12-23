@@ -380,3 +380,26 @@ def test_cancelled_run_says_so_not_error():
 
     assert asyncio.run(_go(True)) == "Cancelled."
     assert "exit code -2" in asyncio.run(_go(False))
+
+
+def test_new_par_comes_from_sage26s_own(tmp_path):
+    """A new par is SAGE26's every-option par with the three paths set (so
+    it has every option that SAGE26 has); the built-in copy without one."""
+    from visage.wizard.controller import millennium_par
+
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input" / "millennium_all.par").write_text(
+        "%OutputDir   /<absolute>/output/\n"
+        "OutputDir          output/millennium/\n"
+        "SimulationDir       input/millennium/trees/\n"
+        "FileWithSnapList    input/millennium/trees/millennium.a_list\n"
+        "MentariSpectraMinLogMass    0   %spectra above a mass\n"
+    )
+    text = millennium_par(tmp_path, "/o/", "/t/", "/t/a_list")
+    assert "OutputDir          /o/\n" in text
+    assert "%OutputDir   /<absolute>/output/" in text  # comments untouched
+    assert "SimulationDir       /t/\n" in text
+    assert "FileWithSnapList    /t/a_list\n" in text
+    assert "MentariSpectraMinLogMass" in text
+    fallback = millennium_par(tmp_path / "none", "/o/", "/t/", "/t/a_list")
+    assert "OutputDir" in fallback and "/o/" in fallback

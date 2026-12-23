@@ -178,6 +178,39 @@ def test_a_stale_lock_is_taken_over(mini_tree_path, tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["haloes.hdf5"]
 
 
+def test_a_lock_whose_process_ended_is_taken_over_at_once(
+    mini_tree_path, tmp_path
+):
+    """A builder on this machine that was killed leaves its lock behind:
+    the next one takes it over now, not after LOCK_STALE_S."""
+    import socket
+    import subprocess
+    import sys
+
+    gone = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    files = _files(mini_tree_path)
+    path = tmp_path / "haloes.hdf5"
+    lock = halo_index._lock_path(path)
+    lock.write_text(f"{socket.gethostname()}:{int(gone.stdout)}\n")
+    assert halo_index.build_once(path, files) is True
+    assert not lock.exists()
+
+
+def test_a_live_owners_lock_is_kept(tmp_path):
+    import socket
+
+    lock = tmp_path / "haloes.lock"
+    lock.write_text(f"{socket.gethostname()}:{os.getpid()}\n")
+    assert not halo_index._owner_gone(lock)
+    lock.write_text("othernode:1\n")  # another node's: age decides
+    assert not halo_index._owner_gone(lock)
+
+
 def test_parallel_build_gives_the_same_index(mini_tree_path, tmp_path):
     """Tree files read by several processes give the index one process
     does, byte for byte, and leave no processes behind."""
