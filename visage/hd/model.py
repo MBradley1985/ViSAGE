@@ -357,15 +357,6 @@ class SageGalaxy:
     mdot_cool: float = 0.0  # hot-halo cooling rate (relative units)
     # Stellar mass formed (Msun) in each SFH_AGES lookback bin, disk and
     # bulge; empty without SAGE's full SFH (SaveFullSFH).
-    # A lightcone's photometry by component: (f_I / f_V, f_B / f_V) of the
-    # disk, bulge and intracluster stars, and shares of the light in V.
-    sed_disk: tuple = ()
-    sed_bulge: tuple = ()
-    sed_ics: tuple = ()
-    bulge_share: float = -1.0  # <0: no such photometry
-    ics_share: float = 0.0
-    ha_share: float = 0.0
-    lum_v: float = 0.0  # relative luminosity in V, 0 without photometry
     # Discs in annuli: radii (kpc), surface densities of stars, HI, H2 and
     # star formation, then dust and Toomre Q if the run has them (else ());
     # () for a run without annuli.
@@ -769,16 +760,7 @@ def _extras(
         )
 
     # Intracluster stars: a faint, very extended envelope (~50 kpc).
-    if g.ics > 0 and g.bulge_share >= 0:
-        # Set against the photometry once built (layer.photometry_closure),
-        # spread like the images' NFW, to its half-light radius.
-        from visage.sed.mock_image import _concentration, nfw_half_light
-
-        c = float(_concentration(np.array(g.concentration), g.mvir))
-        half = nfw_half_light(c) * g.rvir_kpc
-        out["l_icl"] = float(0.1 * main_light) if g.ics_share > 0 else 0.0
-        out["icl_a"] = float(half / (1 + np.sqrt(2)) / unit_kpc)
-    elif g.ics > 0:
+    if g.ics > 0:
         # As bright as SAGE26's IntraClusterStars against the galaxy's own
         # stars (both old: the same light per unit mass), spread over the
         # halo, so its surface brightness stays low.

@@ -25,6 +25,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - The side panel's code is in four files instead of one: recording and screenshots (`visage/ui/recording.py`), the Console and Library (`console.py`) and HD mode (`hd_panel.py`) beside `navigation_panel.py`, which shrinks from 7,700 lines to 4,600. Nothing changes on screen.
 - Tidied: about 400 lines of code nothing called (old camera indicators and jumps, unused panel helpers and readers) and unused imports removed (the linter now catches them); one comoving distance (`visage.sed.cosmology.comoving_mpc`, numpy, within 3e-7 of astropy) and one cosmic-age formula instead of four and two; the KD-tree and cone sizing find a run's files as everything else does (`sage_files.run_files`), so rank files left by an earlier run are never counted. Nine images nothing showed (4.9 MB) are no longer shipped. `joblib` is no longer needed (threads from the standard library); `pyyaml` is declared (MIMIC's parameter files).
 
+### Removed
+
+- HD's lightcone "photometry closure" (bulge share, H-alpha share and intracluster share from disc and bulge magnitudes): no cone has those magnitudes since SAGE26's Mentari light, so it never ran. HD's colours are SAGE26's SpectrumYoung/SpectrumOld with one overall gain to its g, r, i, as before; group members are lit by stellar mass.
+
 ### Fixed
 
 - HD on a cone built without the disc annuli (the HPC jobs' `--exclude 'Disc*'`) draws each galaxy as a run without annuli instead of failing on the first; the radial-profile and rotation buttons appear only where the file has the annuli.

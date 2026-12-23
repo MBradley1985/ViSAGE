@@ -202,16 +202,19 @@ where zodiacal and telescope thermal emission take over.
 
 ## HD on a lightcone
 
-HD stays separate from mock images, but on a lightcone its light comes from the
-same photometry. After a first render, `layer.photometry_closure` sets the
-disk's and bulge's colours and ratio, and the shares of Halpha and
-intracluster stars, to the cone's magnitudes as seen from the observer. Dust is
-the photometry's `TauV_ISM`. Radii are SAGE26's, bulges take the images' axis
-ratios, the nucleus is HD's own (from SAGE26's quasar-mode accretion, as in a
-box), and intracluster light has the half-light
-radius of the images' NFW, in HD's Hernquist shape. Group members are lit by
-their luminosity. Arms, clusters and dust structure are HD's own. A box keeps
-HD's own look and sizes throughout.
+HD stays separate from mock images, but its light is SAGE26's. Its young and
+old stars take the colours of SAGE26's `SpectrumYoung` and `SpectrumOld` (as
+observed at the galaxy's redshift on a lightcone, at rest in a box), and one
+overall gain, from a first render seen from the observer, puts the whole
+galaxy on its g, r, i (SAGE26's `Mag_` in a box). Dust is the photometry's
+`TauV_ISM` with Mentari's attenuation curve (`EtaISM`); on a run with annuli
+it is star-weighted by annulus and HD's dust map is scaled to it. Without
+SAGE26's dust a galaxy has none. Radii are SAGE26's, bulges take the images'
+axis ratios, the nucleus is HD's own (from SAGE26's quasar-mode accretion),
+and intracluster light is as bright as SAGE26's `IntraClusterStars` against
+the galaxy's own stars. Group members are lit by their stellar mass. Arms,
+clusters and dust structure are HD's own. Without SAGE26's SED, HD keeps its
+own colours and dust.
 
 ## What doesn't come from SAGE26
 

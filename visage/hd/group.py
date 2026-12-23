@@ -288,10 +288,8 @@ def satellite_context(entries, hubble_h: float) -> dict:
 
 
 def display_luminosity(gal: SageGalaxy, kind: str) -> float:
-    """Relative brightness of a galaxy in a shared exposure: from its
-    photometry on a lightcone, its stellar mass otherwise."""
-    if gal.lum_v > 0:
-        return float(gal.lum_v**LUM_POWER)
+    """Relative brightness of a galaxy in a shared exposure, from its
+    stellar mass."""
     # Old stars (a bulge, an elliptical) give OLD_LIGHT of a disk's light
     # per unit mass, the same for every kind.
     if kind == "disk":
