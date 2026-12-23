@@ -6,14 +6,94 @@ Built by build_navigation_panel, which passes in what this uses of its own."""
 from __future__ import annotations
 
 import asyncio
+import os
 import pathlib
-
+import shutil
 
 from visage.utils.gif import dithered, each_format, shared_palette
 from visage.utils import recording as _rec
 from visage.utils.image_files import save_image
 
 _SCREENSHOT_SUPERSAMPLE = 2
+
+
+def expand_with_crossfade(frames_dir, snap_files: list) -> None:
+    """Expand snap_files into a crossfaded frame_*.jpg sequence.
+
+    For each snap transition, frames are split into a hold section and a
+    crossfade section that blends into the next snap:
+
+        hold_n  = count - blend_n    (identical copies of this snap)
+        blend_n = min(count // 2, 8) (crossfade into the next snap)
+
+    The last snap has no following snap so all its frames are holds.
+    Snap files are deleted after expansion.
+    """
+    from PIL import Image as _PIL
+    import pathlib
+
+    frames_dir = pathlib.Path(frames_dir)
+    if not snap_files:
+        return
+
+    imgs = []
+    for entry in snap_files:
+        try:
+            imgs.append(_PIL.open(entry["file"]).convert("RGB"))
+        except Exception:
+            imgs.append(None)
+
+    frame_idx = 0
+    n_snaps = len(snap_files)
+
+    for k, (img, entry) in enumerate(zip(imgs, snap_files, strict=True)):
+        if img is None:
+            continue
+        count = entry["count"]
+        is_last = k == n_snaps - 1
+        next_img = imgs[k + 1] if not is_last else None
+
+        if is_last or next_img is None:
+            blend_n = 0
+        else:
+            blend_n = min(max(1, count // 2), 8)
+        hold_n = count - blend_n
+
+        # The hold's frames are one image: encoded once, the rest
+        # linked to it (copied where links can't be made).
+        first = None
+        for _ in range(hold_n):
+            path = frames_dir / f"frame_{frame_idx:05d}.jpg"
+            if first is None:
+                img.save(str(path), "JPEG", quality=95)
+                first = path
+            else:
+                try:
+                    os.link(first, path)
+                except OSError:
+                    shutil.copyfile(first, path)
+            frame_idx += 1
+
+        for j in range(blend_n):
+            alpha = (j + 1) / (blend_n + 1)
+            _PIL.blend(img, next_img, alpha).save(
+                str(frames_dir / f"frame_{frame_idx:05d}.jpg"),
+                "JPEG",
+                quality=95,
+            )
+            frame_idx += 1
+
+    # Close PIL images and delete the unique snap files
+    for img, entry in zip(imgs, snap_files, strict=True):
+        try:
+            if img is not None:
+                img.close()
+        except Exception:
+            pass
+        try:
+            pathlib.Path(entry["file"]).unlink()
+        except Exception:
+            pass
 
 
 def build(
@@ -780,77 +860,6 @@ def build(
         except OSError:
             pass
 
-    def _expand_with_crossfade(frames_dir, snap_files: list) -> None:
-        """Expand snap_files into a crossfaded frame_*.jpg sequence.
-
-        For each snap transition, frames are split into a hold section and a
-        crossfade section that blends into the next snap:
-
-            hold_n  = count - blend_n    (identical copies of this snap)
-            blend_n = min(count // 2, 8) (crossfade into the next snap)
-
-        The last snap has no following snap so all its frames are holds.
-        Snap files are deleted after expansion.
-        """
-        from PIL import Image as _PIL
-        import pathlib
-
-        frames_dir = pathlib.Path(frames_dir)
-        if not snap_files:
-            return
-
-        imgs = []
-        for entry in snap_files:
-            try:
-                imgs.append(_PIL.open(entry["file"]).convert("RGB"))
-            except Exception:
-                imgs.append(None)
-
-        frame_idx = 0
-        n_snaps = len(snap_files)
-
-        for k, (img, entry) in enumerate(zip(imgs, snap_files, strict=True)):
-            if img is None:
-                continue
-            count = entry["count"]
-            is_last = k == n_snaps - 1
-            next_img = imgs[k + 1] if not is_last else None
-
-            if is_last or next_img is None:
-                blend_n = 0
-            else:
-                blend_n = min(max(1, count // 2), 8)
-            hold_n = count - blend_n
-
-            for _ in range(hold_n):
-                img.save(
-                    str(frames_dir / f"frame_{frame_idx:05d}.jpg"),
-                    "JPEG",
-                    quality=95,
-                )
-                frame_idx += 1
-
-            for j in range(blend_n):
-                alpha = (j + 1) / (blend_n + 1)
-                _PIL.blend(img, next_img, alpha).save(
-                    str(frames_dir / f"frame_{frame_idx:05d}.jpg"),
-                    "JPEG",
-                    quality=95,
-                )
-                frame_idx += 1
-
-        # Close PIL images and delete the unique snap files
-        for img, entry in zip(imgs, snap_files, strict=True):
-            try:
-                if img is not None:
-                    img.close()
-            except Exception:
-                pass
-            try:
-                pathlib.Path(entry["file"]).unlink()
-            except Exception:
-                pass
-
     def _finalize_movie(
         frames_dir,
         session_dir,
@@ -875,7 +884,7 @@ def build(
         # frame_*.jpg files and skip this step.
         if snap_files:
             try:
-                _expand_with_crossfade(frames_dir, snap_files)
+                expand_with_crossfade(frames_dir, snap_files)
             except Exception as exc:
                 return f"ERROR (crossfade): {exc!s}"
 

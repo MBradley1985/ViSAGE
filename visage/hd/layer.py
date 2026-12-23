@@ -390,7 +390,9 @@ class HDGalaxyLayer:
             "rc": rc,
             "maps": maps,
             "pts": pts,
-            # Group members build in parallel processes: one thread each.
+            # 8 threads even in the group's pool workers: 8 members of a
+            # cluster built in 12.7 s that way, 16.7 s on one thread each
+            # (2026-12-23, M-series Mac, busy).
             # (Set without the gas, which Gas adds on top.)
             "exposure": Exposure(
                 rc,

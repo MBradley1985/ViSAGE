@@ -1730,9 +1730,38 @@ def arm_layout(cls: str, extent: float, r_base: float, rng, subtype: str = ""):
 
 def _arm_field(rc, r, th, lnr0, tanp, wobble, shift, sharp):
     """Soft union of the recipe's individual arms (each a log spiral lobe
-    tapered between its start and end radius), peak 1."""
+    tapered between its start and end radius), peak 1.  Over row slabs in
+    threads (numpy lets go of the GIL; every pixel is its own sum, so the
+    map is the same bit for bit): the largest piece of an HD build."""
     if rc.arm_class in ("clumpy", "irregular") and not rc.arm_amp:
         return np.zeros_like(r)  # (no spiral arms at all)
+    from visage import system
+
+    k = min(system.workers(), max(1, r.shape[0] // 256))
+    if k <= 1:
+        return _arm_rows(rc, r, th, lnr0, tanp, wobble, shift, sharp)
+    from concurrent.futures import ThreadPoolExecutor
+
+    cuts = np.linspace(0, r.shape[0], k + 1).astype(int)
+    with ThreadPoolExecutor(k) as ex:
+        parts = ex.map(
+            lambda ab: _arm_rows(
+                rc,
+                r[ab[0] : ab[1]],
+                th[ab[0] : ab[1]],
+                lnr0,
+                tanp,
+                wobble[ab[0] : ab[1]],
+                shift,
+                sharp,
+            ),
+            zip(cuts[:-1], cuts[1:], strict=True),
+        )
+        return np.concatenate(list(parts))
+
+
+def _arm_rows(rc, r, th, lnr0, tanp, wobble, shift, sharp):
+    """_arm_field on some rows of the maps."""
     amps = rc.arm_amp or (1.0,) * rc.n_arms
     r0s = rc.arm_r0 or (0.0,) * len(amps)
     r1s = rc.arm_r1 or (1e9,) * len(amps)

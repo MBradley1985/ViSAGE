@@ -73,3 +73,32 @@ def test_frames_from_a_recording(tmp_path):
     cmd = rec.frames_command("ffmpeg", video, half, 10, 0.5, 85)
     subprocess.run(cmd, check=True, capture_output=True)
     assert Image.open(half / "frame_00000.jpg").size == (160, 120)
+
+
+def test_playback_holds_are_encoded_once(tmp_path):
+    """Each snapshot's hold frames are one JPEG encoded once (the rest are
+    links to it, byte-identical); crossfades are blended as before."""
+    import os
+
+    import numpy as np
+    from PIL import Image
+
+    from visage.ui.recording import expand_with_crossfade
+
+    snaps = []
+    for k, colour in enumerate(((255, 0, 0), (0, 0, 255))):
+        f = tmp_path / f"snap_{k}.png"
+        Image.new("RGB", (64, 48), colour).save(f)
+        snaps.append({"file": str(f), "count": 6})
+    expand_with_crossfade(tmp_path, snaps)
+    frames = sorted(tmp_path.glob("frame_*.jpg"))
+    assert len(frames) == 12
+    # First snap: 3 holds then 3 crossfade frames; last snap: 6 holds.
+    first = [os.stat(f).st_ino for f in frames[:3]]
+    last = [os.stat(f).st_ino for f in frames[6:]]
+    assert len(set(first)) == 1 and len(set(last)) == 1
+    assert len({os.stat(f).st_ino for f in frames[3:6]}) == 3
+    reds = [np.asarray(Image.open(f))[0, 0, 0] for f in frames[:7]]
+    assert reds[0] > 240 and reds[2] == reds[0]
+    assert reds[0] > reds[3] > reds[4] > reds[5] > reds[6]
+    assert not list(tmp_path.glob("snap_*.png"))  # snap files removed
