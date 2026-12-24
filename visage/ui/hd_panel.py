@@ -857,13 +857,25 @@ def build(
                 if not len(hit) or gals.stellar_mass[hit[0]] <= 0:
                     continue
                 gidx = int(hit[0])
+                members = _group_members(gals, gidx)
+                only = not _halo_context()
+                # Its members read in a thread: the view keeps drawing.
+                try:
+                    got = await loop.run_in_executor(
+                        None, _hd_gather, gals, members, gidx, only, sn
+                    )
+                except Exception:
+                    continue
+                if _hd.get("nb_tok") is not tok or not bool(state.hd_active):
+                    return
                 _hd_build_group(
                     gals,
-                    _group_members(gals, gidx),
+                    members,
                     gidx,
-                    only_focus=not _halo_context(),
+                    only_focus=only,
                     prebuild=True,
                     snap=sn,
+                    gathered=got,
                 )
                 pre = _hd.get("pre")
                 if pre is not None:
@@ -874,24 +886,11 @@ def build(
 
         loop.create_task(run())
 
-    def _hd_build_group(
-        galaxies,
-        idx,
-        focus: int | None = None,
-        only_focus: bool = False,
-        prebuild: bool = False,
-        snap: int | None = None,
-    ) -> None:
-        """HD for the selected galaxy's halo.
-
-        Every member of the group (just the galaxy, if it is alone) at its
-        own position and spin, and tidal bridges and tails between close
-        pairs.
-        The halo's gas is on the Gas box.
-
-        `prebuild`: only build it, quietly in the background, into the
-        build cache (for snapshot `snap`, default the current one), so
-        pressing HD (or stepping to that snapshot in HD) is instant."""
+    def _hd_gather(galaxies, idx, focus, only_focus, snap) -> dict:
+        """The members of an HD build (their galaxies read from the files,
+        positions, plan, tidal partners and satellite context) and its key
+        in the build cache.  Reads only, so a background build runs it in
+        a thread (a 177-member cluster: ~3 s off the event loop)."""
 
         import numpy as np
 
@@ -899,10 +898,7 @@ def build(
         from visage.hd.group import (
             cap_quality,
             plan,
-            pool,
-            prepare_member,
             satellite_context,
-            tail_gains,
             tidal_partners,
         )
 
@@ -915,13 +911,6 @@ def build(
         prefetch_sfh(galaxies, idx, scene._snap_table, h, cosmo[1])
         prefetch_rows(galaxies, idx, h)
         lead = int(idx[0])
-        if not prebuild:
-            _hd["lead"] = lead
-            # The galaxy HD is built for, by GalaxyIndex: changing snapshot
-            # finds it again and rebuilds HD there.
-            f = lead if focus is None else int(focus)
-            gid = int(galaxies.galaxy_id[f]) if galaxies.count > f else 0
-            _hd["focus_gid"] = gid if gid else None
 
         # Positions at the periodic images nearest the central (a group
         # straddling the box edge stays together).
@@ -982,6 +971,49 @@ def build(
             scene.current_snap if snap is None else int(snap),
             tuple((entries[k]["idx"], entries[k]["quality"]) for k in todo),
         )
+        return {
+            "entries": entries,
+            "partners": partners,
+            "sat_ctx": sat_ctx,
+            "todo": todo,
+            "key": key,
+        }
+
+    def _hd_build_group(
+        galaxies,
+        idx,
+        focus: int | None = None,
+        only_focus: bool = False,
+        prebuild: bool = False,
+        snap: int | None = None,
+        gathered: dict | None = None,
+    ) -> None:
+        """HD for the selected galaxy's halo.
+
+        Every member of the group (just the galaxy, if it is alone) at its
+        own position and spin, and tidal bridges and tails between close
+        pairs.
+        The halo's gas is on the Gas box.
+
+        `prebuild`: only build it, quietly in the background, into the
+        build cache (for snapshot `snap`, default the current one), so
+        pressing HD (or stepping to that snapshot in HD) is instant;
+        `gathered`: its members, gathered already (_hd_gather)."""
+
+        from visage.hd.group import pool, prepare_member, tail_gains
+
+        h = float(scene._cfg.hubble_h)
+        lead = int(idx[0])
+        if not prebuild:
+            _hd["lead"] = lead
+            # The galaxy HD is built for, by GalaxyIndex: changing snapshot
+            # finds it again and rebuilds HD there.
+            f = lead if focus is None else int(focus)
+            gid = int(galaxies.galaxy_id[f]) if galaxies.count > f else 0
+            _hd["focus_gid"] = gid if gid else None
+        g = gathered or _hd_gather(galaxies, idx, focus, only_focus, snap)
+        entries, partners, sat_ctx = g["entries"], g["partners"], g["sat_ctx"]
+        todo, key = g["todo"], g["key"]
         cached = _hd_cache().get(key)
         if not prebuild:
             # A background build of something else would only slow this one.

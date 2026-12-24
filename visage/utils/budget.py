@@ -42,6 +42,13 @@ MIN_CACHE_BYTES = 256 * 1024**2
 BYTES_PER_OBJECT = 60
 LOAD_PEAK_FACTOR = 3.5
 DRAW_BYTES_PER_POINT = 64
+# On a Mac the graphics driver's copies of the drawn points are in the
+# memory the cap counts (shared with the GPU): 480-670 bytes a point
+# (M4, VTK 9.5 Gaussian splats, 2026-12-24), not counted elsewhere.
+MAC_DRAW_BYTES_PER_POINT = 640
+# Drawing may take this share of the cap: a model with more points draws
+# a sample of them (visage.scene.dilution), ~2 million on a 4 GB Mac.
+DRAW_SHARE = 0.3
 
 _cap_gb: list[float | None] = [None]
 
@@ -137,10 +144,33 @@ def forget_snapshots() -> None:
     _largest["bytes"] = _largest["points"] = 0
 
 
+def draw_bytes_per_point() -> int:
+    """Memory one drawn point takes, as the cap counts it."""
+    return (
+        MAC_DRAW_BYTES_PER_POINT
+        if sys.platform == "darwin"
+        else (DRAW_BYTES_PER_POINT)
+    )
+
+
+def drawable_points(cap: int | None = None) -> int:
+    """The most points (galaxies and haloes) drawn at once within the cap
+    (bytes; default this session's); a snapshot with more draws a
+    sample."""
+    cap = cap_bytes() if cap is None else int(cap)
+    return int(DRAW_SHARE * cap) // draw_bytes_per_point()
+
+
+def _draw_bytes(points: int, cap: int | None = None) -> int:
+    drawn = min(int(points), drawable_points(cap))
+    return max(DRAW_RESERVE_BYTES, draw_bytes_per_point() * drawn)
+
+
 def draw_reserve() -> int:
-    """Kept for drawing: VTK's copies of the biggest snapshot's points,
-    frame buffers, plots (never under DRAW_RESERVE_BYTES)."""
-    return max(DRAW_RESERVE_BYTES, DRAW_BYTES_PER_POINT * _largest["points"])
+    """Kept for drawing: VTK's (and on a Mac the graphics driver's) copies
+    of the biggest snapshot's points drawn, frame buffers, plots (never
+    under DRAW_RESERVE_BYTES)."""
+    return _draw_bytes(_largest["points"])
 
 
 def load_reserve() -> int:
@@ -148,14 +178,15 @@ def load_reserve() -> int:
     return int((LOAD_PEAK_FACTOR - 1.0) * _largest["bytes"])
 
 
-def need_bytes(points: int) -> int:
+def need_bytes(points: int, cap: int | None = None) -> int:
     """The least memory a model whose biggest snapshot has `points`
-    objects needs: the program, drawing that snapshot, and holding it while
+    objects needs: the program, drawing that snapshot (or the sample of it
+    the cap draws), and holding it while
     the next one loads (the cache then holds just the one in use)."""
     held = BYTES_PER_OBJECT * int(points)
     return int(
         OVERHEAD_BYTES
-        + max(DRAW_RESERVE_BYTES, DRAW_BYTES_PER_POINT * int(points))
+        + _draw_bytes(points, cap)
         + (LOAD_PEAK_FACTOR + 1.0) * held
     )
 
@@ -166,7 +197,10 @@ class TooBig(RuntimeError):
     def __init__(self, name: str, need: int, points: int) -> None:
         self.need_gb = need / GB
         self.cap_gb = cap_gb()
-        suggest = max(int(self.need_gb + 1.999), int(self.cap_gb) + 1)
+        # The smallest whole cap it fits (a bigger cap draws more of it).
+        suggest = int(self.cap_gb) + 1
+        while need_bytes(points, suggest * GB) > suggest * GB:
+            suggest += 1
         super().__init__(
             f"{name} needs about {self.need_gb:.1f} GB of memory to show in "
             f"full (its biggest snapshot has {points:,} galaxies and "

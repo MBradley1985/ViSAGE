@@ -33,7 +33,10 @@ def test_reserves_follow_the_biggest_snapshot():
         points = 10_000_000
         held = budget.BYTES_PER_OBJECT * points
         budget.note_snapshot(held, points)
-        draw = budget.DRAW_BYTES_PER_POINT * points
+        # What is drawn of it (a Mac draws a sample: its graphics memory
+        # counts).
+        drawn = min(points, budget.drawable_points())
+        draw = budget.draw_bytes_per_point() * drawn
         load = int((budget.LOAD_PEAK_FACTOR - 1) * held)
         extra = draw - budget.DRAW_RESERVE_BYTES
         assert before - budget.cache_bytes() == extra + load
@@ -43,10 +46,12 @@ def test_reserves_follow_the_biggest_snapshot():
         budget.set_cap_gb(None)
 
 
-def test_need_for_a_big_box():
+def test_need_for_a_big_box(monkeypatch):
     # miniUchuu's biggest snapshot: ~4.7e7 galaxies and haloes (with the
-    # halo KD-trees counted, ~15-16 GB).
-    gb = budget.need_bytes(46_879_749) / budget.GB
+    # halo KD-trees counted, ~15-16 GB) on a Linux node with room to draw
+    # it all.
+    monkeypatch.setattr(budget, "draw_bytes_per_point", lambda: 64)
+    gb = budget.need_bytes(46_879_749, 64 * budget.GB) / budget.GB
     assert 14.0 < gb < 17.0
     assert budget.need_bytes(0) == (
         budget.OVERHEAD_BYTES + budget.DRAW_RESERVE_BYTES

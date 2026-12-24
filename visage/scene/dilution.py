@@ -34,7 +34,9 @@ VISAGE_DILUTE_TARGET (a number of galaxies) fixes the sample's size
 instead of measuring it.
 
 Screenshots and recordings are rendered at full detail (full_detail()),
-without the live view ever showing it.
+without the live view ever showing it -- or, for a box with more points
+than the memory cap lets be drawn at once (on a Mac the drawn points'
+graphics memory counts towards it), the largest sample that fits.
 """
 
 from __future__ import annotations
@@ -81,6 +83,7 @@ class Dilution:
         # same fraction everywhere.
         self.camera: tuple | None = None
         self.view = 0  # counts the views chosen (caches key on it)
+        self.points = 0  # galaxies and haloes in the biggest snapshot
 
     @property
     def active(self) -> bool:
@@ -104,20 +107,29 @@ class Dilution:
             self.target = int(max(MIN_TARGET, drawn * TARGET_MS / ms))
         else:
             self.target = START_TARGET
+        self.target = min(self.target, most_drawn())
         self.enabled = True
         self.generation += 1
 
     def auto_on(self, points: int, software: bool) -> bool:
         """Switch on for a big model (more than AUTO_POINTS galaxies and
-        haloes in its biggest snapshot) before anything is drawn: drawing
-        it all would take seconds to minutes a frame.  Whether it did."""
-        if points <= AUTO_POINTS or self.enabled:
+        haloes in its biggest snapshot, or more than the memory cap lets
+        be drawn) before anything is drawn: drawing it all would take
+        seconds to minutes a frame.  Whether it did."""
+        from visage.utils import budget
+
+        self.points = int(points)
+        if (
+            points <= min(AUTO_POINTS, budget.drawable_points())
+            or self.enabled
+        ):
             return False
         fixed = os.environ.get("VISAGE_DILUTE_TARGET", "")
         if fixed.isdigit() and int(fixed) > 0:
             self.target = int(fixed)
         else:
             self.target = SOFTWARE_TARGET if software else START_TARGET
+        self.target = min(self.target, most_drawn())
         self.enabled = True
         self.generation += 1
         return True
@@ -229,6 +241,14 @@ class Dilution:
             self._suspended -= 1
 
 
+def most_drawn() -> int:
+    """The largest sample of each (galaxies, haloes) the memory cap lets be
+    drawn (visage.utils.budget.drawable_points)."""
+    from visage.utils import budget
+
+    return max(MIN_TARGET, budget.drawable_points() // 2)
+
+
 DILUTION = Dilution()
 
 # Playback's pre-rendered frames are shown as they are drawn (the sample);
@@ -266,8 +286,25 @@ def full_detail(scene):
     """Everything drawn within the block (for an image to be saved), then
     the sample put back, before any frame reaches the browser: all of
     this runs on the one server thread."""
+    from visage.utils import budget
+
     if not DILUTION.active:
         yield
+        return
+    if DILUTION.points > budget.drawable_points():
+        # Everything would not fit in the memory cap (a big box on a Mac,
+        # where the drawn points' graphics memory counts): the largest
+        # sample that does.
+        target = DILUTION.target
+        DILUTION.target = most_drawn()
+        DILUTION.generation += 1
+        try:
+            redraw_all(scene)
+            yield
+        finally:
+            DILUTION.target = target
+            DILUTION.generation += 1
+        redraw_all(scene)
         return
     with DILUTION.suspended():
         redraw_all(scene)

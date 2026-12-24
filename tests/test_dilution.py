@@ -11,11 +11,20 @@ import numpy as np
 import pytest
 
 from visage.scene import dilution as dl
+from visage.utils import budget
 
 
 @pytest.fixture
 def d():
     return dl.Dilution()
+
+
+def _draws(monkeypatch, bytes_per_point):
+    """Drawing costs as on Linux (64) or on a Mac (640, graphics memory
+    counted)."""
+    monkeypatch.setattr(
+        budget, "draw_bytes_per_point", lambda: bytes_per_point
+    )
 
 
 def _snap(ids):
@@ -66,7 +75,8 @@ def test_a_filter_only_removes(d):
     assert np.array_equal(filtered, full & keep)
 
 
-def test_size_is_chosen_once_from_frame_times(d):
+def test_size_is_chosen_once_from_frame_times(d, monkeypatch):
+    _draws(monkeypatch, 64)
     for _ in range(10):
         d.note_frame(0.066)  # 66 ms with 4M drawn: half of that fits 33 ms
     d.switch_on(drawn=4_000_000)
@@ -250,6 +260,7 @@ def test_a_sample_worked_out_ahead_is_the_one_drawn(
 
 
 def test_big_boxes_open_with_the_sample_on(d, monkeypatch):
+    _draws(monkeypatch, 64)
     monkeypatch.delenv("VISAGE_DILUTE_TARGET", raising=False)
     assert not d.auto_on(dl.AUTO_POINTS, software=False)  # not big
     assert not d.enabled
@@ -275,3 +286,49 @@ def test_software_rendering_is_expected_on_a_headless_cpu_node(monkeypatch):
     assert not system.software_rendering_likely()  # a GPU node, via EGL
     monkeypatch.setenv("DISPLAY", ":0")
     assert not system.software_rendering_likely()
+
+
+def test_a_mac_draws_no_more_than_the_cap_holds(d, monkeypatch):
+    """On a Mac the drawn points' graphics memory counts towards the cap: a
+    box with more points than 30% of the cap draws opens with a sample
+    that fits, and a saved image draws the largest sample that fits, not
+    everything."""
+    _draws(monkeypatch, 640)
+    monkeypatch.delenv("VISAGE_DILUTE_TARGET", raising=False)
+    most = budget.drawable_points()
+    assert most == int(0.3 * budget.cap_bytes()) // 640
+    assert not d.auto_on(most, software=False)
+    assert d.auto_on(most + 1, software=False)  # under AUTO_POINTS
+    assert d.target == dl.most_drawn() == most // 2  # galaxies, haloes each
+    calls = []
+
+    class Layer:
+        _snapshot = object()
+
+        def _redraw(self):
+            calls.append((dl.DILUTION.active, dl.DILUTION.target))
+
+    scene = SimpleNamespace(
+        _models={
+            "m": SimpleNamespace(galaxy_layer=Layer(), halo_layer=Layer())
+        }
+    )
+    monkeypatch.setattr(dl.DILUTION, "enabled", True)
+    monkeypatch.setattr(dl.DILUTION, "points", 40_000_000)
+    monkeypatch.setattr(dl.DILUTION, "target", 300_000)
+    with dl.full_detail(scene):
+        assert dl.DILUTION.active
+    assert calls == [(True, most // 2)] * 2 + [(True, 300_000)] * 2
+
+
+def test_a_box_too_big_is_told_a_cap_it_fits(monkeypatch):
+    for per_point in (64, 640):
+        _draws(monkeypatch, per_point)
+        err = budget.TooBig("box", budget.need_bytes(46_879_749), 46_879_749)
+        cap = int(str(err).split("--memory-gb ")[1].split()[0])
+        assert (
+            budget.need_bytes(46_879_749, cap * budget.GB) <= cap * budget.GB
+        )
+        assert budget.need_bytes(46_879_749, (cap - 1) * budget.GB) > (
+            (cap - 1) * budget.GB
+        )

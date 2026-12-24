@@ -36,9 +36,10 @@ PARTS = ("reads", "preload", "render", "app")
 QUALITY = 95  # the live view's JPEG quality
 WINDOW = (1600, 900)
 SYNTHETIC_N = (100_000, 1_000_000, 10_000_000, 100_000_000)
-# Rough bytes a point costs while drawn (our arrays, VTK's copies, GPU
-# buffers); a cloud is skipped when it would need over half of the RAM.
-_BYTES_PER_POINT = 120
+# Bytes a synthetic point's own arrays take (positions, radius, colour, and
+# PyVista's copies); drawing it adds budget.draw_bytes_per_point().  A
+# cloud is skipped when it wouldn't fit in the memory cap.
+_BYTES_PER_POINT = 56
 
 
 def _peak_rss_gb() -> float:
@@ -474,7 +475,7 @@ def _render(par: str, n_jobs: int | None) -> dict:
     box = float(cfg.box_size)
     out["synthetic"] = []
     for n in SYNTHETIC_N:
-        if n * _BYTES_PER_POINT > room:
+        if n * (_BYTES_PER_POINT + budget.draw_bytes_per_point()) > room:
             print(f"   {n:,} random points: skipped (memory)", flush=True)
             out["synthetic"].append(dict(points=n, skipped="memory"))
             continue
