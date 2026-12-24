@@ -141,6 +141,28 @@ def test_box_sed_columns_are_read_only_when_used(tmp_path):
     assert np.isfinite(col).all()
 
 
+def test_box_sed_rows_fetched_together_read_the_same(tmp_path):
+    """A group's rows fetched in one visit (before an HD build) give what
+    reading them one by one gives, without reading the columns whole."""
+    from visage.io.galaxy_reader import box_sed
+    from visage.io.sed_columns import fetch
+
+    for ranks in (1, 2):
+        run = tmp_path / f"r{ranks}"
+        run.mkdir()
+        first = _run(run, ranks=ranks)
+        rows = np.array([2, 0, 1] if ranks == 1 else [1, 4, 5, 3])
+        mags, _ = box_sed(first, 63, rows)
+        one = {
+            k: [float(c[i]) for i in range(len(rows))] for k, c in mags.items()
+        }
+        mags, _ = box_sed(first, 63, rows)
+        fetch(mags.values(), [2, 0, 1])
+        for k, c in mags.items():
+            assert [float(c[i]) for i in range(len(rows))] == one[k]
+            assert not c.loaded and c._some
+
+
 def test_a_box_galaxys_card_has_sage26s_colour(tmp_path):
     from types import SimpleNamespace
 

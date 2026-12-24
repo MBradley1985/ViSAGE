@@ -161,6 +161,63 @@ def prefetch_sfh(snap, rows, snap_table, hubble_h, omega_m) -> None:
     _SFH_CACHE[key].update(zip(need, out, strict=True))
 
 
+# A group's members' annuli, read together before its HD build (see
+# prefetch_rows): {(file, snapshot): {row: its profiles}}, until the next.
+_PROFILES: dict = {}
+
+
+def prefetch_rows(snap, rows, hubble_h: float) -> None:
+    """Read several galaxies' (snapshot rows') annuli and SAGE26 SED values
+    in one visit to the files -- a group's members before its HD build --
+    so each galaxy doesn't open them on its own (177 members of a
+    micro-Uchuu cluster: 34 s one by one)."""
+    from visage.io import sed_columns
+
+    rows = [int(i) for i in rows]
+    seds = {
+        **(getattr(snap, "sed_mags", None) or {}),
+        **(getattr(snap, "sage_sed", None) or {}),
+    }
+    try:
+        sed_columns.fetch(seds.values(), rows)
+    except Exception:
+        pass  # (read one by one instead)
+    path = getattr(snap, "source_path", "")
+    extra = getattr(snap, "extra", None) or {}
+    if not path or "StellarDiscScaleRadius" not in extra:
+        return
+    from visage.io.family_binary import radial_profiles
+
+    raw = sorted(
+        {
+            int(snap.sage_indices[i] if snap.sage_indices is not None else i)
+            for i in rows
+        }
+    )
+    try:
+        p = radial_profiles(path, int(snap.snap_num), raw, hubble_h)
+    except Exception:
+        return
+    _PROFILES.clear()
+    _PROFILES[(path, int(snap.snap_num))] = {
+        r: None if p is None else {k: v[j : j + 1] for k, v in p.items()}
+        for j, r in enumerate(raw)
+    }
+
+
+def _profile(snap, i: int, hubble_h: float):
+    """Galaxy i's annuli (family_binary.radial_profiles): as prefetch_rows
+    read them, else from the file.  (Prefetched at the run's hubble_h:
+    callers asking at 1.0 read only the spins, which it doesn't scale.)"""
+    from visage.io.family_binary import radial_profiles
+
+    row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
+    hit = _PROFILES.get((snap.source_path, int(snap.snap_num)), {})
+    if row in hit:
+        return hit[row]
+    return radial_profiles(snap.source_path, int(snap.snap_num), row, hubble_h)
+
+
 def _sfh_bins(snap, i, snap_table, hubble_h, omega_m):
     """Galaxy i's SFH lookback bins, (2, n) raw, or None: from the
     snapshot if it carries them, else read from the file on demand."""
@@ -453,10 +510,7 @@ def _radial(snap, i: int, hubble_h: float, redshift: float) -> tuple:
     extra = getattr(snap, "extra", None) or {}
     if not path or "StellarDiscScaleRadius" not in extra:
         return (), 0.0, 0.0, 0.0
-    from visage.io.family_binary import radial_profiles
-
-    row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-    p = radial_profiles(path, int(snap.snap_num), row, hubble_h)
+    p = _profile(snap, i, hubble_h)
     if p is None:  # no annuli in this file
         return (), 0.0, 0.0, 0.0
     # The model's disc radius sets the size, the annuli the shape.
@@ -502,10 +556,7 @@ def _disc_screen(snap, i: int, hubble_h: float) -> float:
         return -1.0
     if _has_sed(snap):
         return _sed_tau(snap, i, hubble_h)
-    from visage.io.family_binary import radial_profiles
-
-    row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-    p = radial_profiles(path, int(snap.snap_num), row, hubble_h)
+    p = _profile(snap, i, hubble_h)
     if p is None:  # no annuli in this file
         return -1.0
     gal = type("G", (), {})()
@@ -569,10 +620,7 @@ def _gas_tilt(snap, i: int) -> float:
         or "StellarDiscScaleRadius" not in extra
     ):
         return -1.0
-    from visage.io.family_binary import radial_profiles
-
-    row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-    p = radial_profiles(snap.source_path, int(snap.snap_num), row, 1.0) or {}
+    p = _profile(snap, i, 1.0) or {}
     if "spin_dot" not in p:
         return -1.0
     return float(np.degrees(np.arccos(np.clip(p["spin_dot"][0], -1.0, 1.0))))
@@ -589,13 +637,7 @@ def _bulge_rotation(snap, i: int, hubble_h: float) -> float:
         return 0.0
     if "StellarDiscScaleRadius" not in extra:
         return 0.0
-    from visage.io.family_binary import radial_profiles
-
-    row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-    p = (
-        radial_profiles(snap.source_path, int(snap.snap_num), row, hubble_h)
-        or {}
-    )
+    p = _profile(snap, i, hubble_h) or {}
     if "bulge_j" not in p:
         return 0.0
     return float(
@@ -695,13 +737,7 @@ def spin_vector(snap, i: int) -> np.ndarray | None:
     Spinx/y/z, or None if the output has none."""
     extra = getattr(snap, "extra", None) or {}
     if getattr(snap, "source_path", "") and "StellarDiscScaleRadius" in extra:
-        from visage.io.family_binary import radial_profiles
-
-        row = int(snap.sage_indices[i] if snap.sage_indices is not None else i)
-        p = (
-            radial_profiles(snap.source_path, int(snap.snap_num), row, 1.0)
-            or {}
-        )
+        p = _profile(snap, i, 1.0) or {}
         v = p["spin_stars"][0] if "spin_stars" in p else np.zeros(3)
         if np.linalg.norm(v) > 0:
             return v / np.linalg.norm(v)

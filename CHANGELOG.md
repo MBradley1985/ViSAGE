@@ -33,6 +33,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- HD kept every view it had shown: its models' VTK objects sat in reference cycles that Python's collector seldom reached, so each view held its textures (~0.5 GB a galaxy on a Mac, where graphics memory counts towards the cap) after HD closed, and the snapshots HD drops to make room were not freed either. Both are freed now. The bench's HD singles, pairs and triplets peak at 3.7 GB on micro-Uchuu (5.1 GB, over the 4 GB cap, before) and 1.5 GB on mini-Millennium (2.5 GB), and HD drags faster (a mini-Millennium galaxy at 47 frames/s, was 14).
+- HD of a cluster gathers its members in a few seconds: their annuli and SAGE26 SED values are read together, not one galaxy at a time (micro-Uchuu's richest cluster, 177 members: 3 s, was 29 s with the app frozen), and the same for the neighbouring cluster built in the background after it. The galaxies read are the same.
 - A cone's galaxies with no spectrum from SAGE26 (below its `MentariSpectraMinLogMass`) have no photometry (NaN), not a magnitude of about 701 from zero flux; cones photometered before are read the same way. Those 701s set the median that the false-colour view balances its bands by, so with most galaxies below the limit the view overflowed and lost its colours.
 - HD on a cone built without the disc annuli (the HPC jobs' `--exclude 'Disc*'`) draws each galaxy as a run without annuli instead of failing on the first; the radial-profile and rotation buttons appear only where the file has the annuli.
 - Par files are read with parameter names in any case, as SAGE26 reads them: `LastSnapshotNr` (SAGE26's own spelling now) was missed and read as 63.

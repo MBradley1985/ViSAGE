@@ -22,6 +22,7 @@ class SedColumn(NDArrayOperatorsMixin):
         self.path, self.snap, self.name = str(path), int(snap), name
         self.rows = np.asarray(rows, dtype=np.int64)
         self._data = data
+        self._some: dict = {}  # a few rows read together (fetch)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -56,6 +57,8 @@ class SedColumn(NDArrayOperatorsMixin):
 
     def __getitem__(self, idx):
         if self._data is None and isinstance(idx, (int, np.integer)):
+            if int(idx) in self._some:
+                return self._some[int(idx)]
             with self._open() as g:
                 return np.float32(g[self.name][int(self.rows[idx])])
         return self._full()[idx]
@@ -73,3 +76,26 @@ class SedColumn(NDArrayOperatorsMixin):
     def __repr__(self) -> str:
         state = "read" if self.loaded else "not read"
         return f"SedColumn({self.name}, {len(self):,} rows, {state})"
+
+
+def fetch(columns, idx) -> None:
+    """Read rows `idx` of several of one snapshot's SedColumns in one visit
+    to the SED files (a group's members before its HD build), kept for
+    their one-row reads until the next fetch."""
+    cols = [c for c in columns if isinstance(c, SedColumn) and not c.loaded]
+    if not cols:
+        return
+    idx = np.unique(np.asarray(idx, dtype=np.int64))
+    rows = cols[0].rows[idx]
+    order = np.argsort(rows, kind="stable")
+    idx, rows = idx[order], rows[order]
+    with cols[0]._open() as g:
+        if g is None:
+            return
+        if hasattr(g, "read"):  # rank files joined (MergedGroup)
+            got = g.read([c.name for c in cols], rows)
+        else:
+            got = {c.name: g[c.name][rows] for c in cols}
+    for c in cols:
+        vals = np.asarray(got[c.name], dtype=np.float32)
+        c._some = dict(zip(idx.tolist(), vals, strict=True))

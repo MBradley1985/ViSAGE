@@ -305,6 +305,9 @@ def build(
         _budget.set_hd_open(on)
         if on:
             trim_caches()
+            import gc
+
+            gc.collect()  # (the snapshots dropped, freed now)
             if _hd["cache"] is not None:
                 from visage.hd.group import default_cache_budget
 
@@ -377,12 +380,27 @@ def build(
     def _hd_current():
         return _hd["group"] if _hd["mode"] == "halo" else _hd["layer"]
 
-    def _stop_hd() -> None:
-        """Drop the HD model(s) (Isolate's teardown calls this too)."""
+    def _drop_layers() -> bool:
+        """Clear the HD models; True if any was shown."""
+        import gc
+
+        dropped = False
         for lay in (_hd["layer"], _hd["group"]):
             if lay is not None and lay.active:
                 lay.clear()
-                _push()
+                dropped = True
+        if dropped:
+            # Their VTK objects sit in reference cycles, which Python's
+            # collector rarely gets to (it counts objects, not their GPU
+            # textures): collected now, or every HD view shown kept
+            # ~0.5 GB (17 ms).
+            gc.collect()
+        return dropped
+
+    def _stop_hd() -> None:
+        """Drop the HD model(s) (Isolate's teardown calls this too)."""
+        if _drop_layers():
+            _push()
         _hd["mode"] = None
         _hd["built_snap"] = None
         if bool(state.hd_active):
@@ -890,10 +908,12 @@ def build(
 
         h = float(scene._cfg.hubble_h)
         cosmo = (scene._snap_table, float(scene._cfg.omega))
-        # The members' star-formation histories, in one read.
-        from visage.hd.adapter import prefetch_sfh
+        # The members' star-formation histories, annuli and SED, each in
+        # one read.
+        from visage.hd.adapter import prefetch_rows, prefetch_sfh
 
         prefetch_sfh(galaxies, idx, scene._snap_table, h, cosmo[1])
+        prefetch_rows(galaxies, idx, h)
         lead = int(idx[0])
         if not prebuild:
             _hd["lead"] = lead
@@ -1183,9 +1203,7 @@ def build(
             return False
         if bool(state.hd_building):
             _hd_cancel()
-        for lay in (_hd["layer"], _hd["group"]):
-            if lay is not None and lay.active:
-                lay.clear()
+        _drop_layers()
         _hd_build_group(
             galaxies,
             _group_members(galaxies, gidx),
@@ -1427,9 +1445,7 @@ def build(
         )
         if bool(state.hd_building):
             _hd_cancel()
-        for lay in (_hd["layer"], _hd["group"]):
-            if lay is not None and lay.active:
-                lay.clear()
+        _drop_layers()
         _hd["keep_cam"] = keep
         _hd_build_group(
             galaxies,

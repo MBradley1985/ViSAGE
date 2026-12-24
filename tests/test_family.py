@@ -328,3 +328,38 @@ def test_lightsage_takes_sage26_output(tmp_path):
     with h5py.File(tmp_path / "model_0.hdf5", "w") as f:
         f.create_group("Header/Misc").attrs["sage_version"] = "SAGE26"
     sage_files.main([str(tmp_path)])
+
+
+def test_a_groups_annuli_prefetched_read_the_same(tmp_path):
+    """prefetch_rows (a group's members before its HD build) reads their
+    annuli in one go; each galaxy's profiles and spin are as read alone."""
+    from types import SimpleNamespace
+
+    from visage.hd import adapter
+
+    p = tmp_path / "m.hdf5"
+    rng = np.random.default_rng(1)
+    with h5py.File(p, "w") as f:
+        g = f.create_group("Snap_1")
+        g["DiscRadii"] = np.tile([0.0, 1e-3, 2e-3], (4, 1))
+        for k in ("DiscGas", "DiscHI", "DiscH2", "DiscStars", "DiscSFR"):
+            g[k] = rng.uniform(0.1, 1.0, (4, 2))
+        g["SpinStars"] = rng.normal(size=(4, 3))
+        g["SpinGas"] = rng.normal(size=(4, 3))
+    snap = SimpleNamespace(
+        source_path=str(p),
+        snap_num=1,
+        sage_indices=None,
+        extra={"StellarDiscScaleRadius": np.ones(4)},
+    )
+    alone = [adapter._profile(snap, i, 0.7) for i in (3, 0, 2)]
+    spins = [adapter.spin_vector(snap, i) for i in (3, 0, 2)]
+    adapter.prefetch_rows(snap, [3, 0, 2], 0.7)
+    assert set(adapter._PROFILES[(str(p), 1)]) == {0, 2, 3}
+    for i, a, s in zip((3, 0, 2), alone, spins, strict=True):
+        b = adapter._profile(snap, i, 0.7)
+        assert a.keys() == b.keys()
+        for k in a:
+            np.testing.assert_array_equal(a[k], b[k])
+        np.testing.assert_array_equal(adapter.spin_vector(snap, i), s)
+    adapter._PROFILES.clear()
