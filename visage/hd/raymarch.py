@@ -3,7 +3,7 @@
 The camera looks down -Z of the observer frame.  The volume is cut into
 slabs perpendicular to the line of sight and integrated front to back, so
 dust in front of a star dims and reddens it and dust behind it does not.
-Point populations (clusters, HII regions, globulars) are dimmed by the
+Point populations (clusters, globulars) are dimmed by the
 optical depth accumulated in front of their own slab.
 """
 

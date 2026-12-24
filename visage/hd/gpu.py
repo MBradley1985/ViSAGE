@@ -8,7 +8,7 @@ floating point, exactly what `raymarch.render` integrates on the CPU:
 * the disk-plane maps (old disk, young disk, dust) as float textures, with
   the analytic sech^2 vertical profiles, bulge (Hernquist) and bar;
 * the elliptical body (two triaxial Hernquist components) and its dust lane;
-* clusters, HII regions and field stars, baked into thin emissive disk-plane
+* clusters and field stars, baked into thin emissive disk-plane
   textures; merger debris, globulars and other 3D point light baked into a
   3D emissivity volume (stored as a 2D atlas of slices);
 * the nucleus and the AGN glow as analytic point-spread functions;
@@ -180,7 +180,7 @@ def _splat_volume(pts, half, n, px_proto):
 
 
 # Point sources drawn exactly by the shader: each one's own PSF, sized to
-# the screen pixel, so clusters, HII regions and field stars stay sharp at
+# the screen pixel, so clusters and field stars stay sharp at
 # any zoom.  Intrinsic sizes (fraction of the offline PSF, `Points.sigma`).
 _POINT_SIZE = {
     "clusters": 0.2,

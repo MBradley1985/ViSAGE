@@ -81,7 +81,7 @@ def _on_stellar_locus(x: float, y: float) -> np.ndarray:
     palette, from its young stars to its old bulge.  Broadband colours of
     strongly star-forming galaxies carry emission lines (H-alpha in r,
     [OIII] and H-beta in g at these redshifts) that push them off it; HD
-    draws that light as its HII regions, so a uniform tint for it would
+    draws that light as its ionised gas (Gas on), so a uniform tint for it would
     count it twice and give colours no stars have (violet)."""
     from visage.hd.model import BULGE_RGB, YOUNG_RGB
 
