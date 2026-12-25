@@ -19,6 +19,10 @@ Motion is paced by the wall clock (FramePacer): the time a frame takes to
 render counts towards its slot, and a machine that cannot keep up shows
 fewer, larger steps instead of slowing the move down, so a move lasts
 *secs* seconds everywhere.
+
+Rendering a story to a movie (visage.story.render) swaps in a frame clock
+(set_clock): time then moves one frame at a time, each frame is drawn and
+written as time passes over it, and none is ever skipped.
 """
 
 from __future__ import annotations
@@ -39,6 +43,42 @@ MOTION_FPS = 60.0
 # Longest wait for a frame to reach the network before drawing the next.
 _SEND_TIMEOUT_S = 0.5
 _frame_sent: list[Callable[[], Awaitable] | None] = [None]
+
+
+class WallClock:
+    """Time as it passes (the live view)."""
+
+    rendering = False
+
+    def now(self) -> float:
+        return time.perf_counter()
+
+    async def sleep(self, secs: float) -> None:
+        await asyncio.sleep(secs)
+
+
+_clock: list = [WallClock()]
+
+
+def set_clock(clock=None) -> None:
+    """Use ``clock`` (now() and async sleep(secs)) for motion and story
+    timing; None puts the wall clock back."""
+    _clock[0] = clock if clock is not None else WallClock()
+
+
+def now() -> float:
+    """Seconds on the motion clock."""
+    return _clock[0].now()
+
+
+async def sleep(secs: float) -> None:
+    """Let ``secs`` of story time pass (shown, or rendered, frames)."""
+    await _clock[0].sleep(secs)
+
+
+def rendering() -> bool:
+    """A story is being rendered to a movie (frames on a frame clock)."""
+    return bool(getattr(_clock[0], "rendering", False))
 
 
 def set_frame_gate(sent: Callable[[], Awaitable] | None) -> None:
@@ -62,26 +102,26 @@ class FramePacer:
 
     def __init__(self, fps: float) -> None:
         self.interval = 1.0 / fps
-        self.started = time.perf_counter()
+        self.started = now()
         self._next = self.started
 
     def elapsed(self) -> float:
         """Seconds since the pacer started."""
-        return time.perf_counter() - self.started
+        return now() - self.started
 
     async def wait(self) -> None:
         sent = _frame_sent[0]
-        if sent is not None:
+        if sent is not None and not rendering():
             try:
                 await asyncio.wait_for(sent(), _SEND_TIMEOUT_S)
             except Exception:  # timeout, or no server running
                 pass
         self._next += self.interval
-        delay = self._next - time.perf_counter()
+        delay = self._next - now()
         if delay < 0:
-            self._next = time.perf_counter()
+            self._next = now()
             delay = 0.0
-        await asyncio.sleep(delay)
+        await sleep(delay)
 
 
 async def smooth_move(

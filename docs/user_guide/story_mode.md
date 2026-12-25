@@ -23,6 +23,34 @@ Malformed files are skipped silently, so if a story doesn't appear in the
 menu, check the JSON parses. Edits to a story file are picked up by exiting
 Story Mode and re-opening it — no restart needed.
 
+## Rendering a story to a movie
+
+A story can be made into an MP4 with no one clicking, from the command line:
+
+```bash
+visage --par run.par --render my_story.json            # or the story's title
+visage --par run.par --render my_story.json --render-out talk.mp4 \
+       --render-size 3840x2160 --render-fps 60 --render-quality max
+```
+
+or, while a story is open, with **Render movie** in the Story Mode dropdown
+(saved in `sage_outputs/`; the card's **Stop** ends it and leaves no file).
+
+The story plays exactly as Story Mode plays it, but one frame at a time:
+every frame is drawn, so the movie is smooth however slowly the machine
+draws, and it works on an HPC node with no display. Each scene's text
+overlays (titles, headings, citations, equations, images) and its Story
+card (title and caption) are drawn into the frames where Story Mode shows
+them; video and audio overlays and the scene menu are left out.
+
+In a talk some motions run until you press Next (a fly-through, a sweep
+with `"loop": true`). In a movie they run for the scene's `dwell_secs`, so
+set that to the length you want. `"hold": true` is ignored.
+
+Defaults: 1920x1080, 30 frames a second, the Record tab's **High** quality
+(`--render-quality draft|standard|high|max`). ffmpeg is needed, as for
+recordings.
+
 ## Starting from the template
 
 The bundled **Presentation Template** story is a full talk skeleton — title

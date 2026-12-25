@@ -110,6 +110,60 @@ def init_story_mode(server, scene) -> StoryPlayer:
     def _story_menu():
         player.goto_menu()
 
+    # Render the open story to an MP4 (visage.story.render), behind the
+    # loading card; Stop ends it and leaves no file.
+    state.story_rendering = False
+    _render = {"stop": False}
+
+    @ctrl.set("story_render")
+    def _story_render():
+        import asyncio
+
+        if player._story is None or state.story_rendering:
+            return
+        asyncio.ensure_future(_render_open_story(player._story))
+
+    @ctrl.set("story_render_stop")
+    def _story_render_stop():
+        _render["stop"] = True
+
+    async def _render_open_story(story):
+        import datetime
+        from pathlib import Path
+
+        from visage.story.engine import _load_card
+        from visage.story.render import RenderError, Stopped, render_story
+
+        state.story_rendering = True
+        _render["stop"] = False
+        name = Path(story.source_path).stem if story.source_path else "story"
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        out = Path.cwd() / "sage_outputs" / f"{name}_{stamp}.mp4"
+        _load_card(state, "Rendering movie…")
+        try:
+            player.exit()  # the viewer as it was before the story
+            if player._task is not None:
+                await player._task
+            made = await render_story(
+                player,
+                story,
+                out,
+                progress=lambda i, n, f, fps: _load_card(
+                    state, "Rendering movie…", min(i + 1, n), n
+                ),
+                stopped=lambda: _render["stop"],
+            )
+            state.notice_text = f"Movie saved: {made}"
+        except Stopped:
+            state.notice_text = "Rendering stopped; no movie was saved."
+        except (RenderError, OSError) as exc:
+            state.notice_text = f"Couldn't render the movie: {exc}"
+        finally:
+            state.story_rendering = False
+            _load_card(state, None)
+            state.notice_show = True
+            state.flush()
+
     @ctrl.set("story_capture_thumbs")
     def _story_capture_thumbs():
         # Authoring one-off: screenshot every scene so a scene_menu shows
@@ -176,6 +230,15 @@ def build_story_button(server) -> None:
                 disabled=True,
             )
             v3.VDivider()
+            v3.VListItem(
+                title="Render movie",
+                subtitle="This story as an MP4, frame by frame",
+                prepend_icon="mdi-movie-open-outline",
+                click=ctrl.story_render,
+                color="#22d3ee",
+                density="compact",
+                v_show=("story_active && !story_rendering",),
+            )
             v3.VListItem(
                 title="Capture thumbnails",
                 subtitle="Screenshot every scene for the menu grid",

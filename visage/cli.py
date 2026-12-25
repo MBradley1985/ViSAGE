@@ -216,6 +216,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --bench: which parts to run (default reads,preload,render,app).",
     )
     p.add_argument(
+        "--render",
+        metavar="STORY",
+        default=None,
+        help=(
+            "With --par: play a story (its JSON file, or the title of one "
+            "in sage_stories/) frame by frame into an MP4, with its text "
+            "drawn in, then exit.  No browser needed."
+        ),
+    )
+    p.add_argument(
+        "--render-out",
+        metavar="FILE",
+        default=None,
+        help="With --render: the movie (default <story>.mp4 here).",
+    )
+    p.add_argument(
+        "--render-size",
+        metavar="WxH",
+        default="1920x1080",
+        help="With --render: the frame size (default 1920x1080).",
+    )
+    p.add_argument(
+        "--render-fps",
+        type=int,
+        default=30,
+        metavar="N",
+        help="With --render: frames a second (default 30).",
+    )
+    p.add_argument(
+        "--render-quality",
+        choices=["draft", "standard", "high", "max"],
+        default="high",
+        help="With --render: the Record tab's quality presets (default high).",
+    )
+    p.add_argument(
         "--validate",
         action="store_true",
         help=(
@@ -329,6 +364,11 @@ def main(argv: list[str] | None = None) -> None:
             if not args.par:
                 parser.error("--index needs --par")
             _build_index(args.par)
+            return
+        if args.render:
+            if not args.par:
+                parser.error("--render needs --par")
+            _render_mode(args, parser)
             return
         if args.validate:
             if not (args.par or args.validate_cone):
@@ -548,6 +588,95 @@ def _explore_mode(args) -> None:
     _say_where_to_open(args.port)
 
     server.start(port=args.port, open_browser=False)
+
+
+def _find_story(ref: str):
+    """A story from its JSON file, or by title (or file name) from the
+    stories ViSAGE finds; None if there is none."""
+    from visage.story import discover_stories, load_story
+
+    path = Path(ref).expanduser()
+    if path.is_file():
+        return load_story(path)
+    want = ref.strip().lower()
+    for s in discover_stories():
+        stem = Path(s.source_path).stem.lower() if s.source_path else ""
+        if want in ((s.title or "").strip().lower(), stem):
+            return s
+    return None
+
+
+def _render_mode(args, parser) -> None:
+    import asyncio
+
+    from visage.story.render import RenderError, even_size, render_story
+
+    try:
+        size = even_size(args.render_size)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.render_fps < 1 or args.render_fps > 120:
+        parser.error("--render-fps: 1 to 120")
+    story = _find_story(args.render)
+    if story is None:
+        print(f"Error: no story {args.render!r} (a JSON file, or the title "
+              "of one in sage_stories/)", file=sys.stderr)  # fmt: skip
+        sys.exit(1)
+    name = Path(story.source_path).stem if story.source_path else "story"
+    out = Path(args.render_out or f"{name}.mp4")
+
+    from visage.app import create_app
+    from visage.story.engine import StoryPlayer
+
+    print(f"Rendering {story.title or name!r} ({len(story.scenes)} scenes) "
+          f"at {size[0]}x{size[1]}, {args.render_fps} frames/s")  # fmt: skip
+    server, scene = create_app(
+        par_path=Path(args.par),
+        par_dir=args.par_dir,
+        initial_snap=args.snap,
+        n_jobs=args.n_jobs,
+        **_mass_cuts(args, "box"),
+        max_halos=args.max_halos,
+        cache_gb=args.cache_gb,
+    )
+    player = StoryPlayer(server, scene)
+
+    said = [-1]
+
+    def progress(i, n, frames, fps):
+        if i == said[0]:
+            return  # once a scene
+        said[0] = i
+        at = f"scene {i + 1} of {n}" if i < n else "done"
+        print(f"   {at}: {frames} frames ({frames / fps:.1f} s)", flush=True)
+
+    async def main():
+        server.start(
+            port=0,
+            open_browser=False,
+            exec_mode="task",
+            timeout=0,
+            show_connection_info=False,
+            disable_logging=True,
+        )
+        return await render_story(
+            player,
+            story,
+            out,
+            size=size,
+            fps=args.render_fps,
+            quality=args.render_quality,
+            progress=progress,
+        )
+
+    try:
+        made = asyncio.run(main())
+    except RenderError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        scene.active_model.loader.shutdown()
+    print(f"Movie: {made}")
 
 
 def _lightcone_mode(args) -> None:

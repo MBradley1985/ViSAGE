@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Render a story to an MP4 with no one clicking: `visage --par run.par --render story.json` (or a story's title), or **Render movie** in the Story Mode menu while a story is open (saved in `sage_outputs/`; Stop leaves no file). The story plays as Story Mode plays it, but one frame at a time, so the movie is smooth however slowly the machine draws (on an HPC node too). Its titles, headings, citations, equations, images and Story card are drawn in where Story Mode shows them. A fly-through or looping sweep, which runs until Next in a talk, runs for its scene's `dwell_secs`. Options: `--render-out`, `--render-size` (1920x1080), `--render-fps` (30), `--render-quality` (the Record tab's presets, default high). The example tour (4 scenes, 64 s) takes 43 s on an M4 Mac.
+
 ### Changed
 
 - HD's star-forming gas is no longer drawn as pink-to-orange HII knots, which tinted whole discs pink: with Gas off a disc shows its young light and clusters only, and with Gas on its ionised gas glows rose (metal-poor) to pink (metal-rich), as HII regions look in true-colour images, at 0.6 of the young light (was 1.5). A nuclear ring keeps its clusters without HII knots.

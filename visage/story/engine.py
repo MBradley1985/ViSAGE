@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from visage.scene import camera_motion as clock
 from visage.scene.camera_motion import (
     MOTION_FPS,
     FramePacer,
@@ -1138,9 +1139,9 @@ class StoryPlayer:
             await self._dwell(sc.dwell_secs)
 
     async def _dwell(self, secs: float) -> None:
-        end = asyncio.get_event_loop().time() + max(0.0, float(secs))
-        while self._playing and asyncio.get_event_loop().time() < end:
-            await asyncio.sleep(0.1)
+        end = clock.now() + max(0.0, float(secs))
+        while self._playing and clock.now() < end:
+            await clock.sleep(min(0.1, end - clock.now()))
 
     async def _motion_orbit(self, sc, m) -> None:
         center = self._motion_center(sc)
@@ -1339,7 +1340,7 @@ class StoryPlayer:
                 break
             st.playback_frame = frames[i]
             st.flush()
-            await asyncio.sleep(interval)
+            await clock.sleep(interval)
             i += speed
 
         # Seamless hand-off: render the LIVE view at the final snapshot (same box
@@ -1468,7 +1469,7 @@ class StoryPlayer:
                 cam.focal_point = (cx, cy, cz)
                 cam.up = _UP
                 self._render_push()
-                await asyncio.sleep(interval)
+                await clock.sleep(interval)
                 if not await smooth_move(
                     cam,
                     np.array([cx, cy, bs * 2.2]),
@@ -1497,7 +1498,7 @@ class StoryPlayer:
                     st.focus_active = True
                     st.flush()
                     self._render_push()
-                    await asyncio.sleep(interval)
+                    await clock.sleep(interval)
                     ok = active() and await spin(cpos, c_radius, c_dps)
                     scene.clear_focus()
                     st.focus_active = False
@@ -1663,7 +1664,7 @@ class StoryPlayer:
                 cam.focal_point = (cx, cy, cz)
                 cam.up = _UP
                 self._render_push()
-                await asyncio.sleep(1.0 / fps)
+                await clock.sleep(1.0 / fps)
                 if not await smooth_move(
                     cam,
                     np.array([cx, cy, bs * 2.2]),
@@ -1695,7 +1696,7 @@ class StoryPlayer:
             if not targets:
                 # Empty box: hold the staged view until Next (no box orbit).
                 while active():
-                    await asyncio.sleep(0.1)
+                    await clock.sleep(0.1)
                 return
             # Continue from this scene's cursor (resume in place after a pause).
             i = self._ft_idx.get(idx, 0) % len(targets)
@@ -1710,7 +1711,7 @@ class StoryPlayer:
                 st.focus_active = True
                 st.flush()
                 self._render_push()
-                await asyncio.sleep(1.0 / fps)
+                await clock.sleep(1.0 / fps)
                 # rotate: orbit the structure.
                 ok = active() and await spin(pos, radius, dps)
                 # next: drop the focus ring and advance to the next structure.
@@ -1777,7 +1778,7 @@ class StoryPlayer:
                 self._sweep_k[self._index] = i
                 st.playback_frame = frames[i]
                 st.flush()
-                await asyncio.sleep(interval)
+                await clock.sleep(interval)
                 i += speed
             i = 0
             self._sweep_k[self._index] = 0
@@ -1854,7 +1855,7 @@ class StoryPlayer:
                 # render before pushing or view_update ships the previous frame
                 # (the box would appear frozen / "not evolving").
                 self._render_push()
-                await asyncio.sleep(1.0 / max(0.5, fps))
+                await clock.sleep(1.0 / max(0.5, fps))
             self._sweep_k[i] = 0  # full pass done → next loop restarts at top
             if not loop:
                 return

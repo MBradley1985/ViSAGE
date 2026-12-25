@@ -1430,6 +1430,12 @@ def create_app(
                             "load_card_percent",
                         ):
                             v3.VBtn(
+                                "Stop",
+                                v_show=("story_rendering",),
+                                click=server.controller.story_render_stop,
+                                title="Stop rendering; no movie is saved",
+                            )
+                            v3.VBtn(
                                 "Continue now",
                                 v_show=("load_card_skip",),
                                 click=server.controller.load_card_continue,
