@@ -1057,7 +1057,7 @@
         fontSize: _wizFontFor(container),
         fontFamily: '"Menlo","Monaco","Consolas","DejaVu Sans Mono",monospace',
         scrollback: 10000, convertEol: false, allowTransparency: false,
-        cursorBlink: false, disableStdin: true,
+        cursorBlink: false, disableStdin: false,
       });
       var FitCtor = (typeof FitAddon !== 'undefined') ? FitAddon.FitAddon : null;
       var fitAddon = FitCtor ? new FitCtor() : null;
@@ -1068,6 +1068,16 @@
       }
       _wizTerm = term;
       _wizFit  = fitAddon;
+      // Typing reaches the running program only while it takes input (an
+      // interactive session: wiz_term_input); otherwise keys go nowhere.
+      // Keys queue here and go one batch at a time, the next once the
+      // server says it wrote the last (wiz_pty_ack): values set quickly
+      // one after another on the relay would overwrite each other.
+      term.onData(function (data) {
+        if (!_getState('wiz_term_input')) return;
+        _wizInQueue += data;
+        _wizInSend();
+      });
       window.visageWizTerm = term;  // for inspecting the terminal
       // The container height is now set by CSS grid (1fr row) so it always has
       // a real pixel height before open() is called.  Still defer the first
@@ -1142,6 +1152,29 @@
       if (_wizNeedAt !== null && _wizNeedAt <= o) _wizNeedAt = null;
     }
 
+    var _wizInQueue = '', _wizInFlight = null, _wizInSeq = 0, _wizInTimer = null;
+    function _wizInSend() {
+      if (_wizInFlight || !_wizInQueue) return;
+      var bytes = new TextEncoder().encode(_wizInQueue);
+      _wizInQueue = '';
+      _wizInFlight = _wizPageTag + '.' + (++_wizInSeq);
+      var msg = _wizInFlight + ':' + _uint8ToB64(bytes);
+      _vueInput('wiz-pty-input-relay', msg);
+      // No answer within a second: send it again (the server writes each
+      // batch once).
+      clearTimeout(_wizInTimer);
+      _wizInTimer = setTimeout(function () {
+        if (_wizInFlight) _vueInput('wiz-pty-input-relay', msg);
+      }, 1000);
+    }
+    function _wizInAck() {
+      if (_wizInFlight && _getState('wiz_pty_ack') === _wizInFlight) {
+        clearTimeout(_wizInTimer);
+        _wizInFlight = null;
+        _wizInSend();
+      }
+    }
+
     function _installWizListener() {
       if (_wizListenerInstalled) return;
       if (!window.trame || !window.trame.state ||
@@ -1151,6 +1184,10 @@
         if (!ev || ev.type !== 'dirty-state') return;
         var keys = ev.keys || [];
         for (var i = 0; i < keys.length; i++) {
+          if (keys[i] === 'wiz_pty_ack') {
+            Promise.resolve().then(_wizInAck);
+            continue;
+          }
           if (keys[i] === 'wiz_pty_chunk') {
             if (!_wizPending) {
               _wizPending = true;

@@ -9,6 +9,14 @@ the LHaloTree files SAGE26 reads.  For a format it already knows, the
 setup screen writes a job for its direct mode (runner/batch_runner.py)
 and runs it in the terminal; no AI is involved.
 
+For a format it doesn't know yet, its AI route runs instead: the AI
+assistant command the converter supports (whichever is installed) starts
+in the checkout, in ViSAGE's terminal, and works through the converter's
+four checked stages with the person, who types their answers there.  The
+trees are linked in as input/<name>/ (the converter reads its input from
+there).  A format that passes is added to the checkout by the converter
+itself, ready to commit to the fork.
+
 It runs natively: its few Python packages go in an environment of its own
 (~/.visage/converter-venv, Python 3.13 or newer, as it requires), so the
 checkout stays as cloned.  ViSAGE's job files and the converted trees go
@@ -44,6 +52,8 @@ FILE_COUNTS = (1, 2, 4, 8, 16)
 # A quick test converts only the first trees, as the converter's own
 # test stage does.
 TEST_TREES = 100
+# The format choice that hands the trees to the AI route.
+AI = "ai"
 
 # ViSAGE's job (a VAR=value file, so the setup screen and All settings
 # edit it as they do SAGEswarm's script); turned into the converter's
@@ -63,6 +73,7 @@ H0=""                         # h (H0 / 100 km/s/Mpc); blank: from the files
 BOX_SIZE_MPC_PER_H=""         # box side in Mpc/h; blank: from the files
 PARTICLE_MASS_MSUN_PER_H=""   # particle mass in Msun/h; blank: from the files
 N_PARTICLES_PER_SIDE=""       # particles per side; blank: from the files
+AI_CLI=""                     # AI route: the assistant command; blank: the first installed
 """
 # The job's keys -> the TOML's [job.<name>.sim_params] keys.
 SIM_KEYS = {
@@ -76,7 +87,7 @@ SIM_KEYS = {
 _INT_SIM = ("N_PARTICLES_PER_SIDE",)
 
 SECTIONS = [
-    ("Trees", lambda k: k in ("INPUT", "FORMAT_ID")),
+    ("Trees", lambda k: k in ("INPUT", "FORMAT_ID", "AI_CLI")),
     (
         "Output",
         lambda k: k
@@ -235,6 +246,83 @@ def _size(n: int) -> str:
         if n >= div:
             return f"{n / div:.1f} {unit}"
     return f"{n} B"
+
+
+def assistants(conv_dir: Path | None) -> list[str]:
+    """The AI assistant commands the converter supports, in its own order
+    of preference (read from its scripts/run_auditor.sh, which picks one
+    the same way)."""
+    if conv_dir is None:
+        return []
+    try:
+        text = (conv_dir / "scripts" / "run_auditor.sh").read_text()
+    except OSError:
+        return []
+    m = re.search(r"for candidate in ([\w\s-]+?);\s*do", text)
+    return m.group(1).split() if m else []
+
+
+def assistant(conv_dir: Path | None, chosen: str = "") -> str | None:
+    """The assistant the AI route runs: the chosen one if it's installed,
+    else the first supported one that is."""
+    names = assistants(conv_dir)
+    if chosen and chosen in names and shutil.which(chosen):
+        return chosen
+    return next((n for n in names if shutil.which(n)), None)
+
+
+def write_env(conv_dir: Path, values: dict[str, str]) -> None:
+    """Set these keys in the converter's .env (git-ignored), keeping every
+    other line as it is (API keys and the person's own settings)."""
+    env = conv_dir / ".env"
+    try:
+        lines = env.read_text().splitlines()
+    except OSError:
+        lines = []
+    left = dict(values)
+    out = []
+    for line in lines:
+        key = line.split("=", 1)[0].strip()
+        if "=" in line and not line.lstrip().startswith("#") and key in left:
+            out.append(f"{key}={left.pop(key)}")
+        else:
+            out.append(line)
+    if left:
+        out += ["", "# Set by ViSAGE"] + [f"{k}={v}" for k, v in left.items()]
+    env.write_text("\n".join(out) + "\n")
+
+
+def link_input(conv_dir: Path, name: str, folder: Path) -> Path:
+    """The trees as input/<name>/ in the checkout (git-ignored): a link to
+    their folder, so nothing is copied.  An old link of that name is
+    replaced; a real folder there is left alone (and used as it is)."""
+    link = conv_dir / "input" / name
+    link.parent.mkdir(exist_ok=True)
+    if link.is_symlink():
+        link.unlink()
+    if not link.exists():
+        link.symlink_to(folder.resolve(), target_is_directory=True)
+    return link
+
+
+def new_formats(conv_dir: Path) -> list[str]:
+    """Knowledge-database entries the converter has added to the checkout
+    but not committed (what an AI route session registers)."""
+    try:
+        r = subprocess.run(
+            ["git", "status", "--porcelain", "--", "format-database"],
+            cwd=conv_dir,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [
+        Path(line[3:]).stem
+        for line in r.stdout.splitlines()
+        if line[3:].endswith(".json")
+    ]
 
 
 def find_python() -> str | None:
@@ -430,24 +518,53 @@ class ConverterMixin:
                 "bad": not scan["ok"],
             }
         )
+        ai = v.get("FORMAT_ID") == AI
+        cli = assistant(self._conv_dir, v.get("AI_CLI", ""))
+        cards = [
+            {
+                "label": f["finder"],
+                "sub": " · ".join(x for x in (f["tool"], f["file"]) if x)
+                + (" · matches the files" if guess is f else ""),
+                "value": f"su:fmt:{f['id']}",
+                "on": v.get("FORMAT_ID") == f["id"],
+            }
+            for f in fmts
+        ]
+        cards.append(
+            {
+                "label": "Something else",
+                "sub": (
+                    "An AI assistant works out the format with you"
+                    if cli
+                    else "Needs an AI assistant the converter supports "
+                    "(none is installed)"
+                ),
+                "value": f"su:fmt:{AI}",
+                "on": ai,
+                "off": not cli,
+            }
+        )
         groups.append(
             {
                 "title": "Their format",
                 "kind": "cards",
-                "items": [
-                    {
-                        "label": f["finder"],
-                        "sub": " · ".join(
-                            x for x in (f["tool"], f["file"]) if x
-                        )
-                        + (" · matches the files" if guess is f else ""),
-                        "value": f"su:fmt:{f['id']}",
-                        "on": v.get("FORMAT_ID") == f["id"],
-                    }
-                    for f in fmts
-                ],
+                "items": cards,
+                "note": (
+                    "The converter's AI route runs in the terminal: it reads "
+                    "the files, maps them to SAGE's fields, tests, converts "
+                    "and checks, and asks you to approve each stage. You "
+                    "type your answers in the terminal."
+                    if ai
+                    else ""
+                ),
             }
         )
+        if ai:
+            note = ""
+            if not self._status.get("converter", {}).get("ready"):
+                note = "The tree converter isn't installed yet: use Install first."
+            name = Path(v.get("OUTPUT_DIR") or "my_trees").name
+            return groups, note, name
         groups.append(
             {
                 "title": "Write them as",
@@ -615,3 +732,104 @@ class ConverterMixin:
                 "ok",
             )
         return []
+
+    # ── the AI route ─────────────────────────────────────────────────────
+
+    async def _conv_ai_run(self) -> None:
+        """A format the converter doesn't know: its AI route, in the full
+        terminal, with typing passed through to it."""
+        import tempfile
+
+        d = self._conv_dir
+        vals = {
+            k: str(p.get("value", "")).strip()
+            for k, p in self._cfg_values("converter").items()
+        }
+        self._run = None  # not a progress-screen run
+        self._st.wiz_view = "term"
+        self._st.wiz_mode = "converter"
+        self._st.wiz_step = 4
+        self._wiz_buf = bytearray()
+        self._push_bytes(b"\x1b[2J\x1b[3J\x1b[H")
+        self._emit("ViSAGE  ::  Tree converter (AI route)", "title")
+        self._emit("=" * 52, "sep")
+        back = [self._mode_back_choice("converter")]
+        folder = Path(vals.get("INPUT") or "").expanduser()
+        cli = assistant(d, vals.get("AI_CLI", ""))
+        problems = []
+        if not ready():
+            problems.append("the tree converter isn't installed (Install)")
+        if not scan_input(folder).get("ok"):
+            problems.append(f"no merger trees at {folder}")
+        if cli is None:
+            problems.append(
+                "no AI assistant the converter supports is installed "
+                "(its README lists them)"
+            )
+        if problems:
+            self._emit("Can't start: " + "; ".join(problems) + ".", "err")
+            self._set_choices(back)
+            return
+        name = Path(vals.get("OUTPUT_DIR") or "my_trees").name
+        try:
+            link = link_input(d, name, folder)
+            env_vals = {"PYTHON_BIN": str(venv_python())}
+            sage = self._locate_sage_bin()
+            if sage is not None:
+                # Its test stage then runs SAGE on the converted trees.
+                env_vals["SAGE_BINARY_PATH"] = str(sage)
+            write_env(d, env_vals)
+        except OSError as exc:
+            self._emit(f"Couldn't prepare the converter: {exc}", "err")
+            self._set_choices(back)
+            return
+        self._conv_ai_name = name
+        before = set(new_formats(d))
+        self._emit(f"Trees: {folder}  (linked as input/{name}/)", "out")
+        self._emit(f"Converted trees go to {d / 'output'}", "out")
+        self._emit(
+            "Click in the terminal and type your answers there. It asks you "
+            "to approve each stage; Cancel stops it.",
+            "info",
+        )
+        self._emit("", "info")
+        # Plots cache matplotlib's fonts: in a temporary folder, as the
+        # assistant's shell may write only in the checkout and there.
+        mpl = Path(tempfile.gettempdir()) / "visage-converter-mpl"
+        env = {"MPLCONFIGDIR": str(mpl), "PYTHON_BIN": str(venv_python())}
+        prompt = (
+            f"Convert the merger trees in input/{name}/ into SAGE "
+            "LHaloTree files."
+        )
+        self._st.wiz_term_input = True
+        self._st.flush()
+        try:
+            rc = await self._run_cmd([cli, prompt], cwd=d, env=env)
+        finally:
+            self._st.wiz_term_input = False
+            self._st.flush()
+        self._emit("", "info")
+        files = sorted((d / "output").glob(f"{name}_STC.*"))
+        if files:
+            size = sum(f.stat().st_size for f in files)
+            self._emit(
+                f"Converted trees: {len(files)} file"
+                + ("s" if len(files) > 1 else "")
+                + f" ({_size(size)}) in {d / 'output'}",
+                "ok",
+            )
+        added = [f for f in new_formats(d) if f not in before]
+        if added:
+            self._emit(
+                "New format added to the converter: "
+                + ", ".join(added)
+                + ". It's in the checkout, not yet committed: commit it to "
+                "your fork to keep it.",
+                "warn",
+            )
+        if link.is_symlink():
+            self._emit(f"(input/{name} is a link to {folder})", "out")
+        if rc not in (0, None) and not files:
+            self._emit(f"The session ended (exit code {rc}).", "warn")
+        self._st.wiz_step = 5
+        self._set_choices(back)

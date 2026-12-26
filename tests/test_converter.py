@@ -259,3 +259,118 @@ def test_card_sits_after_sageswarm():
         "update",
         "clone",
     }
+
+
+def _auditor_script(d: Path, names: str) -> None:
+    (d / "scripts").mkdir(parents=True, exist_ok=True)
+    (d / "scripts" / "run_auditor.sh").write_text(
+        'if [ -z "${AUDITOR_CLI:-}" ]; then\n'
+        f"    for candidate in {names}; do\n"
+        '        if command -v "$candidate"; then break; fi\n'
+        "    done\nfi\n"
+    )
+
+
+def test_assistants_come_from_the_converters_own_list(tmp_path, monkeypatch):
+    d = tmp_path / "conv"
+    _auditor_script(d, "one two three")
+    assert conv.assistants(d) == ["one", "two", "three"]
+    assert conv.assistants(tmp_path / "none") == []
+    installed = {"two", "three"}
+    monkeypatch.setattr(
+        conv.shutil, "which", lambda n: f"/bin/{n}" if n in installed else None
+    )
+    assert conv.assistant(d) == "two"  # the first installed, in its order
+    assert conv.assistant(d, "three") == "three"  # chosen and installed
+    assert conv.assistant(d, "one") == "two"  # chosen but missing
+    assert conv.assistant(d, "other") == "two"  # not one it supports
+    installed.clear()
+    assert conv.assistant(d) is None
+
+
+def test_env_keeps_the_persons_own_lines(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "SECRET_KEY=abc\n# PYTHON_BIN=old comment\nPYTHON_BIN=python3\n"
+    )
+    conv.write_env(
+        tmp_path, {"PYTHON_BIN": "/venv/python", "SAGE_BINARY_PATH": "/s"}
+    )
+    lines = env.read_text().splitlines()
+    assert "SECRET_KEY=abc" in lines
+    assert "# PYTHON_BIN=old comment" in lines
+    assert (
+        "PYTHON_BIN=/venv/python" in lines
+        and "PYTHON_BIN=python3" not in lines
+    )
+    assert lines[-1] == "SAGE_BINARY_PATH=/s"
+    conv.write_env(tmp_path, {"SAGE_BINARY_PATH": "/t"})
+    assert env.read_text().count("SAGE_BINARY_PATH") == 1
+
+
+def test_trees_are_linked_in_not_copied(tmp_path):
+    d = tmp_path / "conv"
+    d.mkdir()
+    trees, other = tmp_path / "trees", tmp_path / "other"
+    trees.mkdir()
+    other.mkdir()
+    link = conv.link_input(d, "run1", trees)
+    assert link.is_symlink() and link.resolve() == trees.resolve()
+    conv.link_input(d, "run1", other)  # an old link is replaced
+    assert link.resolve() == other.resolve()
+    real = d / "input" / "run2"
+    real.mkdir()
+    conv.link_input(d, "run2", trees)  # a real folder is left alone
+    assert real.is_dir() and not real.is_symlink()
+
+
+def test_something_else_card_hands_over_to_the_ai_route(tmp_path, monkeypatch):
+    c = _ctrl()
+    c._conv_dir = _checkout(
+        tmp_path,
+        {"ahf_mergetree_ascii": "ahf_mergetree_ascii.py"},
+        ["ahf_mergetree_ascii"],
+    )
+    _auditor_script(c._conv_dir, "helper")
+    c._setup_mode = "converter"
+    c._status = {"converter": {"ready": True}}
+    c._render_setup = lambda: None
+    asyncio.run(c._conv_setup())
+    monkeypatch.setattr(conv.shutil, "which", lambda n: None)
+    groups, _, _ = c._conv_groups(c._cfg_values("converter"))
+    card = groups[1]["items"][-1]
+    assert card["label"] == "Something else" and card["off"]
+    monkeypatch.setattr(conv.shutil, "which", lambda n: f"/bin/{n}")
+    asyncio.run(c._setup_choose(f"fmt:{conv.AI}"))
+    groups, _, _ = c._conv_groups(c._cfg_values("converter"))
+    assert groups[1]["items"][-1]["on"] and not groups[1]["items"][-1]["off"]
+    assert "approve each stage" in groups[1]["note"]
+    # The output choices belong to the direct route: the AI route asks.
+    assert [g["title"] for g in groups] == ["Merger trees", "Their format"]
+
+
+def test_typing_reaches_the_program_only_while_it_takes_input():
+    import base64
+
+    c = _ctrl()
+    got = []
+
+    class _Proc:
+        def write(self, data):
+            got.append(data)
+
+    c._run_proc = _Proc()
+    key = "page.1:" + base64.b64encode(b"y\r").decode()
+    c._on_pty_input(wiz_pty_input=key)
+    assert got == []  # not an interactive run
+    c._st.wiz_term_input = True
+    c._on_pty_input(wiz_pty_input=key)
+    assert c._st.wiz_pty_ack == "page.1"  # the page sends the next batch
+    c._on_pty_input(wiz_pty_input=key)  # sent again (no answer seen): once
+    c._on_pty_input(wiz_pty_input="junk")
+    assert got == [b"y\r"]
+    c._on_pty_input(wiz_pty_input="page.2:" + base64.b64encode(b"es").decode())
+    assert got == [b"y\r", b"es"] and c._st.wiz_pty_ack == "page.2"
+    c._run_proc = None
+    c._on_pty_input(wiz_pty_input="page.3:" + base64.b64encode(b"x").decode())
+    assert got == [b"y\r", b"es"]  # nothing running: dropped

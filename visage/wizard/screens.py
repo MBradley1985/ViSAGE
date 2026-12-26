@@ -917,7 +917,13 @@ class SetupRunMixin:
             run_label = "Build lightcone"
         elif mode == "converter":
             groups, note, name = self._conv_groups(vals)
-            run_label = "Convert"
+            from visage.wizard.converter import AI as _CONV_AI
+
+            run_label = (
+                "Start AI-guided conversion"
+                if str(vals.get("FORMAT_ID", {}).get("value", "")) == _CONV_AI
+                else "Convert"
+            )
         else:
             name = Path(
                 str(vals.get("OUTPUT_PATH", {}).get("value", "pso"))
@@ -1624,6 +1630,15 @@ class SetupRunMixin:
         if self._st.wiz_view == "all":
             self._sync_params_to_text()
         self._apply_setup_name()
+        if mode == "converter":
+            from visage.wizard.converter import AI as _CONV_AI
+
+            fmt = self._cfg_values(mode).get("FORMAT_ID", {}).get("value")
+            if str(fmt or "") == _CONV_AI:
+                # An interactive session: the full terminal, not the
+                # progress screen.
+                await self._conv_ai_run()
+                return
         self._refresh_pool(mode)  # keep the slots in step with the text
         self._run_init(mode)
         self._st.wiz_view = "run"

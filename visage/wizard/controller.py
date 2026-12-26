@@ -1145,6 +1145,11 @@ class WizardController(
         self._st.wiz_mimic_text = ""  # the MIMIC run file being set up
         self._st.wiz_conv_text = ""  # the tree converter's job being set up
         self._st.wiz_conv_input = ""  # its trees' folder, typed on setup
+        # Keys typed in the terminal reach the running program only while
+        # it takes input (the tree converter's AI route).
+        self._st.wiz_term_input = False
+        self._st.wiz_pty_input = ""
+        self._st.wiz_pty_ack = ""  # the last batch of keys written
         # MIMIC's builder: its page, the module being dragged, the
         # library search and whether a module's notes are open.
         self._st.wiz_mb = {}
@@ -1175,6 +1180,7 @@ class WizardController(
             change("wiz_pty_need")(self._on_pty_need)
             change("wiz_setup_name")(self._on_setup_name)
             change("wiz_conv_input")(self._on_conv_input)
+            change("wiz_pty_input")(self._on_pty_input)
 
         if auto_start:
             asyncio.ensure_future(self._step_scan())
@@ -1257,6 +1263,25 @@ class WizardController(
                 self._run_proc.resize(rows, cols)
             except Exception:
                 pass
+
+    def _on_pty_input(self, wiz_pty_input="", **_) -> None:
+        """Keys typed in the wizard terminal ("tag:base64"): passed to the
+        running program while it takes input, else dropped."""
+        if not self._st.wiz_term_input:
+            return
+        proc = self._run_proc
+        raw = str(wiz_pty_input or "")
+        if proc is None or ":" not in raw:
+            return
+        tag, data = raw.split(":", 1)
+        if tag != self._st.wiz_pty_ack:  # a batch sent again: once only
+            try:
+                proc.write(_b64.b64decode(data))
+            except (ValueError, OSError, EOFError):
+                return
+        # The page sends the next batch once it sees this.
+        self._st.wiz_pty_ack = tag
+        self._st.flush()
 
     def _on_cancel_run(self, **_) -> None:
         """Interrupt the running command — equivalent to pressing Ctrl+C.

@@ -323,6 +323,16 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
                 "opacity:0;pointer-events:none;"
             ),
         )
+        # Keys typed in the wizard terminal, from visage.js ("tag:b64").
+        html.Input(
+            id="wiz-pty-input-relay",
+            v_model=("wiz_pty_input",),
+            type="text",
+            style=(
+                "position:fixed;left:-9999px;width:1px;height:1px;"
+                "opacity:0;pointer-events:none;"
+            ),
+        )
         # The wizard terminal's size, from visage.js ("cols,rows").
         html.Input(
             id="wiz-term-size-relay",
