@@ -6,7 +6,9 @@ Launch Mode sets up and runs SAGE26, its two companion tools,
 more of the SAGE family,
 [DarkSAGE](https://github.com/arhstevens/DarkSAGE) and
 [DustySAGE](https://github.com/dptriani/dusty-sage), and
-[MIMIC](mimic.md), a framework for building SAMs from modules, without
+[MIMIC](mimic.md), a framework for building SAMs from modules, and the
+[tree converter](tree_converter.md), which turns other merger trees into ones
+SAGE26 reads, without
 leaving the viewer: big buttons for each choice, a progress page for each run,
 and the model opening straight in ViSAGE when it's done.
 
@@ -20,14 +22,15 @@ visage
 Open the printed URL. From inside a model, the **Launch Mode** menu (the
 SAGE-logo button, top-left of the toolbar) lists **SAGE26**, **LightSAGE** and
 **SAGEswarm** (each opens that tool's page) and **Setup Wizard** (the home
-page), then the models opened this session. MIMIC, DarkSAGE and DustySAGE
-are on the home page.
+page), then the models opened this session. MIMIC, the tree converter,
+DarkSAGE and DustySAGE are on the home page.
 
 ## Home
 
 Picture cards, one per tool, each saying whether it's installed (DarkSAGE and
 DustySAGE share one, split corner to corner; [MIMIC](mimic.md) has its own
-pages for building a model), and **Load a previous model**,
+pages for building a model, and the [tree converter](tree_converter.md) its
+own setup), and **Load a previous model**,
 which lists every model and lightcone ViSAGE can find (size, date, galaxies,
 `.par`). Click one to open it.
 
