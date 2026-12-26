@@ -79,3 +79,17 @@ def save_story(story: Story, path: str | Path | None = None) -> Path:
 def _slug(text: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return s or "story"
+
+
+def find_story(ref: str) -> Story | None:
+    """A story from its JSON file, or by title (or file name) from the
+    stories ViSAGE finds; None if there is none."""
+    path = Path(str(ref)).expanduser()
+    if path.is_file():
+        return load_story(path)
+    want = str(ref).strip().lower()
+    for s in discover_stories():
+        stem = Path(s.source_path).stem.lower() if s.source_path else ""
+        if want in ((s.title or "").strip().lower(), stem):
+            return s
+    return None

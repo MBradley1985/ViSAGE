@@ -18,6 +18,11 @@ def create_launch_app(port: int):
     server = get_server(client_type="vue3")
     server.enable_module(has_capabilities)
 
+    # AI assistants can drive Launch Mode too (visage --mcp; visage/ai/).
+    from visage.ai import control as _ai
+
+    _ai.setup(server, None)
+
     _sage_static_dir = os.path.join(
         os.path.dirname(os.path.dirname(__file__)), "static"
     )

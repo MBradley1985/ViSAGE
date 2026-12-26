@@ -36,6 +36,11 @@ visage --par run.par --render my_story.json --render-out talk.mp4 \
 or, while a story is open, with **Render movie** in the Story Mode dropdown
 (saved in `sage_outputs/`; the card's **Stop** ends it and leaves no file).
 
+For one picture of each scene instead (for slides and figures), add
+`--render-stills` (PNGs in `<story>_stills/`, or the folder
+`--render-out` names), or use **Render stills** in the dropdown. Each
+still is the scene as it stands once staged, with its text.
+
 The story plays exactly as Story Mode plays it, but one frame at a time:
 every frame is drawn, so the movie is smooth however slowly the machine
 draws, and it works on an HPC node with no display. Each scene's text

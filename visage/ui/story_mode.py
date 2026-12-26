@@ -121,41 +121,64 @@ def init_story_mode(server, scene) -> StoryPlayer:
 
         if player._story is None or state.story_rendering:
             return
-        asyncio.ensure_future(_render_open_story(player._story))
+        asyncio.ensure_future(_render_open_story(player._story, "movie"))
+
+    @ctrl.set("story_render_stills")
+    def _story_render_stills():
+        import asyncio
+
+        if player._story is None or state.story_rendering:
+            return
+        asyncio.ensure_future(_render_open_story(player._story, "stills"))
 
     @ctrl.set("story_render_stop")
     def _story_render_stop():
         _render["stop"] = True
 
-    async def _render_open_story(story):
+    async def _render_open_story(story, kind):
         import datetime
         from pathlib import Path
 
         from visage.story.engine import _load_card
-        from visage.story.render import RenderError, Stopped, render_story
+        from visage.story.render import (
+            RenderError,
+            Stopped,
+            render_stills,
+            render_story,
+        )
 
         state.story_rendering = True
         _render["stop"] = False
         name = Path(story.source_path).stem if story.source_path else "story"
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        out = Path.cwd() / "sage_outputs" / f"{name}_{stamp}.mp4"
-        _load_card(state, "Rendering movie…")
+        out = Path.cwd() / "sage_outputs" / f"{name}_{stamp}"
+        what = "movie" if kind == "movie" else "stills"
+        _load_card(state, f"Rendering {what}…")
         try:
             player.exit()  # the viewer as it was before the story
             if player._task is not None:
                 await player._task
-            made = await render_story(
-                player,
-                story,
-                out,
-                progress=lambda i, n, f, fps: _load_card(
-                    state, "Rendering movie…", min(i + 1, n), n
-                ),
-                stopped=lambda: _render["stop"],
-            )
-            state.notice_text = f"Movie saved: {made}"
+
+            def progress(i, n, _frames, _fps):
+                _load_card(state, f"Rendering {what}…", min(i + 1, n), n)
+
+            stop = lambda: _render["stop"]  # noqa: E731
+            if kind == "movie":
+                made = await render_story(
+                    player,
+                    story,
+                    out.with_suffix(".mp4"),
+                    progress=progress,
+                    stopped=stop,
+                )
+                state.notice_text = f"Movie saved: {made}"
+            else:
+                made = await render_stills(
+                    player, story, out, progress=progress, stopped=stop
+                )
+                state.notice_text = f"{len(made)} stills saved in {out}"
         except Stopped:
-            state.notice_text = "Rendering stopped; no movie was saved."
+            state.notice_text = f"Rendering stopped; no {what} saved."
         except (RenderError, OSError) as exc:
             state.notice_text = f"Couldn't render the movie: {exc}"
         finally:
@@ -235,6 +258,15 @@ def build_story_button(server) -> None:
                 subtitle="This story as an MP4, frame by frame",
                 prepend_icon="mdi-movie-open-outline",
                 click=ctrl.story_render,
+                color="#22d3ee",
+                density="compact",
+                v_show=("story_active && !story_rendering",),
+            )
+            v3.VListItem(
+                title="Render stills",
+                subtitle="One PNG of each scene, with its text",
+                prepend_icon="mdi-image-multiple-outline",
+                click=ctrl.story_render_stills,
                 color="#22d3ee",
                 density="compact",
                 v_show=("story_active && !story_rendering",),

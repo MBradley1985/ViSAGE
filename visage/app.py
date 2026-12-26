@@ -339,6 +339,11 @@ def create_app(
     # Story Mode player + reactive state / controllers.
     init_story_mode(server, scene)
 
+    # AI assistants can drive this ViSAGE (visage --mcp; visage/ai/).
+    from visage.ai import control as _ai
+
+    _ai.setup(server, scene)
+
     # ---- Model discovery ------------------------------------------------
     # We list models by scanning the SAGE OUTPUT directory (each subfolder
     # with a model_0.hdf5 is one model, named after the folder).  The .par

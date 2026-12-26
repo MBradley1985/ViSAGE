@@ -17,6 +17,14 @@ from visage.io.halo_reader import HALO_DTYPE
 os.environ.setdefault("VISAGE_READERS", "0")
 # Rank files read in turn too (test_rank_reads turns the pool on).
 os.environ.setdefault("VISAGE_RANK_READERS", "0")
+# ViSAGEs started by tests list themselves for AI assistants here, not in
+# the user's ~/.config/visage/sessions.
+if "VISAGE_SESSIONS_DIR" not in os.environ:
+    import tempfile
+
+    os.environ["VISAGE_SESSIONS_DIR"] = tempfile.mkdtemp(
+        prefix="visage_sessions_"
+    )
 
 FIXTURE_DIR = Path(__file__).parent / "data"
 

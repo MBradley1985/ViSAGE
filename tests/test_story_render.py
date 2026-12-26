@@ -162,3 +162,24 @@ def test_a_story_renders_from_the_command_line(mini_par_path, tmp_path):
     # 1 s, then a 1 s flight and the fly-through cut at its 0.5 s dwell.
     assert _frames(out) == 25
     assert not list(tmp_path.glob("*.ffmpeg.log"))
+
+
+def test_stills_of_a_story_from_the_command_line(mini_par_path, tmp_path):
+    import sys
+
+    from PIL import Image
+
+    out = tmp_path / "stills"
+    done = subprocess.run(
+        [sys.executable, "-m", "visage", "--par", str(mini_par_path),
+         "--render", str(_story(tmp_path)), "--render-stills",
+         "--render-out", str(out), "--render-size", "320x180"],
+        capture_output=True, text=True, timeout=300, cwd=tmp_path,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr[-2000:]
+    files = sorted(out.glob("*.png"))
+    assert [f.name for f in files] == [
+        "render_test_01_a.png",
+        "render_test_02_b.png",
+    ]
+    assert Image.open(files[0]).size == (320, 180)

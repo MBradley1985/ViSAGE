@@ -10,6 +10,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- AI assistants can drive ViSAGE (`visage --mcp`, an MCP server; `pip install "sage-viewer[ai]"`). An assistant attaches to a ViSAGE you have open and works in it while you watch, or starts its own, with a browser window or without one (e.g. on an HPC node). It can change everything the viewer shows (Console commands, every panel setting and button, the camera), see the view (screenshots that wait until a change is drawn), read galaxy and halo properties, write stories and render them as movies or stills. It can't open the terminal, update ViSAGE, delete or rename files or close your session; what it makes goes into `sage_outputs/ai/`, never over an existing file. Each ViSAGE answers only this machine and only with its session's token (`~/.config/visage/sessions/`, readable by you alone); `VISAGE_AI=0` turns it off. See the AI Assistants page.
+- Stills of a story: `visage --render story.json --render-stills`, or **Render stills** in the Story Mode menu: one PNG of each scene as it stands once staged, with its text.
+
 - Render a story to an MP4 with no one clicking: `visage --par run.par --render story.json` (or a story's title), or **Render movie** in the Story Mode menu while a story is open (saved in `sage_outputs/`; Stop leaves no file). The story plays as Story Mode plays it, but one frame at a time, so the movie is smooth however slowly the machine draws (on an HPC node too). Its titles, headings, citations, equations, images and Story card are drawn in where Story Mode shows them. A fly-through or looping sweep, which runs until Next in a talk, runs for its scene's `dwell_secs`. Options: `--render-out`, `--render-size` (1920x1080), `--render-fps` (30), `--render-quality` (the Record tab's presets, default high). The example tour (4 scenes, 64 s) takes 43 s on an M4 Mac.
 
 ### Changed

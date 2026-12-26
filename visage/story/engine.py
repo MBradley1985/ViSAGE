@@ -255,6 +255,25 @@ _CARD_YIELD = 0.05
 _FRAME_YIELD = 0.02
 
 
+def capture_window(rw):
+    """Draw the render window ``rw`` and read it back as an (H, W, 3)
+    uint8 array (vtkWindowToImageFilter: the remote view's plotter is
+    never shown, so pyvista's screenshot() won't run)."""
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
+
+    rw.Render()
+    w2if = vtkWindowToImageFilter()
+    w2if.SetInput(rw)
+    w2if.SetInputBufferTypeToRGB()
+    w2if.ReadFrontBufferOff()
+    w2if.Update()
+    vimg = w2if.GetOutput()
+    w, h, _ = vimg.GetDimensions()
+    arr = vtk_to_numpy(vimg.GetPointData().GetScalars()).reshape(h, w, -1)
+    return arr[::-1].copy()  # VTK image origin is bottom-left
+
+
 def _load_card(st, text, done: int = 0, total: int = 0) -> None:
     """Show progress on the loading card (`text` None: hide it)."""
     if text is None:
@@ -931,22 +950,7 @@ class StoryPlayer:
         Returns ``None`` if capture fails.
         """
         try:
-            from vtkmodules.util.numpy_support import vtk_to_numpy
-            from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
-
-            rw = self._scene.plotter.ren_win
-            rw.Render()
-            w2if = vtkWindowToImageFilter()
-            w2if.SetInput(rw)
-            w2if.SetInputBufferTypeToRGB()
-            w2if.ReadFrontBufferOff()
-            w2if.Update()
-            vimg = w2if.GetOutput()
-            w, h, _ = vimg.GetDimensions()
-            arr = vtk_to_numpy(vimg.GetPointData().GetScalars()).reshape(
-                h, w, -1
-            )
-            return arr[::-1].copy()  # VTK image origin is bottom-left
+            return capture_window(self._scene.plotter.ren_win)
         except Exception:
             return None
 

@@ -61,6 +61,10 @@ sed = [
     # — kept optional so the base viewer install stays lean.
     "astropy>=5.0",
 ]
+ai = [
+    # AI assistants driving ViSAGE over MCP (visage --mcp, visage/ai/).
+    "mcp>=2.4",
+]
 dev = [
     "pytest>=7.4",
     "pytest-cov>=4.1",

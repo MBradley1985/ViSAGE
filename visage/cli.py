@@ -216,6 +216,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --bench: which parts to run (default reads,preload,render,app).",
     )
     p.add_argument(
+        "--mcp",
+        action="store_true",
+        help=(
+            "Let an AI assistant drive ViSAGE (MCP over stdio): add "
+            "'visage --mcp' to your AI app as an MCP server.  Needs "
+            'pip install "sage-viewer[ai]".'
+        ),
+    )
+    p.add_argument(
         "--render",
         metavar="STORY",
         default=None,
@@ -229,7 +238,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--render-out",
         metavar="FILE",
         default=None,
-        help="With --render: the movie (default <story>.mp4 here).",
+        help=(
+            "With --render: the movie (default <story>.mp4 here), or with "
+            "--render-stills the folder (default <story>_stills here)."
+        ),
+    )
+    p.add_argument(
+        "--render-stills",
+        action="store_true",
+        help=(
+            "With --render: one PNG of each scene (as it stands once "
+            "staged, with its text) instead of a movie."
+        ),
     )
     p.add_argument(
         "--render-size",
@@ -324,6 +344,12 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.mcp:
+        # Its stdout is the MCP channel: nothing else may print there.
+        from visage.ai.mcp_server import main as mcp_main
+
+        mcp_main()
+        return
     if args.hpc:
         # Worker processes and relaunches read it from the environment.
         os.environ["VISAGE_HPC"] = "1"
@@ -590,26 +616,15 @@ def _explore_mode(args) -> None:
     server.start(port=args.port, open_browser=False)
 
 
-def _find_story(ref: str):
-    """A story from its JSON file, or by title (or file name) from the
-    stories ViSAGE finds; None if there is none."""
-    from visage.story import discover_stories, load_story
-
-    path = Path(ref).expanduser()
-    if path.is_file():
-        return load_story(path)
-    want = ref.strip().lower()
-    for s in discover_stories():
-        stem = Path(s.source_path).stem.lower() if s.source_path else ""
-        if want in ((s.title or "").strip().lower(), stem):
-            return s
-    return None
-
-
 def _render_mode(args, parser) -> None:
     import asyncio
 
-    from visage.story.render import RenderError, even_size, render_story
+    from visage.story.render import (
+        RenderError,
+        even_size,
+        render_stills,
+        render_story,
+    )
 
     try:
         size = even_size(args.render_size)
@@ -617,13 +632,16 @@ def _render_mode(args, parser) -> None:
         parser.error(str(exc))
     if args.render_fps < 1 or args.render_fps > 120:
         parser.error("--render-fps: 1 to 120")
-    story = _find_story(args.render)
+    from visage.story.io import find_story
+
+    story = find_story(args.render)
     if story is None:
         print(f"Error: no story {args.render!r} (a JSON file, or the title "
               "of one in sage_stories/)", file=sys.stderr)  # fmt: skip
         sys.exit(1)
     name = Path(story.source_path).stem if story.source_path else "story"
-    out = Path(args.render_out or f"{name}.mp4")
+    default = f"{name}_stills" if args.render_stills else f"{name}.mp4"
+    out = Path(args.render_out or default)
 
     from visage.app import create_app
     from visage.story.engine import StoryPlayer
@@ -648,7 +666,12 @@ def _render_mode(args, parser) -> None:
             return  # once a scene
         said[0] = i
         at = f"scene {i + 1} of {n}" if i < n else "done"
-        print(f"   {at}: {frames} frames ({frames / fps:.1f} s)", flush=True)
+        if args.render_stills:
+            print(f"   {at}", flush=True)
+        else:
+            print(
+                f"   {at}: {frames} frames ({frames / fps:.1f} s)", flush=True
+            )
 
     async def main():
         server.start(
@@ -659,6 +682,10 @@ def _render_mode(args, parser) -> None:
             show_connection_info=False,
             disable_logging=True,
         )
+        if args.render_stills:
+            return await render_stills(
+                player, story, out, size=size, progress=progress
+            )
         return await render_story(
             player,
             story,
@@ -676,7 +703,10 @@ def _render_mode(args, parser) -> None:
         sys.exit(1)
     finally:
         scene.active_model.loader.shutdown()
-    print(f"Movie: {made}")
+    if isinstance(made, list):
+        print(f"Stills ({len(made)}): {out.resolve()}")
+    else:
+        print(f"Movie: {made}")
 
 
 def _lightcone_mode(args) -> None:

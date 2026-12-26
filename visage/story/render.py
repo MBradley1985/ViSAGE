@@ -23,6 +23,7 @@ import base64
 import io
 import re
 import subprocess
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import numpy as np
@@ -472,77 +473,51 @@ def _decode(data_url: str):
     return Image.open(io.BytesIO(raw)).convert("RGB")
 
 
-async def render_story(
-    player,
-    story,
-    out: str | Path,
-    *,
-    size: tuple[int, int] = DEFAULT_SIZE,
-    fps: float = DEFAULT_FPS,
-    quality: str = "high",
-    progress=None,
-    stopped=lambda: False,
-) -> Path:
-    """Play ``story`` on ``player`` (a StoryPlayer) frame by frame into the
-    MP4 ``out``.  ``progress(scene, scenes, frames, fps)`` is told at each
-    scene and each second of movie; ``stopped()`` true stops it (Stopped; no file is left).  The
-    viewer is put back as it was afterwards."""
+def grab(scene, size: tuple[int, int]):
+    """The view as it is now, drawn off-screen at ``size`` in full detail
+    and without the side panel's offset, as a PIL image; the window is put
+    back as it was."""
     from PIL import Image
 
     from visage.scene.dilution import full_detail
-    from visage.utils import recording as rec
+    from visage.story.engine import capture_window
 
+    rw = scene.plotter.ren_win
+    was = (tuple(rw.GetSize()), rw.GetOffScreenRendering())
+    panel = getattr(scene.camera, "_panel_open", False)
+    try:
+        rw.SetOffScreenRendering(1)
+        rw.SetSize(*size)
+        scene.camera.set_panel(False)
+        with full_detail(scene):
+            arr = capture_window(rw)
+    finally:
+        rw.SetSize(*was[0])
+        rw.SetOffScreenRendering(was[1])
+        scene.camera.set_panel(panel)
+    return Image.fromarray(arr[:, :, :3], "RGB")
+
+
+@asynccontextmanager
+async def _staged(player, story, size):
+    """The viewer set up to play ``story`` at ``size`` off-screen (the
+    user's state kept, the sandbox loaded, motions pre-rendered, every
+    point drawn), then put back as it was."""
     if not story.scenes:
         raise RenderError("the story has no scenes")
-    out = Path(out).expanduser().resolve()
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if player._story is not None:
+        raise RenderError("this player has a story open: exit it first")
+    from visage.scene.dilution import full_detail
+
     W, H = size
-    scene = player._scene
-    st = player.state
+    scene, st = player._scene, player.state
     rw = scene.plotter.ren_win
     was = dict(
         size=tuple(rw.GetSize()),
         off=rw.GetOffScreenRendering(),
         panel=getattr(scene.camera, "_panel_open", False),
     )
-    enc = _Encoder(out, size, fps, rec.quality(quality)["crf"])
-    layers: dict[int, Image.Image] = {}
-    shown: dict = {"url": None, "img": None}
-
-    def frame() -> None:
-        if stopped():
-            raise Stopped()
-        if tuple(rw.GetSize()) != (W, H):
-            rw.SetSize(W, H)
-        if getattr(st, "playback_active", False) and st.playback_frame:
-            if shown["url"] is not st.playback_frame:
-                shown["url"] = st.playback_frame
-                shown["img"] = _decode(st.playback_frame)
-            img = shown["img"]
-            if img.size != (W, H):
-                img = img.resize((W, H), Image.Resampling.LANCZOS)
-        else:
-            arr = player._capture_image()
-            if arr is None:
-                raise RenderError("couldn't read the view back")
-            img = Image.fromarray(arr[:, :, :3], "RGB")
-        i = player._index
-        if i not in layers:
-            layers[i] = text_layer(player._story.scenes[i], size)
-        img = img.convert("RGBA")
-        img.alpha_composite(layers[i])
-        enc.write(np.asarray(img.convert("RGB")))
-        if progress is not None and clock.frames % max(1, int(fps)) == 0:
-            progress(i, len(story.scenes), clock.frames, fps)
-
-    clock = FrameClock(fps, frame)
-
-    def cut() -> None:
-        player._playing = False
-
-    clock.on_deadline = cut
     player._push = lambda: None  # no frames to a browser meanwhile
-    ok = False
     try:
         rw.SetOffScreenRendering(1)
         rw.SetSize(W, H)
@@ -558,8 +533,102 @@ async def render_story(
             await player._preload_sandbox(story)
             await player._prerender_motions(story)
             st.playback_active = False
+            yield
+    finally:
+        camera_motion.set_clock(None)
+        del player._push  # the class's own again
+        player._playing = False
+        player._story = None
+        st.story_active = False
+        st.story_playing = False
+        st.story_overlays_json = "[]"
+        st.playback_active = False
+        player._frame_cache.clear()
+        if hasattr(scene, "set_labels_enabled"):
+            scene.set_labels_enabled(True)
+        try:
+            await player._restore_models()
+            player._restore_user_state()
+        finally:
+            rw.SetSize(*was["size"])
+            rw.SetOffScreenRendering(was["off"])
+            scene.camera.set_panel(was["panel"])
+            st.flush()
+
+
+def _picture(player, size, layers, shown):
+    """What is on screen now, with the scene's text: the playback overlay
+    (a pre-rendered frame) when it is up, else the view."""
+    from PIL import Image
+
+    W, H = size
+    st = player.state
+    rw = player._scene.plotter.ren_win
+    if tuple(rw.GetSize()) != (W, H):
+        rw.SetSize(W, H)
+    if getattr(st, "playback_active", False) and st.playback_frame:
+        if shown.get("url") is not st.playback_frame:
+            shown["url"] = st.playback_frame
+            shown["img"] = _decode(st.playback_frame)
+        img = shown["img"]
+        if img.size != (W, H):
+            img = img.resize((W, H), Image.Resampling.LANCZOS)
+    else:
+        arr = player._capture_image()
+        if arr is None:
+            raise RenderError("couldn't read the view back")
+        img = Image.fromarray(arr[:, :, :3], "RGB")
+    i = player._index
+    if i not in layers:
+        layers[i] = text_layer(player._story.scenes[i], size)
+    img = img.convert("RGBA")
+    img.alpha_composite(layers[i])
+    return img.convert("RGB")
+
+
+async def render_story(
+    player,
+    story,
+    out: str | Path,
+    *,
+    size: tuple[int, int] = DEFAULT_SIZE,
+    fps: float = DEFAULT_FPS,
+    quality: str = "high",
+    progress=None,
+    stopped=lambda: False,
+) -> Path:
+    """Play ``story`` on ``player`` (a StoryPlayer) frame by frame into the
+    MP4 ``out``.  ``progress(scene, scenes, frames, fps)`` is told at each
+    scene and each second of movie; ``stopped()`` true stops it (Stopped;
+    no file is left).  The viewer is put back as it was afterwards."""
+    from visage.utils import recording as rec
+
+    if not story.scenes:
+        raise RenderError("the story has no scenes")
+    out = Path(out).expanduser().resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    enc = _Encoder(out, size, fps, rec.quality(quality)["crf"])
+    layers: dict = {}
+    shown: dict = {}
+    n = len(story.scenes)
+
+    def frame() -> None:
+        if stopped():
+            raise Stopped()
+        enc.write(np.asarray(_picture(player, size, layers, shown)))
+        if progress is not None and clock.frames % max(1, int(fps)) == 0:
+            progress(player._index, n, clock.frames, fps)
+
+    clock = FrameClock(fps, frame)
+
+    def cut() -> None:
+        player._playing = False
+
+    clock.on_deadline = cut
+    ok = False
+    try:
+        async with _staged(player, story, size):
             camera_motion.set_clock(clock)
-            n = len(story.scenes)
             for i, sc in enumerate(story.scenes):
                 if progress is not None:
                     progress(i, n, clock.frames, fps)
@@ -582,24 +651,51 @@ async def render_story(
         ok = True
         return out
     finally:
-        camera_motion.set_clock(None)
         if not ok:
             enc.abandon()
-        del player._push  # the class's own again
-        player._playing = False
-        player._story = None
-        st.story_active = False
-        st.story_playing = False
-        st.story_overlays_json = "[]"
-        st.playback_active = False
-        player._frame_cache.clear()
-        if hasattr(scene, "set_labels_enabled"):
-            scene.set_labels_enabled(True)
+
+
+async def render_stills(
+    player,
+    story,
+    folder: str | Path,
+    *,
+    size: tuple[int, int] = DEFAULT_SIZE,
+    progress=None,
+    stopped=lambda: False,
+) -> list[Path]:
+    """One PNG of each scene of ``story`` into ``folder``: the scene as it
+    stands once staged (its camera, snapshot and settings), with its text.
+    Files are named <story>_<NN>_<scene id>.png.  The viewer is put back
+    as it was afterwards."""
+    folder = Path(folder).expanduser().resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = Path(story.source_path).stem if story.source_path else "story"
+    made: list[Path] = []
+    layers: dict = {}
+    n = len(story.scenes)
+    try:
+        async with _staged(player, story, size):
+            for i, sc in enumerate(story.scenes):
+                if stopped():
+                    raise Stopped()
+                if progress is not None:
+                    progress(i, n, len(made), 1)
+                await player.apply_scene(i, transition=False)
+                safe = (
+                    re.sub(r"[^\w.-]+", "_", str(sc.id)).strip("_") or "scene"
+                )
+                path = folder / f"{stem}_{i + 1:02d}_{safe}.png"
+                _picture(player, size, layers, {}).save(path)
+                made.append(path)
+            if progress is not None:
+                progress(n, n, len(made), 1)
+    except BaseException:
+        for p in made:  # stopped or failed: none left half-done
+            p.unlink(missing_ok=True)
         try:
-            await player._restore_models()
-            player._restore_user_state()
-        finally:
-            rw.SetSize(*was["size"])
-            rw.SetOffScreenRendering(was["off"])
-            scene.camera.set_panel(was["panel"])
-            st.flush()
+            folder.rmdir()
+        except OSError:
+            pass
+        raise
+    return made
