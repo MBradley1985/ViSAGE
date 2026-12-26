@@ -544,6 +544,10 @@
     var _wizNeedAt       = null;  // the position last asked for
     var _wizNeedTime     = 0;
     var _wizNeedSeq      = 0;
+    // Each page's own tag on its requests: the server's state is shared,
+    // so a page asking with the same text another page sent (e.g. "-1:1"
+    // after a reload) would change nothing and get no reply.
+    var _wizPageTag      = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var _wizListenerInstalled = false;
     var _wizPending      = false;
     var _wizIniting      = false;  // a deferred start of the wizard xterm is queued
@@ -1111,7 +1115,7 @@
       if (_wizNeedAt === off && now - _wizNeedTime < 1000) return;
       _wizNeedAt = off;
       _wizNeedTime = now;
-      _vueInput('wiz-pty-need-relay', off + ':' + (++_wizNeedSeq));
+      _vueInput('wiz-pty-need-relay', off + ':' + _wizPageTag + '.' + (++_wizNeedSeq));
     }
 
     function _writeWizNow() {
