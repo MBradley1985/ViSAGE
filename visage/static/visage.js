@@ -885,10 +885,8 @@
       if (fitAddon) fitAddon.fit();
 
       term.onData(function (data) {
-        var bytes = new TextEncoder().encode(data);
-        var seq = (_ptyInputSeq = (_ptyInputSeq + 1) % 1e9);
-        // Format "seq:cid:b64" — single string so the state change is atomic.
-        _vueInput('sage-pty-input-relay', seq + ':' + sid + ':' + _uint8ToB64(bytes));
+        _ptyInQueue.push([sid, data]);
+        _ptyInSend();
       });
       return { term: term, fit: fitAddon };
     }
@@ -1212,6 +1210,37 @@
       if (_xtermsOut[sid]) _writePtyData(_xtermsOut[sid].term, b64);
     }
 
+    // Console keys queue here and go one batch at a time, the next once the
+    // server says it wrote the last (pty_input_ack): values set quickly one
+    // after another on the relay overwrite each other, which lost keys when
+    // typing fast or over a slow link (an SSH tunnel).
+    // Format "tag:cid:b64", tag = this page's tag and a count.
+    var _ptyInQueue = [], _ptyInFlight = null, _ptyInTimer = null;
+    function _ptyInSend() {
+      if (_ptyInFlight || !_ptyInQueue.length) return;
+      var sid = _ptyInQueue[0][0], data = '';
+      while (_ptyInQueue.length && _ptyInQueue[0][0] === sid) data += _ptyInQueue.shift()[1];
+      _ptyInputSeq = (_ptyInputSeq + 1) % 1e9;
+      _ptyInFlight = _wizPageTag + '.' + _ptyInputSeq;
+      var msg = _ptyInFlight + ':' + sid + ':' + _uint8ToB64(new TextEncoder().encode(data));
+      _vueInput('sage-pty-input-relay', msg);
+      // No answer within a second: send it again (the server writes each
+      // batch once).
+      clearTimeout(_ptyInTimer);
+      _ptyInTimer = setTimeout(function retry() {
+        if (!_ptyInFlight) return;
+        _vueInput('sage-pty-input-relay', msg);
+        _ptyInTimer = setTimeout(retry, 1000);
+      }, 1000);
+    }
+    function _ptyInAck() {
+      if (_ptyInFlight && _getState('pty_input_ack') === _ptyInFlight) {
+        clearTimeout(_ptyInTimer);
+        _ptyInFlight = null;
+        _ptyInSend();
+      }
+    }
+
     function _installPtyListener() {
       if (_ptyListenerInstalled) return;
       if (!window.trame || !window.trame.state ||
@@ -1223,6 +1252,10 @@
         if (!ev || ev.type !== 'dirty-state') return;
         var keys = ev.keys || [];
         for (var i = 0; i < keys.length; i++) {
+          if (keys[i] === 'pty_input_ack') {
+            Promise.resolve().then(_ptyInAck);
+            continue;
+          }
           if (keys[i] === 'pty_out_seq' || keys[i] === 'pty_out_data') {
             if (!_pendingPtyWrite) {
               _pendingPtyWrite = true;

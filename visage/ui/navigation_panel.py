@@ -462,7 +462,10 @@ def build_navigation_panel(server, scene: Scene) -> None:
     # PTY input relay — JS dispatches native input events to hidden <input> elements
     # bound to these state vars via v-model; that is the only reliable path from
     # external JS to @state.change handlers in Trame 3.
-    state.pty_input_raw = ""  # "seq:cid:b64data" — set by JS onData
+    state.pty_input_raw = ""  # "tag:cid:b64data" — set by JS onData
+    state.pty_input_ack = (
+        ""  # the last batch of keys written (JS sends the next)
+    )
     state.pty_ensure_seq = 0  # incremented by JS after xterm.js mounts
 
     # Library
@@ -2796,25 +2799,28 @@ def build_navigation_panel(server, scene: Scene) -> None:
 
     @state.change("pty_input_raw")
     def on_pty_input(pty_input_raw, **_):
-        # Format: "seq:cid:b64data"
+        # Format: "tag:cid:b64data"
         if not pty_input_raw or ":" not in str(pty_input_raw):
             return
         try:
             raw = str(pty_input_raw)
             first = raw.index(":")
             second = raw.index(":", first + 1)
+            tag = raw[:first]
             cid = int(raw[first + 1 : second])
             b64 = raw[second + 1 :]
         except (ValueError, IndexError):
             return
         d = _consoles_data.get(cid)
-        if d is None:
-            return
-        _ensure_pty(cid)
-        try:
-            d["pty"].write(_base64.b64decode(b64))
-        except Exception:
-            pass
+        if d is not None and tag != state.pty_input_ack:  # a resend: once only
+            _ensure_pty(cid)
+            try:
+                d["pty"].write(_base64.b64decode(b64))
+            except Exception:
+                pass
+        # Acknowledged even when dropped, so the page's queue never stalls.
+        state.pty_input_ack = tag
+        state.flush()
 
     # Triggers — Enter / per-row buttons fire these from Vue templates.
     server.trigger("console_submit_trigger")(on_console_submit)
