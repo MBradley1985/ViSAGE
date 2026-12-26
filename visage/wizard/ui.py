@@ -654,21 +654,21 @@ def build_wizard_ui(server, ctrl: WizardController) -> None:
 
 
 def _home_view(server) -> None:
-    """Big cards (SAGE26, LightSAGE, SAGEswarm, MIMIC, then DarkSAGE and
-    DustySAGE sharing one) and a smaller Load button: the Launch Mode home
-    screen."""
+    """Big cards (SAGE26, LightSAGE, SAGEswarm, the tree converter, MIMIC,
+    then DarkSAGE and DustySAGE sharing one) and a smaller Load button: the
+    Launch Mode home screen."""
     choose = server.controller.wiz_choose
     with html.Div(
         v_if=("wiz_view === 'home'",),
         classes="wiz-sans",
         style=(
-            "width:100%;max-width:1360px;display:flex;flex-direction:column;"
+            "width:100%;max-width:1600px;display:flex;flex-direction:column;"
             "gap:24px;"
         ),
     ):
         with html.Div(
             style=(
-                "display:grid;grid-template-columns:repeat(5,minmax(0,1fr));"
+                "display:grid;grid-template-columns:repeat(6,minmax(0,1fr));"
                 "gap:24px;"
             ),
         ):
@@ -1237,6 +1237,25 @@ def _setup_view(server) -> None:
                                 "color: it.on ? wiz_setup.accent : '#64748b'}",
                             ),
                         )
+                # A folder typed in (the tree converter's trees); the
+                # note under it says what's there.
+                html.Input(
+                    v_if=("g.kind === 'path'",),
+                    id="wiz-conv-input",
+                    type="text",
+                    aria_label="Folder holding the merger trees",
+                    __properties=[("aria_label", "aria-label")],
+                    placeholder="/path/to/the/merger/trees",
+                    v_model=("wiz_conv_input",),
+                    spellcheck="false",
+                    style=(
+                        "{width:'min(720px, 100%)',alignSelf:'center',"
+                        "height:'44px',borderRadius:'12px',padding:'0 14px',"
+                        "fontSize:'0.95rem',color:'#e2e8f0',"
+                        "background:'#020617',"
+                        "border:'1px solid ' + (g.bad ? '#92400e' : '#334155')}",
+                    ),
+                )
                 # Chips (several on).
                 with html.Div(
                     v_if=("g.kind === 'chips'",),
@@ -1272,6 +1291,7 @@ def _setup_view(server) -> None:
                 id="wiz-setup-name",
                 type="text",
                 aria_label="Name of this run",
+                __properties=[("aria_label", "aria-label")],
                 v_model=("wiz_setup_name",),
                 style=(
                     "width:300px;height:46px;border-radius:12px;"

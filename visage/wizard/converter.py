@@ -1,0 +1,617 @@
+"""The tree converter in Launch Mode: the SAGE Universal Merger Tree
+Converter (github.com/MBradley1985/sage_tree_converter, a fork of
+darrencroton/sage_tree_converter), cloned and run like the other tools.
+Fixes go in as commits on the fork; ViSAGE never changes the checkout.
+
+It turns merger trees from other halo finders and tree builders (AHF,
+Rockstar with Consistent Trees, Subfind from Gadget-2 or Gadget-4) into
+the LHaloTree files SAGE26 reads.  For a format it already knows, the
+setup screen writes a job for its direct mode (runner/batch_runner.py)
+and runs it in the terminal; no AI is involved.
+
+It runs natively: its few Python packages go in an environment of its own
+(~/.visage/converter-venv, Python 3.13 or newer, as it requires), so the
+checkout stays as cloned.  ViSAGE's job files and the converted trees go
+under the checkout's output/visage/<name>/ (the converter ignores
+output/), unless the job says another folder.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+CONVERTER_REPO = "https://github.com/MBradley1985/sage_tree_converter"
+FOLDER = "sage_tree_converter"
+NAMES = ("sage_tree_converter", "sage-tree-converter")
+# Its own Python environment, outside the checkout.
+VENV = Path.home() / ".visage" / "converter-venv"
+# Written once the packages installed, so a half-made environment isn't
+# taken for a ready one.
+_READY = ".visage-ready"
+# What it is written as: value, title, what SAGE26 calls it (TreeType).
+OUTPUT_FORMATS = (
+    ("lhalo_hdf5", "SAGE HDF5", "lhalo_hdf5"),
+    ("lhalo_binary", "SAGE binary", "lhalo_binary"),
+)
+FILE_COUNTS = (1, 2, 4, 8, 16)
+# A quick test converts only the first trees, as the converter's own
+# test stage does.
+TEST_TREES = 100
+
+# ViSAGE's job (a VAR=value file, so the setup screen and All settings
+# edit it as they do SAGEswarm's script); turned into the converter's
+# TOML job at Run.  A blank value: the converter works it out.
+JOB_TEMPLATE = """\
+# ViSAGE's tree-converter job.  At Run, ViSAGE writes it as a TOML job
+# for the converter's runner/batch_runner.py (job.toml beside this file).
+INPUT=""                      # the folder holding the merger trees
+FORMAT_ID=""                  # the converter's name for their format
+OUTPUT_FORMAT="lhalo_hdf5"    # lhalo_hdf5 or lhalo_binary (SAGE26's TreeType)
+N_OUTPUT_FILES=1              # how many files to split the trees over
+N_TREES=""                    # only the first N trees (a quick test); blank: all
+OUTPUT_DIR=""                 # where the converted trees go
+OMEGA_M=""                    # matter density; blank: from the files
+OMEGA_L=""                    # dark-energy density; blank: from the files
+H0=""                         # h (H0 / 100 km/s/Mpc); blank: from the files
+BOX_SIZE_MPC_PER_H=""         # box side in Mpc/h; blank: from the files
+PARTICLE_MASS_MSUN_PER_H=""   # particle mass in Msun/h; blank: from the files
+N_PARTICLES_PER_SIDE=""       # particles per side; blank: from the files
+"""
+# The job's keys -> the TOML's [job.<name>.sim_params] keys.
+SIM_KEYS = {
+    "OMEGA_M": "omega_m",
+    "OMEGA_L": "omega_l",
+    "H0": "h0",
+    "BOX_SIZE_MPC_PER_H": "box_size_mpc_per_h",
+    "PARTICLE_MASS_MSUN_PER_H": "particle_mass_msun_per_h",
+    "N_PARTICLES_PER_SIDE": "n_particles_per_side",
+}
+_INT_SIM = ("N_PARTICLES_PER_SIDE",)
+
+SECTIONS = [
+    ("Trees", lambda k: k in ("INPUT", "FORMAT_ID")),
+    (
+        "Output",
+        lambda k: k
+        in ("OUTPUT_FORMAT", "N_OUTPUT_FILES", "N_TREES", "OUTPUT_DIR"),
+    ),
+    ("Simulation", lambda k: k in SIM_KEYS),
+]
+
+
+def _toml_str(s: str) -> str:
+    return json.dumps(str(s))  # a TOML basic string is JSON-compatible
+
+
+def _num(v: str) -> float | None:
+    try:
+        return float(str(v).strip())
+    except ValueError:
+        return None
+
+
+def job_toml(name: str, vals: dict[str, str]) -> str:
+    """The converter's TOML job for ViSAGE's job values (blank ones left
+    out, so the converter works them out)."""
+    out_dir = Path(vals["OUTPUT_DIR"])
+    fmt = vals.get("OUTPUT_FORMAT") or "lhalo_hdf5"
+    first = out_dir / (
+        f"{name}_STC.0.hdf5" if fmt == "lhalo_hdf5" else f"{name}_STC.0"
+    )
+    lines = [
+        "# Written by ViSAGE from job.conf; edit that, not this.",
+        f"[job.{_toml_str(name)}]",
+        f"format_id = {_toml_str(vals['FORMAT_ID'])}",
+        f"input = {_toml_str(vals['INPUT'])}",
+        f"output = {_toml_str(first)}",
+        f"output_format = {_toml_str(fmt)}",
+        f"n_output_files = {int(_num(vals.get('N_OUTPUT_FILES', '1')) or 1)}",
+    ]
+    n_trees = _num(vals.get("N_TREES", ""))
+    if n_trees:
+        lines.append(f"n_trees = {int(n_trees)}")
+    sim = []
+    for key, toml_key in SIM_KEYS.items():
+        v = _num(vals.get(key, ""))
+        if v is None:
+            continue
+        sim.append(f"{toml_key} = {int(v) if key in _INT_SIM else v!r}")
+    if sim:
+        lines += ["", f"[job.{_toml_str(name)}.sim_params]", *sim]
+    return "\n".join(lines) + "\n"
+
+
+def output_files(name: str, out_dir: Path, fmt: str) -> list[Path]:
+    """The converted tree files a job wrote (<name>_STC.N[.hdf5])."""
+    pat = re.compile(
+        rf"{re.escape(name)}_STC\.(\d+)"
+        + (r"\.hdf5" if fmt == "lhalo_hdf5" else "")
+    )
+    found = [f for f in out_dir.glob(f"{name}_STC.*") if pat.fullmatch(f.name)]
+    return sorted(found, key=lambda f: int(pat.fullmatch(f.name).group(1)))
+
+
+def formats(conv_dir: Path | None) -> list[dict]:
+    """The formats the converter can convert without AI: those with a
+    knowledge-database entry whose driver is present and registered.  Read
+    from the checkout each time, so formats its AI route adds show up."""
+    if conv_dir is None:
+        return []
+    try:
+        reg = set(
+            re.findall(
+                r'^\s*"(\w+)"\s*:',
+                (
+                    conv_dir / "conversion-engine" / "main_driver.py"
+                ).read_text(),
+                re.MULTILINE,
+            )
+        )
+    except OSError:
+        return []
+    found = []
+    for f in sorted((conv_dir / "format-database").glob("*.json")):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        fid = d.get("format_id")
+        # Written as "name.py" (or a bare name, or a path).
+        mod = Path(str(d.get("driver_module") or fid or "")).name
+        mod = mod.removesuffix(".py")
+        drv = conv_dir / "conversion-engine" / "drivers" / f"{mod}.py"
+        if not fid or fid not in reg or not drv.is_file():
+            continue
+        kind = str(d.get("file_format") or "")
+        found.append(
+            {
+                "id": fid,
+                "finder": d.get("halo_finder") or fid,
+                "tool": d.get("tree_tool") or "",
+                "file": (
+                    kind.upper()
+                    if kind.lower() in ("hdf5", "ascii")
+                    else kind.capitalize()
+                ),
+            }
+        )
+    return found
+
+
+def scan_input(folder: str | Path) -> dict:
+    """What's in a tree folder: how many files and bytes, and which known
+    format its files look like (a guess, by their names and, for HDF5, the
+    datasets inside).  Only a suggestion: the person picks the format."""
+    out = {"ok": False, "n": 0, "bytes": 0, "guess": None, "why": ""}
+    raw = str(folder or "").strip()
+    if not raw:
+        out["why"] = "Type the folder that holds the merger trees"
+        return out
+    p = Path(raw).expanduser()
+    if not p.is_dir():
+        out["why"] = f"No folder at {p}"
+        return out
+    files = [
+        f for f in p.iterdir() if f.is_file() and not f.name.startswith(".")
+    ]
+    out["n"] = len(files)
+    out["bytes"] = sum(f.stat().st_size for f in files)
+    if not files:
+        out["why"] = "The folder has no files"
+        return out
+    out["ok"] = True
+    names = [f.name for f in files]
+    if any(n.endswith(".AHF_halos") for n in names) and any(
+        n.endswith("_croco") for n in names
+    ):
+        out["guess"] = "ahf_mergetree_ascii"
+    elif any(re.fullmatch(r"tree_[\w.]*\.dat", n) for n in names):
+        out["guess"] = "rockstar_consistent_trees_ascii"
+    else:
+        h5 = [f for f in files if f.suffix in (".hdf5", ".h5")]
+        if h5:
+            try:
+                import h5py
+
+                with h5py.File(h5[0], "r") as h:
+                    if "TreeHalos" in h and "TreeTable" in h:
+                        out["guess"] = "subfind_gadget4_hdf5"
+            except Exception:
+                pass
+        elif any(re.fullmatch(r"trees_\d+\.\d+", n) for n in names):
+            out["guess"] = "subfind_lhalotree_binary"
+    return out
+
+
+def _size(n: int) -> str:
+    for unit, div in (("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
+        if n >= div:
+            return f"{n / div:.1f} {unit}"
+    return f"{n} B"
+
+
+def find_python() -> str | None:
+    """A Python 3.13 or newer to make the converter's environment with."""
+    cands = []
+    for v in ("3.13", "3.14", "3.15"):
+        cands += [
+            f"python{v}",
+            f"/opt/homebrew/bin/python{v}",
+            f"/usr/local/bin/python{v}",
+        ]
+    cands += ["python3", sys.executable]
+    for c in cands:
+        exe = (
+            shutil.which(c)
+            if not os.path.isabs(c)
+            else (c if os.path.isfile(c) else None)
+        )
+        if not exe:
+            continue
+        try:
+            r = subprocess.run(
+                [exe, "-c", "import sys; print(sys.version_info >= (3, 13))"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.stdout.strip() == "True":
+            return exe
+    return None
+
+
+def venv_python() -> Path:
+    if os.name == "nt":
+        return VENV / "Scripts" / "python.exe"
+    return VENV / "bin" / "python"
+
+
+def ready() -> bool:
+    return (VENV / _READY).is_file() and venv_python().is_file()
+
+
+class ConverterMixin:
+    """The tree converter's clone, install, setup and run."""
+
+    # ── where it is ──────────────────────────────────────────────────────
+
+    def _find_converter(self) -> Path | None:
+        roots = [Path.cwd().parent, Path.cwd(), Path.home()]
+        if self._sage26_dir:
+            roots.insert(0, self._sage26_dir.parent)
+        for root in roots:
+            for name in NAMES:
+                p = root / name
+                if (p / "conversion-engine" / "main_driver.py").is_file():
+                    return p
+        return None
+
+    def _conv_out(self) -> Path:
+        return self._conv_dir / "output" / "visage"
+
+    def _conv_jobs(self) -> list[Path]:
+        """ViSAGE's jobs, newest first."""
+        if (
+            not getattr(self, "_conv_dir", None)
+            or not self._conv_out().is_dir()
+        ):
+            return []
+        jobs = list(self._conv_out().glob("*/job.conf"))
+        return sorted(jobs, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    # ── install ──────────────────────────────────────────────────────────
+
+    async def _install_converter(self) -> tuple[bool, str]:
+        d = getattr(self, "_conv_dir", None)
+        if not d:
+            return False, "The tree converter isn't cloned yet"
+        self._inline_step("Looking for Python 3.13 or newer")
+        loop = asyncio.get_running_loop()
+        py = await loop.run_in_executor(None, find_python)
+        if py is None:
+            hint = (
+                "brew install python@3.13"
+                if sys.platform == "darwin"
+                else "install Python 3.13"
+            )
+            self._emit(
+                "The tree converter needs Python 3.13 or newer, and none was "
+                f"found. Install one ({hint}), then Install again.",
+                "err",
+            )
+            return False, f"Needs Python 3.13 or newer ({hint})"
+        self._emit(f"Using {py}", "out")
+        if not venv_python().is_file():
+            self._inline_step("Making its Python environment")
+            VENV.parent.mkdir(parents=True, exist_ok=True)
+            if await self._run_cmd([py, "-m", "venv", VENV]) != 0:
+                return False, "Couldn't make its Python environment"
+        deps = self._conv_deps(d)
+        self._inline_step("Installing its Python packages")
+        (VENV / _READY).unlink(missing_ok=True)
+        rc = await self._run_cmd(
+            [venv_python(), "-m", "pip", "install", "--upgrade", *deps], cwd=d
+        )
+        if rc != 0:
+            return False, "pip install failed"
+        (VENV / _READY).write_text(py + "\n")
+        n = len(formats(d))
+        return True, f"Installed: {n} formats ready to convert"
+
+    @staticmethod
+    def _conv_deps(d: Path) -> list[str]:
+        """Its packages, from its pyproject.toml."""
+        try:
+            import tomllib
+
+            with open(d / "pyproject.toml", "rb") as fh:
+                deps = tomllib.load(fh)["project"]["dependencies"]
+            if deps:
+                return list(deps)
+        except Exception:
+            pass
+        return ["numpy", "h5py", "pandas", "matplotlib", "tqdm"]
+
+    # ── setup ────────────────────────────────────────────────────────────
+
+    async def _conv_setup(self) -> None:
+        """Load the newest job (or a fresh one) for the setup screen."""
+        jobs = self._conv_jobs()
+        text = ""
+        if jobs:
+            try:
+                text = self._read_text(jobs[0])
+            except OSError:
+                text = ""
+        if not text:
+            text = JOB_TEMPLATE
+        self._st.wiz_conv_text = text
+        self._refresh_pool("converter")
+        vals = self._cfg_values("converter")
+        if not str(vals.get("OUTPUT_DIR", {}).get("value", "")).strip():
+            self._cfg_set(
+                "converter", {"OUTPUT_DIR": str(self._conv_out() / "my_trees")}
+            )
+        self._st.wiz_conv_input = str(vals.get("INPUT", {}).get("value", ""))
+        self._conv_scan = scan_input(self._st.wiz_conv_input)
+
+    def _on_conv_input(self, wiz_conv_input="", **_) -> None:
+        """Typing the trees' folder: write it into the job, look at what's
+        there and, if the format isn't chosen yet, pick the one it looks
+        like."""
+        if getattr(self, "_setup_mode", None) != "converter":
+            return
+        if self._st.wiz_view != "setup":
+            return
+        raw = str(wiz_conv_input or "").strip()
+        vals = self._cfg_values("converter")
+        if str(vals.get("INPUT", {}).get("value", "")) == raw:
+            return
+        new = {"INPUT": str(Path(raw).expanduser()) if raw else ""}
+        self._conv_scan = scan_input(raw)
+        guess = self._conv_scan.get("guess")
+        ids = [f["id"] for f in formats(self._conv_dir)]
+        if guess in ids and not str(
+            vals.get("FORMAT_ID", {}).get("value", "")
+        ):
+            new["FORMAT_ID"] = guess
+        self._cfg_set("converter", new)
+        self._render_setup()
+
+    def _conv_groups(self, vals: dict) -> tuple[list[dict], str, str]:
+        """The setup screen's groups, its warning (if any) and its name."""
+        v = {k: str(p.get("value", "")).strip() for k, p in vals.items()}
+        scan = getattr(self, "_conv_scan", None) or scan_input(v.get("INPUT"))
+        groups: list[dict] = []
+        found = (
+            f"{scan['n']} files · {_size(scan['bytes'])}"
+            if scan["ok"]
+            else scan["why"]
+        )
+        fmts = formats(self._conv_dir)
+        guess = next((f for f in fmts if f["id"] == scan.get("guess")), None)
+        if guess:
+            found += f" · these look like {guess['finder']} trees"
+        groups.append(
+            {
+                "title": "Merger trees",
+                "kind": "path",
+                "items": [],
+                "note": found,
+                "bad": not scan["ok"],
+            }
+        )
+        groups.append(
+            {
+                "title": "Their format",
+                "kind": "cards",
+                "items": [
+                    {
+                        "label": f["finder"],
+                        "sub": " · ".join(
+                            x for x in (f["tool"], f["file"]) if x
+                        )
+                        + (" · matches the files" if guess is f else ""),
+                        "value": f"su:fmt:{f['id']}",
+                        "on": v.get("FORMAT_ID") == f["id"],
+                    }
+                    for f in fmts
+                ],
+            }
+        )
+        groups.append(
+            {
+                "title": "Write them as",
+                "kind": "cards",
+                "items": [
+                    {
+                        "label": title,
+                        "sub": f"SAGE26 TreeType {tree_type}",
+                        "value": f"su:ofmt:{val}",
+                        "on": (v.get("OUTPUT_FORMAT") or "lhalo_hdf5") == val,
+                    }
+                    for val, title, tree_type in OUTPUT_FORMATS
+                ],
+            }
+        )
+        n_files = int(_num(v.get("N_OUTPUT_FILES", "1")) or 1)
+        groups.append(
+            {
+                "title": "Split over",
+                "kind": "chips",
+                "items": [
+                    {
+                        "label": f"{n} file" + ("s" if n > 1 else ""),
+                        "value": f"su:nfiles:{n}",
+                        "on": n == n_files,
+                    }
+                    for n in FILE_COUNTS
+                ],
+            }
+        )
+        test = bool(_num(v.get("N_TREES", "")))
+        groups.append(
+            {
+                "title": "How much",
+                "kind": "cards",
+                "items": [
+                    {
+                        "label": "Every tree",
+                        "sub": "The full conversion",
+                        "value": "su:ntrees:0",
+                        "on": not test,
+                    },
+                    {
+                        "label": "Quick test",
+                        "sub": f"The first {TEST_TREES} trees, to check it works",
+                        "value": f"su:ntrees:{TEST_TREES}",
+                        "on": test,
+                    },
+                ],
+            }
+        )
+        note = ""
+        if not self._status.get("converter", {}).get("ready"):
+            note = "The tree converter isn't installed yet: use Install first."
+        elif not fmts:
+            note = "The converter lists no formats: Install again."
+        name = Path(v.get("OUTPUT_DIR") or "my_trees").name
+        return groups, note, name
+
+    async def _conv_choose(self, what: str) -> bool:
+        """A setup button of the converter's; True when it was one."""
+        if what.startswith("fmt:"):
+            self._cfg_set("converter", {"FORMAT_ID": what[len("fmt:") :]})
+        elif what.startswith("ofmt:"):
+            self._cfg_set("converter", {"OUTPUT_FORMAT": what[len("ofmt:") :]})
+        elif what.startswith("nfiles:"):
+            self._cfg_set(
+                "converter", {"N_OUTPUT_FILES": what[len("nfiles:") :]}
+            )
+        elif what.startswith("ntrees:"):
+            n = int(what[len("ntrees:") :])
+            self._cfg_set("converter", {"N_TREES": str(n) if n else ""})
+        else:
+            return False
+        return True
+
+    def _conv_name_values(self, name: str) -> dict:
+        vals = self._cfg_values("converter")
+        od = str(vals.get("OUTPUT_DIR", {}).get("value", "")).rstrip("/")
+        parent = str(Path(od).parent) if od else str(self._conv_out())
+        return {"OUTPUT_DIR": str(Path(parent) / name)}
+
+    def _conv_taken(self) -> list[str]:
+        return [p.parent.name for p in self._conv_jobs()]
+
+    # ── run ──────────────────────────────────────────────────────────────
+
+    async def _step_conv_run(self) -> None:
+        d = self._conv_dir
+        vals = {
+            k: str(p.get("value", "")).strip()
+            for k, p in self._cfg_values("converter").items()
+        }
+        problems = []
+        if not ready():
+            problems.append("the tree converter isn't installed (Install)")
+        if not scan_input(vals.get("INPUT")).get("ok"):
+            problems.append(
+                "no merger trees at " + (vals.get("INPUT") or "(no folder)")
+            )
+        if vals.get("FORMAT_ID") not in [f["id"] for f in formats(d)]:
+            problems.append("no format chosen")
+        if not vals.get("OUTPUT_DIR"):
+            problems.append("no output folder")
+        if problems:
+            self._emit(
+                "Can't convert yet: " + "; ".join(problems) + ".", "err"
+            )
+            self._last_rc = 1
+            return
+        out_dir = Path(vals["OUTPUT_DIR"]).expanduser()
+        if not out_dir.is_absolute():
+            out_dir = d / out_dir
+        vals["OUTPUT_DIR"] = str(out_dir)
+        name = out_dir.name
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            self._write_unix_text(
+                out_dir / "job.conf", str(self._st.wiz_conv_text or "")
+            )
+            toml = out_dir / "job.toml"
+            self._write_unix_text(toml, job_toml(name, vals))
+        except OSError as exc:
+            self._emit(f"Couldn't write the job: {exc}", "err")
+            self._last_rc = 1
+            return
+        # Files a run before this one under the same name wrote go first,
+        # so the new trees aren't mixed with old ones.
+        fmt = vals.get("OUTPUT_FORMAT") or "lhalo_hdf5"
+        for old in output_files(name, out_dir, fmt):
+            old.unlink(missing_ok=True)
+        self._emit(f"Job written to {toml}", "ok")
+        self._conv_last = {"name": name, "dir": out_dir, "fmt": fmt}
+        self._st.wiz_step = 4
+        await self._run_cmd(
+            [venv_python(), "runner/batch_runner.py", toml], cwd=d
+        )
+
+    def _conv_parse(self, run: dict, line: str) -> None:
+        if "Driver imported" in line or "Conversion started" in line:
+            run["stage"] = max(run["stage"], 1)
+        m = re.search(r"(\d+)%\|", line)
+        if m:
+            run["stage"] = max(run["stage"], 1)
+            run["pct"] = float(m.group(1))
+        if "Conversion complete" in line:
+            run["stage"], run["pct"] = 2, 100.0
+        m = re.search(r"Summary: (\d+)/(\d+) jobs succeeded", line)
+        if m and m.group(1) != m.group(2):
+            run["error_line"] = "The conversion failed"
+
+    def _conv_finish(self) -> list[dict]:
+        """After a good run: what was written (the files' count and size)."""
+        last = getattr(self, "_conv_last", None)
+        if not last:
+            return []
+        self._st.wiz_step = 5
+        files = output_files(last["name"], last["dir"], last["fmt"])
+        if files:
+            size = sum(f.stat().st_size for f in files)
+            self._emit(
+                f"Wrote {len(files)} tree file"
+                + ("s" if len(files) > 1 else "")
+                + f" ({_size(size)}) to {last['dir']}",
+                "ok",
+            )
+        return []

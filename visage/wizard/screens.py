@@ -295,6 +295,8 @@ _LIVE_NOTE = {
     "sageswarm": "SAGEswarm's plots, the newest of each constraint",
     "mimic": "A box (Millennium, z = 0) filling with galaxies as the trees "
     "are built: star-forming blue, quiescent orange",
+    "converter": "The trees are read in their own format and written as "
+    "SAGE LHaloTree files",
 }
 
 
@@ -425,6 +427,7 @@ class SetupRunMixin:
             "sagelightcone": ("wiz_lc_script_text", "sh", "lc"),
             "sageswarm": ("wiz_sw_script_text", "sh", "sw"),
             "mimic": ("wiz_mimic_text", "yaml", "mimic"),
+            "converter": ("wiz_conv_text", "sh", "conv"),
         }[mode]
 
     def _cfg_values(self, mode: str) -> dict:
@@ -464,10 +467,13 @@ class SetupRunMixin:
                 for h in heads
             ]
         else:
+            from visage.wizard.converter import SECTIONS as _CONV_SECTIONS
+
             sections = {
                 "sage26": _PAR_SECTIONS,
                 "sagelightcone": _LC_SECTIONS,
                 "sageswarm": _SW_SECTIONS,
+                "converter": _CONV_SECTIONS,
             }[mode]
         counts: dict[str, int] = {}
         for i, key in enumerate(self._param_keys):
@@ -638,6 +644,8 @@ class SetupRunMixin:
         elif mode == "sagelightcone":
             await self._step_lc_config()
             self._st.wiz_lc_config_show = False
+        elif mode == "converter":
+            await self._conv_setup()
         else:
             await self._step_sw_config()
             self._st.wiz_sw_config_show = False
@@ -907,6 +915,9 @@ class SetupRunMixin:
                 )
             groups.append(_resolution_group("cone"))
             run_label = "Build lightcone"
+        elif mode == "converter":
+            groups, note, name = self._conv_groups(vals)
+            run_label = "Convert"
         else:
             name = Path(
                 str(vals.get("OUTPUT_PATH", {}).get("value", "pso"))
@@ -974,6 +985,7 @@ class SetupRunMixin:
                 "sagelightcone": "Build a lightcone",
                 "sageswarm": "Calibrate SAGE26",
                 "mimic": "Make a box with MIMIC",
+                "converter": "Convert merger trees",
             }[mode],
             "back_label": meta["title"],
             "accent": meta["accent"],
@@ -993,6 +1005,8 @@ class SetupRunMixin:
             return [f.stem for f in self._discover_lightcones()]
         if mode == "mimic":
             return [m["name"] for m in self._mimic_models()]
+        if mode == "converter":
+            return self._conv_taken()
         return []
 
     def _has_light(self, hdf5: Path) -> bool:
@@ -1040,7 +1054,9 @@ class SetupRunMixin:
     async def _setup_choose(self, what: str) -> None:
         mode = self._setup_mode
         vals = self._cfg_values(mode)
-        if what.startswith("sim:"):
+        if mode == "converter" and await self._conv_choose(what):
+            pass
+        elif what.startswith("sim:"):
             self._par_path = Path(what[len("sim:") :])
             self._st.wiz_par_text = self._read_text(self._par_path)
         elif what.startswith("tog:"):
@@ -1205,6 +1221,8 @@ class SetupRunMixin:
             return {"OUTDIR": f"{parent}/{name}", "OUTFILE": f"{name}.h5"}
         if mode == "mimic":
             return {}  # the name is the run's folder, set when it runs
+        if mode == "converter":
+            return self._conv_name_values(name)
         return {"OUTPUT_PATH": f"./{name}", "CSVOUTPUT": f"./{name}/pso.csv"}
 
     def _on_setup_name(self, wiz_setup_name="", **_) -> None:
@@ -1274,6 +1292,7 @@ class SetupRunMixin:
                 "Convert for ViSAGE",
                 "Ready",
             ],
+            "converter": ["Read the job", "Convert the trees", "Done"],
         }[mode]
         self._run = {
             "mode": mode,
@@ -1318,6 +1337,14 @@ class SetupRunMixin:
             "sagelightcone": str(self._st.wiz_setup_name or ""),
             "sageswarm": ", ".join(self._sw_constraints(vals)),
             "mimic": self._mimic_sub() if mode == "mimic" else "",
+            "converter": " · ".join(
+                x
+                for x in (
+                    str(vals.get("FORMAT_ID", {}).get("value", "")),
+                    Path(str(vals.get("INPUT", {}).get("value", ""))).name,
+                )
+                if x
+            ),
         }[mode]
         self._st.wiz_run = {
             "mode": mode,
@@ -1326,6 +1353,7 @@ class SetupRunMixin:
                 "sagelightcone": "Building a lightcone",
                 "sageswarm": "Calibrating SAGE26",
                 "mimic": "Running MIMIC",
+                "converter": "Converting merger trees",
             }[mode],
             "sub": sub,
             "accent": meta["accent"],
@@ -1419,6 +1447,8 @@ class SetupRunMixin:
                 run["pct"] = (
                     100.0 * (run.get("box_i", 0) + box) / run.get("nbox", 1)
                 )
+        elif mode == "converter":
+            self._conv_parse(run, line)
         elif mode == "sagelightcone":
             if "==> Stage 1" in line:
                 run["stage"] = 0
@@ -1529,6 +1559,16 @@ class SetupRunMixin:
                     "img": tree_svg(pct_t, info["accent"]),
                 }
             )
+        elif mode == "converter":
+            pct_t = 100.0 if status == "done" else run["pct"]
+            stats.append(
+                {
+                    "k": "Trees converted",
+                    "v": f"{pct_t:.0f}%",
+                    "kind": "tree",
+                    "img": tree_svg(pct_t, info["accent"]),
+                }
+            )
         elif mode == "sagelightcone":
             stats.append(
                 {
@@ -1554,7 +1594,12 @@ class SetupRunMixin:
             stats=stats,
             log=list(run["lines"])[-6:],
         )
-        if mode != "sageswarm":
+        if mode == "converter":
+            # The card's picture (the panel is too big for the branch).
+            from visage.wizard.controller import _MODE_META
+
+            info["live_img"] = _MODE_META["converter"]["bg"]
+        elif mode != "sageswarm":
             info["live_img"] = _fill_frame(mode, pct)
         self._st.wiz_run = info
         self._st.flush()
@@ -1598,6 +1643,7 @@ class SetupRunMixin:
             "sagelightcone": self._step_lc_run,
             "sageswarm": self._step_sw_run,
             "mimic": self._step_mimic_run,
+            "converter": self._step_conv_run,
         }[mode]
 
         async def _tick() -> None:
@@ -1666,6 +1712,19 @@ class SetupRunMixin:
                     },
                 }
                 provenance.write_stage(cone, stage)
+            elif mode == "converter":
+                last = getattr(self, "_conv_last", None)
+                if not last:
+                    return
+                stage = {
+                    "tool": "sage_tree_converter",
+                    **provenance.git_info(self._conv_dir),
+                    "settings": {
+                        k: v.get("value")
+                        for k, v in self._cfg_values(mode).items()
+                    },
+                }
+                provenance.write_stage(last["dir"], stage)
         except Exception as exc:  # noqa: BLE001 (record-keeping only)
             self._emit(
                 f"(Couldn't record this run's provenance: {exc})", "warn"
@@ -1713,6 +1772,8 @@ class SetupRunMixin:
                     )
             elif mode == "mimic":
                 actions += self._mb_finish_actions()
+            elif mode == "converter":
+                actions += self._conv_finish()
             elif mode == "sagelightcone":
                 # As the lightcone picker does, so the page shows Opening
                 # and reloads itself once ViSAGE has restarted on it.

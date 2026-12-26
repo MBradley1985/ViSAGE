@@ -12,6 +12,8 @@ What Install does, per tool:
   tools (sage2kdtree, cli_lightcone).
 - SAGEswarm: its Python requirements (it runs SAGE26, so it says when
   SAGE26 isn't compiled yet).
+- Tree converter: its Python packages, in an environment of its own made
+  with Python 3.13 or newer (visage.wizard.converter).
 
 Clone fetches a fresh copy (an existing one is moved aside, never
 deleted) and then installs it.
@@ -27,6 +29,7 @@ import sys
 import time
 from pathlib import Path
 
+from visage.wizard import converter as _conv
 from visage.wizard.family import FAMILY
 from visage.wizard.mimic import FOLDER as MIMIC_FOLDER
 from visage.wizard.mimic import MIMIC_REPO
@@ -142,6 +145,7 @@ class InstallMixin:
                     "sagelightcone": self._install_lightsage,
                     "sageswarm": self._install_sageswarm,
                     "mimic": self._install_mimic,
+                    "converter": self._install_converter,
                 }[mode]()
         except Exception as exc:  # keep the screen usable
             ok, sub = False, f"Stopped: {exc}"
@@ -297,6 +301,7 @@ class InstallMixin:
             "sage26": "SAGE26",
             "sagelightcone": "LightSAGE",
             "sageswarm": "SAGEswarm",
+            "converter": _conv.FOLDER,
             "mimic": MIMIC_FOLDER,
             **{m: FAMILY[m]["folder"] for m in FAMILY},
         }[mode]
@@ -320,6 +325,7 @@ class InstallMixin:
             "sage26": c._SAGE26_REPO,
             "sagelightcone": c._LIGHTSAGE_REPO,
             "sageswarm": c._SAGESWARM_REPO,
+            "converter": _conv.CONVERTER_REPO,
             "mimic": MIMIC_REPO,
             **{m: FAMILY[m]["repo"] for m in FAMILY},
         }[mode]
@@ -343,6 +349,9 @@ class InstallMixin:
             elif mode == "mimic":
                 self._mimic_dir = target
                 ok, sub = await self._install_mimic()
+            elif mode == "converter":
+                self._conv_dir = target
+                ok, sub = await self._install_converter()
             elif mode == "sage26":
                 self._sage26_dir = target
                 ok, sub = await self._install_sage26()

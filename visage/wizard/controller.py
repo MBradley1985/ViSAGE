@@ -9,6 +9,7 @@ from pathlib import Path
 from visage import procs, system
 from visage.utils import terminal
 from visage.wizard import toolchain as _toolchain
+from visage.wizard.converter import ConverterMixin
 from visage.wizard.family import FAMILY, FamilyMixin
 from visage.wizard.install import InstallMixin
 from visage.wizard.mimic import MimicMixin
@@ -177,6 +178,15 @@ _MODE_META = {
         "accent": "#2dd4bf",
         "accent2": "#f59e0b",
     },
+    "converter": {
+        "title": "Tree converter",
+        "desc": "Turn merger trees from other halo finders into trees SAGE26 reads",
+        "bg": _wizard_image("converter.png"),
+        "fit": "contain",
+        "icon": "mdi-file-tree",
+        "accent": "#e879f9",
+        "accent2": "#818cf8",
+    },
     "mimic": {
         "title": "MIMIC",
         "desc": "Run SAGE16, SAGE26 or halos only in a modular framework",
@@ -228,6 +238,12 @@ _MODE_ACTIONS = {
         "install": "sw_install",
         "update": "check_update",
         "clone": "sw_clone",
+    },
+    "converter": {
+        "run": "conv_run",
+        "install": "conv_install",
+        "update": "check_update",
+        "clone": "conv_clone",
     },
     "mimic": {
         "run": "mimic_run",
@@ -282,6 +298,16 @@ _STEPS_SAGELIGHTCONE = [
     "Build",
     "Configure",
     "Run",
+    "Done",
+]
+
+# Tree-converter flow — same chip count (6).
+_STEPS_CONVERTER = [
+    "Scan",
+    "Clone",
+    "Install",
+    "Set up",
+    "Convert",
     "Done",
 ]
 
@@ -1009,7 +1035,9 @@ def _latest_per_constraint(plots: list[dict]) -> list[dict]:
     return [best[g] for g in sorted(best)]
 
 
-class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
+class WizardController(
+    InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin, ConverterMixin
+):
     def __init__(
         self,
         server,
@@ -1047,6 +1075,8 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._sw_sage_bin: Path | None = None
         # LightSAGE flow state
         self._lc_dir: Path | None = None
+        # The tree converter's checkout
+        self._conv_dir: Path | None = None
         self._plot_task = None  # asyncio task watching for PSO plots
         self._plot_watch_stop = True
         self._plot_seen: dict[str, int] = {}  # plot name → last-seen mtime
@@ -1113,6 +1143,8 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
         self._st.wiz_lc_config_show = False
         self._st.wiz_lc_script_text = ""  # editable run_lightcone.sh contents
         self._st.wiz_mimic_text = ""  # the MIMIC run file being set up
+        self._st.wiz_conv_text = ""  # the tree converter's job being set up
+        self._st.wiz_conv_input = ""  # its trees' folder, typed on setup
         # MIMIC's builder: its page, the module being dragged, the
         # library search and whether a module's notes are open.
         self._st.wiz_mb = {}
@@ -1142,6 +1174,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             change("wiz_term_size")(self._on_term_size)
             change("wiz_pty_need")(self._on_pty_need)
             change("wiz_setup_name")(self._on_setup_name)
+            change("wiz_conv_input")(self._on_conv_input)
 
         if auto_start:
             asyncio.ensure_future(self._step_scan())
@@ -1789,6 +1822,14 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             },
         }
         self._family_dirs = {m: self._find_family(m) for m in FAMILY}
+        from visage.wizard import converter as _conv
+
+        self._conv_dir = self._find_converter()
+        self._status["converter"] = {
+            "dir": self._conv_dir,
+            "ready": _conv.ready(),
+            "n": len(self._conv_jobs()),
+        }
         self._mimic_dir = self._find_mimic()
         self._status["mimic"] = {
             "dir": self._mimic_dir,
@@ -1826,6 +1867,12 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             if st.get("too_old"):
                 return "Update needed", False
             return ("Installed", True) if st["ready"] else ("Not built", False)
+        if mode == "converter":
+            return (
+                ("Installed", True)
+                if st["ready"]
+                else ("Needs Install", False)
+            )
         return "Installed", True
 
     def _show_home(self) -> None:
@@ -1865,6 +1912,12 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             chips.append({"text": f"{st['n']} models", "ok": st["n"] > 0})
         elif mode == "sagelightcone":
             chips.append({"text": f"{st['n']} lightcones", "ok": st["n"] > 0})
+        elif mode == "converter":
+            from visage.wizard.converter import formats
+
+            n = len(formats(st["dir"]))
+            chips.append({"text": f"{n} formats", "ok": n > 0})
+            chips.append({"text": f"{st['n']} conversions", "ok": st["n"] > 0})
         else:
             chips.append(
                 {
@@ -1890,6 +1943,10 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sageswarm": {
                 "run": "Configure and run a calibration",
                 "install": "Install its Python packages",
+            },
+            "converter": {
+                "run": "Pick the trees and their format, then convert",
+                "install": "Its Python packages, in an environment of its own",
             },
             "mimic": {
                 "run": "Build a model from its modules, then make boxes",
@@ -1957,6 +2014,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
                 "sageswarm": _STEPS_SAGESWARM,
                 "sagelightcone": _STEPS_SAGELIGHTCONE,
                 "mimic": _STEPS_MIMIC,
+                "converter": _STEPS_CONVERTER,
             }.get(mode, _STEPS)
         )
 
@@ -2018,6 +2076,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sage26": self._sage26_dir,
             "sagelightcone": self._lc_dir,
             "sageswarm": self._sw_dir,
+            "converter": self._conv_dir,
             "mimic": getattr(self, "_mimic_dir", None),
             **self._family_dirs,
         }[mode]
@@ -2132,7 +2191,7 @@ class WizardController(InstallMixin, SetupRunMixin, FamilyMixin, MimicMixin):
             "sage26": " — Install to recompile",
             "sagelightcone": " — Install to rebuild",
             "sageswarm": "",
-        }[mode]
+        }.get(mode, "")
         self._set_action(
             mode,
             "pull",
