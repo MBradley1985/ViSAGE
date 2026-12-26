@@ -325,6 +325,103 @@ def new_formats(conv_dir: Path) -> list[str]:
     ]
 
 
+def _floats(path: Path, limit: int = 5000) -> list[float] | None:
+    """A file holding one number per line (comments and blanks skipped),
+    or None if it holds anything else or too many lines."""
+    vals = []
+    try:
+        with open(path) as fh:
+            for i, raw in enumerate(fh):
+                if i > limit:
+                    return None
+                line = raw.split("#")[0].strip()
+                if not line:
+                    continue
+                vals.append(float(line.split()[0]))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return vals or None
+
+
+def scale_factors(folder: Path) -> tuple[list[float] | None, str]:
+    """The simulation's snapshot scale factors, from what's beside its
+    trees: a list file (one scale factor per line, rising, all in (0, 1],
+    as SAGE26's FileWithSnapList) or Gadget-4's own table in its tree
+    file.  (None, why) when neither is there."""
+    if not folder.is_dir():
+        return None, "no trees folder"
+    files = sorted(f for f in folder.iterdir() if f.is_file())
+    small = [f for f in files if f.stat().st_size < 1_000_000]
+    # Names that say what they are first (a_list, snap times, ...).
+    hint = re.compile(r"a_?list|snap|scale|times|output_list|expansion", re.I)
+    for f in sorted(small, key=lambda f: not hint.search(f.name)):
+        vals = _floats(f)
+        if (
+            vals
+            and len(vals) >= 2
+            and all(0 < v <= 1.0 + 1e-6 for v in vals)
+            and all(b > a for a, b in zip(vals, vals[1:], strict=False))
+        ):
+            return vals, f"from {f.name}"
+    for f in files:
+        if f.suffix not in (".hdf5", ".h5"):
+            continue
+        try:
+            import h5py
+
+            with h5py.File(f, "r") as h:
+                if "TreeTimes" in h:
+                    vals = [float(v) for v in h["TreeTimes"][()]]
+                    return vals, f"from {f.name} (TreeTimes)"
+        except Exception:
+            continue
+    return None, "no scale-factor list beside the trees"
+
+
+def tree_header(first: Path) -> dict:
+    """What a converted HDF5 tree file says of itself: particle mass
+    (1e10 Msun/h), how many files, and the highest snapshot in its first
+    trees."""
+    out: dict = {}
+    try:
+        import h5py
+
+        with h5py.File(first, "r") as h:
+            a = h["Header"].attrs
+            out["part_mass"] = float(a["ParticleMass"])
+            out["n_files"] = int(a["NumberOfOutputFiles"])
+            snaps = [
+                int(h[f"Tree{i}/SnapNum"][()].max())
+                for i in range(min(int(a["NtreesPerFile"]), 200))
+                if f"Tree{i}/SnapNum" in h
+            ]
+            if snaps:
+                out["max_snap"] = max(snaps)
+    except Exception:
+        pass
+    return out
+
+
+def sage26_par(template: str, settings: dict[str, str]) -> str:
+    """SAGE26's .par for converted trees: the template's physics and
+    output choices with the simulation's own settings put in."""
+    from visage.wizard.controller import _apply_params
+
+    return _apply_params(
+        template, [{"key": k, "value": v} for k, v in settings.items()], "par"
+    )
+
+
+def repeated_keys(par_text: str) -> list[str]:
+    """Keys a .par sets more than once (SAGE26 stops on any)."""
+    seen: dict[str, int] = {}
+    for line in par_text.splitlines():
+        code = line.split("%")[0].split()
+        if code and not code[0].startswith("->"):
+            seen[code[0]] = seen.get(code[0], 0) + 1
+    return [k for k, n in seen.items() if n > 1]
+
+
 def find_python() -> str | None:
     """A Python 3.13 or newer to make the converter's environment with."""
     cands = []
@@ -717,7 +814,8 @@ class ConverterMixin:
             run["error_line"] = "The conversion failed"
 
     def _conv_finish(self) -> list[dict]:
-        """After a good run: what was written (the files' count and size)."""
+        """After a good run: what was written (the files' count and size),
+        and the way on to SAGE26."""
         last = getattr(self, "_conv_last", None)
         if not last:
             return []
@@ -731,7 +829,162 @@ class ConverterMixin:
                 + f" ({_size(size)}) to {last['dir']}",
                 "ok",
             )
+            return [self._conv_sage26_choice()]
         return []
+
+    @staticmethod
+    def _conv_sage26_choice() -> dict:
+        return {
+            "label": "Run SAGE26 on these trees",
+            "value": "conv_sage26",
+            "icon": "mdi-play",
+            "primary": True,
+            "disabled": False,
+        }
+
+    # ── on to SAGE26 ─────────────────────────────────────────────────────
+
+    async def _conv_handoff(self) -> None:
+        """SAGE26's setup for the trees just converted: a .par of the run's
+        name (in SAGE26's input/), from SAGE26's own with the simulation's
+        settings put in, and a snapshot list beside the trees.  What the
+        converter couldn't know is listed on the setup screen."""
+        last = getattr(self, "_conv_last", None)
+        sage = self._sage26_dir
+        if not last or sage is None:
+            self._emit("SAGE26 isn't installed: install it first.", "err")
+            return
+        name, out_dir, fmt = last["name"], last["dir"], last["fmt"]
+        files = output_files(name, out_dir, fmt)
+        vals = {
+            k: str(p.get("value", "")).strip()
+            for k, p in self._cfg_values("converter").items()
+        }
+        folder = Path(vals.get("INPUT") or "").expanduser()
+        notes: list[str] = []
+        settings = {
+            "TreeName": f"{name}_STC",
+            "TreeType": fmt,
+            "SimulationDir": f"{out_dir}/",
+            "FirstFile": "0",
+            "LastFile": str(len(files) - 1),
+            "NumSimulationTreeFiles": str(len(files)),
+            "OutputDir": f"output/{name}/",
+            # Every snapshot: the template's list is its own simulation's.
+            "NumOutputs": "-1",
+        }
+        # Snapshot list.
+        scales, src = scale_factors(folder)
+        if scales is None and vals.get("FORMAT_ID", "").startswith("rockstar"):
+            scales, src = await self._conv_ct_scales(folder, out_dir, name)
+        alist = out_dir / f"{name}.a_list"
+        head = tree_header(files[0]) if fmt == "lhalo_hdf5" else {}
+        if scales:
+            alist.write_text("".join(f"{a:.8f}\n" for a in scales))
+            settings["FileWithSnapList"] = str(alist)
+            settings["LastSnapShotNr"] = str(len(scales) - 1)
+            top = head.get("max_snap")
+            if top is not None and top > len(scales) - 1:
+                notes.append(
+                    f"the trees reach snapshot {top} but the list ({src}) "
+                    f"has {len(scales)}"
+                )
+        else:
+            notes.append(
+                f"snapshot list: {src}; set FileWithSnapList and "
+                "LastSnapShotNr"
+            )
+        # Particle mass: SAGE26 insists on the file's own value.
+        if "part_mass" in head:
+            settings["PartMass"] = f"{head['part_mass']:.8g}"
+            if not vals.get("PARTICLE_MASS_MSUN_PER_H"):
+                notes.append(
+                    f"particle mass {head['part_mass']:.4g} (1e10 Msun/h) "
+                    "was estimated by the converter: if you know it, set it "
+                    "in the converter's All settings and convert again"
+                )
+        elif vals.get("PARTICLE_MASS_MSUN_PER_H"):
+            pm = (_num(vals["PARTICLE_MASS_MSUN_PER_H"]) or 0) / 1e10
+            settings["PartMass"] = f"{pm:.8g}"
+        else:
+            notes.append("particle mass unknown: set PartMass")
+        # Cosmology and box: what the job set; the rest is the template's.
+        given = {
+            "Omega": vals.get("OMEGA_M"),
+            "OmegaLambda": vals.get("OMEGA_L"),
+            "Hubble_h": vals.get("H0"),
+            "BoxSize": vals.get("BOX_SIZE_MPC_PER_H"),
+        }
+        settings.update({k: v for k, v in given.items() if v})
+        templ = self._conv_template()
+        unset = [k for k, v in given.items() if not v]
+        if unset:
+            notes.append(
+                ", ".join(unset)
+                + f" are still {templ.name}'s values: check them"
+            )
+        twice = repeated_keys(self._read_text(templ))
+        if twice:
+            notes.append(
+                f"{templ.name} sets {', '.join(twice)} more than once, which "
+                "SAGE26 refuses: keep one of each (All settings)"
+            )
+        par = sage / "input" / f"{name}.par"
+        try:
+            par.write_text(sage26_par(self._read_text(templ), settings))
+        except OSError as exc:
+            self._emit(f"Couldn't write {par}: {exc}", "err")
+            return
+        self._conv_handoff_info = {"par": par, "notes": notes}
+        self._emit(f"SAGE26 parameter file: {par}", "ok")
+        for n in notes:
+            self._emit(f"  check: {n}", "warn")
+        self._par_path = par
+        self._set_flow("sage26")
+        await self._show_setup("sage26")
+
+    def _conv_template(self) -> Path:
+        """The .par a converted run starts from: SAGE26's millennium.par,
+        else its most recent."""
+        sage = self._sage26_dir
+        mill = sage / "input" / "millennium.par"
+        if mill.is_file():
+            return mill
+        pars = self._find_par_files()
+        return max(pars, key=lambda q: q.stat().st_mtime)
+
+    async def _conv_ct_scales(
+        self, folder: Path, out_dir: Path, name: str
+    ) -> tuple[list[float] | None, str]:
+        """Consistent Trees files carry each halo's scale factor: the
+        converter's own extract_snaplist.py reads them out (it streams the
+        first tree file, which takes a while for a big one)."""
+        trees = sorted(folder.glob("tree_*.dat"))
+        if not trees:
+            return None, "no tree_*.dat to read the scale factors from"
+        out = out_dir / f"{name}.ct_scales"
+        self._st.wiz_view = "term"
+        self._emit(
+            f"Reading the snapshots' scale factors from {trees[0].name} ...",
+            "info",
+        )
+        rc = await self._run_cmd(
+            [
+                venv_python(),
+                "scripts/extract_snaplist.py",
+                "ascii",
+                "--input",
+                trees[0],
+                "--out",
+                out,
+            ],
+            cwd=self._conv_dir,
+        )
+        vals = _floats(out) if rc == 0 else None
+        out.unlink(missing_ok=True)
+        if not vals:
+            return None, "couldn't read them from the tree files"
+        return vals, f"from {trees[0].name}"
 
     # ── the AI route ─────────────────────────────────────────────────────
 

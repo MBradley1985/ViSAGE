@@ -2421,6 +2421,9 @@ class WizardController(
             await self._step_install_linux_tools()
             return
 
+        if value == "conv_sage26":
+            await self._conv_handoff()
+            return
         if value == "family_run":
             await self._run_family(self._flow)
             return

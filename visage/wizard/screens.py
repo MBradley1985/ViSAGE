@@ -770,6 +770,21 @@ class SetupRunMixin:
                     note = short
             if not self._status.get("sage26", {}).get("ready"):
                 note = "SAGE26 isn't compiled yet: use Install first."
+            handoff = getattr(self, "_conv_handoff_info", None)
+            if (
+                handoff
+                and handoff["par"] == self._par_path
+                and handoff["notes"]
+            ):
+                groups.insert(
+                    0,
+                    {
+                        "title": "From the tree converter: check these",
+                        "kind": "heading",
+                        "items": [],
+                        "note": "; ".join(handoff["notes"]) + ".",
+                    },
+                )
             run_label = "Run SAGE26"
         elif mode == "sagelightcone":
             name = Path(

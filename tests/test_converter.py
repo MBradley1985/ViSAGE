@@ -9,6 +9,8 @@ import json
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from visage.wizard import converter as conv
 from visage.wizard.controller import WizardController, _parse_params
 
@@ -374,3 +376,46 @@ def test_typing_reaches_the_program_only_while_it_takes_input():
     c._run_proc = None
     c._on_pty_input(wiz_pty_input="page.3:" + base64.b64encode(b"x").decode())
     assert got == [b"y\r", b"es"]  # nothing running: dropped
+
+
+def test_scale_factors_found_beside_the_trees(tmp_path):
+    trees = tmp_path / "trees"
+    trees.mkdir()
+    (trees / "trees_063.0").write_bytes(b"\0" * 64)
+    (trees / "notes.txt").write_text("2\n1\n")  # falls: not a list
+    assert conv.scale_factors(trees)[0] is None
+    (trees / "sim.a_list").write_text("# a\n0.1\n0.5\n1.0\n")
+    vals, src = conv.scale_factors(trees)
+    assert vals == [0.1, 0.5, 1.0] and "sim.a_list" in src
+    assert conv.scale_factors(tmp_path / "none")[0] is None
+
+
+def test_gadget4_scale_factors_from_its_own_table(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    trees = tmp_path / "g4"
+    trees.mkdir()
+    with h5py.File(trees / "trees.hdf5", "w") as h:
+        h["TreeTimes"] = [0.2, 0.6, 1.0]
+    vals, src = conv.scale_factors(trees)
+    assert vals == pytest.approx([0.2, 0.6, 1.0]) and "TreeTimes" in src
+
+
+def test_sage26_par_keeps_the_template_and_sets_the_simulation():
+    templ = (
+        "TreeName      trees_063   % names\n"
+        "TreeType      lhalo_binary\n"
+        "PartMass      0.0860657\n"
+        "SfrEfficiency 0.05\n"
+    )
+    out = conv.sage26_par(
+        templ,
+        {"TreeName": "run_STC", "TreeType": "lhalo_hdf5", "PartMass": "0.1"},
+    )
+    assert "TreeName      run_STC   % names" in out
+    assert "TreeType      lhalo_hdf5" in out and "PartMass      0.1" in out
+    assert "SfrEfficiency 0.05" in out
+
+
+def test_repeated_keys_are_found():
+    text = "A 1\n% A 2\nB 2 % note\n-> 63 37\nA 3\n"
+    assert conv.repeated_keys(text) == ["A"]
