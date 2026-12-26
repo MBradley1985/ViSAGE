@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -141,6 +142,18 @@ def _frames(path) -> int:
     return n
 
 
+def _repo_env() -> dict:
+    """This checkout's ViSAGE in a subprocess started elsewhere (cwd), not
+    an installed copy."""
+    import os
+
+    repo = str(Path(__file__).resolve().parents[1])
+    path = os.pathsep.join(
+        x for x in (repo, os.environ.get("PYTHONPATH")) if x
+    )
+    return {**os.environ, "PYTHONPATH": path}
+
+
 def test_a_story_renders_from_the_command_line(mini_par_path, tmp_path):
     import shutil
     import sys
@@ -156,7 +169,7 @@ def test_a_story_renders_from_the_command_line(mini_par_path, tmp_path):
         [sys.executable, "-m", "visage", "--par", str(mini_par_path),
          "--render", str(_story(tmp_path)), "--render-out", str(out),
          "--render-size", "320x180", "--render-fps", "10"],
-        capture_output=True, text=True, timeout=300, cwd=tmp_path,
+        capture_output=True, text=True, timeout=300, cwd=tmp_path, env=_repo_env(),
     )  # fmt: skip
     assert done.returncode == 0, done.stderr[-2000:]
     # 1 s, then a 1 s flight and the fly-through cut at its 0.5 s dwell.
@@ -174,7 +187,7 @@ def test_stills_of_a_story_from_the_command_line(mini_par_path, tmp_path):
         [sys.executable, "-m", "visage", "--par", str(mini_par_path),
          "--render", str(_story(tmp_path)), "--render-stills",
          "--render-out", str(out), "--render-size", "320x180"],
-        capture_output=True, text=True, timeout=300, cwd=tmp_path,
+        capture_output=True, text=True, timeout=300, cwd=tmp_path, env=_repo_env(),
     )  # fmt: skip
     assert done.returncode == 0, done.stderr[-2000:]
     files = sorted(out.glob("*.png"))

@@ -14,6 +14,7 @@ import os
 import stat
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -78,7 +79,16 @@ def test_a_running_visage_is_driven_through_its_endpoint(
         sk.bind(("127.0.0.1", 0))
         port = sk.getsockname()[1]
     sessions = tmp_path / "sessions"
-    env = {**os.environ, "VISAGE_SESSIONS_DIR": str(sessions)}
+    # This checkout's ViSAGE, not an installed copy (cwd is elsewhere).
+    repo = str(Path(__file__).resolve().parents[1])
+    pypath = os.pathsep.join(
+        x for x in (repo, os.environ.get("PYTHONPATH")) if x
+    )
+    env = {
+        **os.environ,
+        "VISAGE_SESSIONS_DIR": str(sessions),
+        "PYTHONPATH": pypath,
+    }
     proc = subprocess.Popen(
         [sys.executable, "-m", "visage", "--par", str(mini_par_path),
          "--port", str(port)],
